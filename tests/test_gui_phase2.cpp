@@ -23,6 +23,12 @@ void run_gui_phase2_tests() {
 
     AppWindow app;
 
+    // Al iniciar el programa no se debe abrir automáticamente ninguna estructura:
+    // arranca en la pantalla de bienvenida con obra cerrada.
+    TEST_ASSERT(!app.obra().abierta());
+    TEST_ASSERT(app.status_bar_text() == WelcomeScreenModel::kNoWorkStatusMessage);
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::None);
+
     // =========================================================================
     // 1. P-03.1: Paleta, Temas Claro/Oscuro, Estilo Ribbon, Docking y Solapas
     // =========================================================================
@@ -84,7 +90,6 @@ void run_gui_phase2_tests() {
     // =========================================================================
     // 2. P-03.2: Pantalla de Bienvenida, Asistente de Nueva Obra y Datos Generales
     // =========================================================================
-    app.close_active_obra();
     TEST_ASSERT(!app.obra().abierta());
     TEST_ASSERT(app.status_bar_text() == WelcomeScreenModel::kNoWorkStatusMessage);
     TEST_ASSERT(app.welcome_screen().botones_archivo().size() == 3);
@@ -92,7 +97,67 @@ void run_gui_phase2_tests() {
     TEST_ASSERT(app.welcome_screen().enlaces_ayuda().size() == 11);
     TEST_ASSERT(app.welcome_screen().boton_gestion_licencias().rect.width == 136);
 
-    // Secuencia de diálogos modales:
+    // Flujo A: Crear una nueva Obra vacía y configurar normativas y materiales en el modal
+    TEST_ASSERT(app.execute_command("Archivo_Nuevo"));
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::NuevaObraClave);
+    app.dlg_nueva_obra().set_nombre_fichero("ObraVaciaTest.ed3");
+    app.dlg_nueva_obra().set_descripcion("Obra vacia con edicion de normativas y materiales");
+    TEST_ASSERT(app.confirm_dialogo_nueva_obra());
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra);
+    TEST_ASSERT(app.wizard_nueva_obra().modo_seleccionado() == ModoCreacionNuevaObra::ObraVacia);
+    TEST_ASSERT(app.confirm_asistente_nueva_obra());
+
+    // Al aceptar el asistente se abre automáticamente el modal de configuraciones (Datos generales)
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::DatosGenerales);
+    TEST_ASSERT(app.dlg_datos_generales().modo_asistente_inicial());
+    TEST_ASSERT(app.obra().estructura().nudos.empty());
+    TEST_ASSERT(app.obra().estructura().barras.empty());
+
+    // Editar normativas, madera, acero, aluminio, hormigón, sismo y fuego en la nueva obra
+    app.dlg_datos_generales().aplicar_asistente_normativo("EUROCODIGOS");
+    TEST_ASSERT(app.dlg_datos_generales().draft().norma_acero_laminado.find("Eurocódigo 3") != std::string::npos);
+    app.dlg_datos_generales().seleccionar_madera("GL24h");
+    app.dlg_datos_generales().seleccionar_clase_servicio_madera("Clase 2 (Cubierto abierto)");
+    app.dlg_datos_generales().seleccionar_acero_laminado("S355 (UNE-EN 10025-2)");
+    app.dlg_datos_generales().seleccionar_acero_conformado("S275JR");
+    app.dlg_datos_generales().seleccionar_aluminio("EN AW-6063 - T6");
+    app.dlg_datos_generales().seleccionar_hormigon_estructural("C30/37");
+    app.dlg_datos_generales().seleccionar_acero_barras("B 500 SD");
+    app.dlg_datos_generales().seleccionar_arido("Cuarcita (20 mm), 40 mm");
+    app.dlg_datos_generales().seleccionar_ambiente_vigas("IIb");
+    app.dlg_datos_generales().set_sismo_dinamico_activo(true);
+    app.dlg_datos_generales().set_resistencia_fuego_activa(true);
+    TEST_ASSERT(app.confirm_dialogo_datos_generales());
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::None);
+    TEST_ASSERT(app.obra().abierta());
+    TEST_ASSERT(app.obra().datos_generales().clave == "ObraVaciaTest");
+    TEST_ASSERT(app.obra().datos_generales().norma_acero_laminado.find("Eurocódigo 3") != std::string::npos);
+    TEST_ASSERT(app.obra().datos_generales().madera.find("GL24h") != std::string::npos);
+    TEST_ASSERT(app.obra().datos_generales().clase_servicio_madera == "Clase 2 (Cubierto abierto)");
+    TEST_ASSERT(app.obra().datos_generales().acero_laminado.find("S355") != std::string::npos);
+    TEST_ASSERT(app.obra().datos_generales().aluminio.find("6063") != std::string::npos);
+    TEST_ASSERT(app.obra().datos_generales().hormigon_estructural == "C30/37");
+    TEST_ASSERT(app.obra().datos_generales().acero_barras == "B 500 SD");
+    TEST_ASSERT(app.obra().datos_generales().con_sismo_dinamico);
+    TEST_ASSERT(app.obra().datos_generales().resistencia_al_fuego_activa);
+
+    // Una vez la obra está creada, reabrir Datos generales y cambiar las configuraciones
+    TEST_ASSERT(app.execute_command("Obra_DatosGenerales"));
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::DatosGenerales);
+    TEST_ASSERT(!app.dlg_datos_generales().modo_asistente_inicial());
+    app.dlg_datos_generales().aplicar_asistente_normativo("ESPANA_CE_CTE");
+    app.dlg_datos_generales().seleccionar_madera("GL28h");
+    app.dlg_datos_generales().seleccionar_aluminio("EN AW-6082 - T6");
+    app.dlg_datos_generales().set_sismo_dinamico_activo(false);
+    app.dlg_datos_generales().set_resistencia_fuego_activa(false);
+    TEST_ASSERT(app.confirm_dialogo_datos_generales());
+    TEST_ASSERT(app.obra().datos_generales().norma_hormigon.find("Código Estructural") != std::string::npos);
+    TEST_ASSERT(app.obra().datos_generales().madera.find("GL28h") != std::string::npos);
+    TEST_ASSERT(app.obra().datos_generales().aluminio.find("6082") != std::string::npos);
+    TEST_ASSERT(!app.obra().datos_generales().con_sismo_dinamico);
+    TEST_ASSERT(!app.obra().datos_generales().resistencia_al_fuego_activa);
+
+    // Flujo B: Crear una nueva obra sobre la obra abierta (verifica que limpia la obra anterior)
     // Paso 1: Diálogo Nueva obra (537x285)
     TEST_ASSERT(app.execute_command("Archivo_Nuevo"));
     TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::NuevaObraClave);
@@ -119,7 +184,7 @@ void run_gui_phase2_tests() {
 
     app.dlg_datos_generales().draft_mut().acero_laminado = "S355 (UNE-EN 10025-2)";
     app.dlg_datos_generales().draft_mut().hormigon_cimentacion = "C30/37";
-    app.dlg_datos_generales().draft_mut().con_sismo_dinamico = true;
+    app.dlg_datos_generales().set_sismo_dinamico_activo(true);
     app.dlg_datos_generales().draft_mut().tension_terreno_persistente_mpa = 0.250;
     app.dlg_datos_generales().set_pestana_terreno_activa(PestanaPilotesTerreno::Micropilotes);
     TEST_ASSERT(app.dlg_datos_generales().pestana_terreno_activa() == PestanaPilotesTerreno::Micropilotes);
@@ -129,6 +194,7 @@ void run_gui_phase2_tests() {
     TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::EstadosLimite);
     TEST_ASSERT(app.dlg_datos_generales().dialogo_estados_limite().dialog_rect().width == 358);
     app.dlg_datos_generales().dialogo_estados_limite().config_mut().categoria_uso_nieve = "Altitud > 1000 m";
+    app.dlg_datos_generales().dialogo_estados_limite().config_mut().criterio_acero_laminado = "EC";
 
     // Confirmar Datos generales y verificar sincronización con model::Obra
     TEST_ASSERT(app.confirm_dialogo_datos_generales());
@@ -140,6 +206,7 @@ void run_gui_phase2_tests() {
     TEST_ASSERT(app.obra().datos_generales().con_sismo_dinamico);
     TEST_ASSERT(std::abs(app.obra().datos_generales().tension_terreno_persistente_mpa - 0.250) < 1e-9);
     TEST_ASSERT(app.obra().datos_generales().estados_limite.categoria_uso_nieve == "Altitud > 1000 m");
+    TEST_ASSERT(app.obra().datos_generales().estados_limite.criterio_acero_laminado == "EC");
 
     // =========================================================================
     // 3. P-03.3: Catálogo Completo de Ribbons, Menús y Comandos (Estructura y Cimentación)

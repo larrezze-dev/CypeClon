@@ -205,6 +205,18 @@ enum class PestanaPilotesTerreno : std::uint8_t {
     Micropilotes = 1
 };
 
+enum class SubmodalDatosGenerales : std::uint8_t {
+    Ninguno = 0,
+    Normas = 1,               ///< Selección de normativas por familia + asistentes normativos (CTE/CE, EC, USA)
+    Madera = 2,               ///< Tipo de madera (aserrada / laminada), clase resistente (C18..GL32h) y clase de servicio
+    Aluminio = 3,             ///< Aleaciones de aluminio extruido (EN AW-5083..6082) y estado de entrega
+    HormigonArmado = 4,       ///< Acero de barras, características del árido, recubrimientos y mermas
+    ResistenciaFuego = 5,     ///< Resistencia al fuego R15..R240, pinturas/morteros ignífugos y temp. crítica
+    SismoDinamico = 6,        ///< Norma sísmica, terreno, aceleración básica ag/g, ductilidad q y modos
+    HipotesisAdicionales = 7, ///< Hipótesis de carga adicionales y categorías de uso
+    OpcionesCalculo = 8       ///< Opciones de Pilares, Cimentación, Vigas, Uniones (pernos) y Sistema de Unidades
+};
+
 /**
  * @brief 3. Diálogo `Obra vacía` / `Datos generales` (`04_dialog_step4.png` y `14_dialog_datos_generales.png`, `848x774`).
  */
@@ -225,6 +237,9 @@ public:
     PestanaPilotesTerreno pestana_terreno_activa() const noexcept { return pestana_terreno_; }
     void set_pestana_terreno_activa(PestanaPilotesTerreno tab) noexcept { pestana_terreno_ = tab; }
 
+    SubmodalDatosGenerales submodal_activo() const noexcept { return submodal_activo_; }
+    void set_submodal_activo(SubmodalDatosGenerales sub) noexcept { submodal_activo_ = sub; }
+
     void load_from_obra(const model::Obra& obra);
     void apply_to_obra(model::Obra& obra) const;
 
@@ -236,6 +251,22 @@ public:
 
     /// Cambia la norma de una familia y reinicia el material por defecto (`ed3matob_reinicia_*_por_cambio_norma`)
     void seleccionar_norma_familia(codes::FamiliaNormativa familia, std::string_view id_o_nombre);
+
+    /// Aplica un conjunto coherente de normativas ("ESPANA_CE_CTE", "EUROCODIGOS", "INTERNACIONAL_USA")
+    void aplicar_asistente_normativo(std::string_view preset_id);
+
+    /// Selección de materiales por familia con sincronización en `draft_`
+    void seleccionar_acero_laminado(std::string_view ref);
+    void seleccionar_acero_conformado(std::string_view ref);
+    void seleccionar_madera(std::string_view ref_o_desc);
+    void seleccionar_clase_servicio_madera(std::string_view clase_serv);
+    void seleccionar_aluminio(std::string_view ref);
+    void seleccionar_hormigon_estructural(std::string_view ref);
+    void seleccionar_acero_barras(std::string_view ref);
+    void seleccionar_arido(std::string_view desc);
+    void seleccionar_ambiente_vigas(std::string_view amb);
+    void set_sismo_dinamico_activo(bool activo) noexcept;
+    void set_resistencia_fuego_activa(bool activo) noexcept;
 
     codes::ConfiguracionSismo& config_sismo_mut() noexcept { return cfg_sismo_; }
     const codes::ConfiguracionSismo& config_sismo() const noexcept { return cfg_sismo_; }
@@ -251,6 +282,12 @@ public:
     const std::vector<std::string>& catalogo_aceros_laminados() const noexcept { return cat_acero_laminado_; }
     const std::vector<std::string>& catalogo_aceros_conformados() const noexcept { return cat_acero_conformado_; }
     const std::vector<std::string>& catalogo_hormigones() const noexcept { return cat_hormigon_; }
+    const std::vector<std::string>& catalogo_maderas() const noexcept { return cat_madera_; }
+    const std::vector<std::string>& catalogo_aluminios() const noexcept { return cat_aluminio_; }
+    const std::vector<std::string>& catalogo_aceros_barras() const noexcept { return cat_acero_barras_; }
+    const std::vector<std::string>& catalogo_aridos() const noexcept { return cat_aridos_; }
+    const std::vector<std::string>& catalogo_ambientes() const noexcept { return cat_ambientes_; }
+    const std::vector<std::string>& catalogo_clases_servicio_madera() const noexcept { return cat_clases_servicio_madera_; }
 
 private:
     RectPx dialog_rect_{536, 129, 848, 774};
@@ -259,7 +296,9 @@ private:
 
     bool modo_asistente_{false};
     PestanaPilotesTerreno pestana_terreno_{PestanaPilotesTerreno::PilotesHormigonArmado};
+    SubmodalDatosGenerales submodal_activo_{SubmodalDatosGenerales::Ninguno};
     model::DatosGeneralesObra draft_{};
+    model::DatosGeneralesObra loaded_snapshot_{};
     DialogoEstadosLimite dlg_estados_limite_{};
     codes::ConfiguracionSismo cfg_sismo_{};
     codes::ConfiguracionViento cfg_viento_{};
@@ -270,6 +309,12 @@ private:
     std::vector<std::string> cat_acero_laminado_;
     std::vector<std::string> cat_acero_conformado_;
     std::vector<std::string> cat_hormigon_;
+    std::vector<std::string> cat_madera_;
+    std::vector<std::string> cat_aluminio_;
+    std::vector<std::string> cat_acero_barras_;
+    std::vector<std::string> cat_aridos_;
+    std::vector<std::string> cat_ambientes_;
+    std::vector<std::string> cat_clases_servicio_madera_;
 };
 
 } // namespace cypeclon::gui

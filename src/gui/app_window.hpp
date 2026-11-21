@@ -104,11 +104,14 @@ public:
 
     // Secuencia de diálogos modales y bienvenida
     ActiveModalDialog active_modal_dialog() const noexcept { return active_modal_; }
+    void set_active_modal_dialog(ActiveModalDialog modal) noexcept { active_modal_ = modal; }
     void close_active_obra() noexcept;
+    void clear_calculated_results() noexcept;
     void begin_nueva_obra_flow() noexcept;
     bool confirm_dialogo_nueva_obra();
     bool confirm_asistente_nueva_obra();
     bool confirm_dialogo_datos_generales();
+    void step_back_modal_dialog() noexcept;
     void cancel_modal_dialog() noexcept;
 
     // Despachador de comandos de Ribbon y menús (entomenu.dll)

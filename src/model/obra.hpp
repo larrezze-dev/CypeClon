@@ -233,6 +233,7 @@ struct ConfiguracionEstadosLimite {
     std::string situacion_madera{"E.L.U. de rotura. CTE DB SE-M"};
     std::string situacion_aluminio{"E.L.U. de rotura. Eurocódigo 9"};
     std::string categoria_uso_nieve{"Altitud <= 1000 m"};
+    std::string criterio_acero_laminado{"CTE"}; ///< "CTE" o "EC" en 05_dialog_step5.png
     bool comprobar_desplazamientos{true};
     bool comprobar_tensiones_terreno{true};
 };
@@ -256,6 +257,7 @@ struct DatosGeneralesObra {
     std::string acero_laminado{"S275 (UNE-EN 10025-2)"};
     std::string acero_conformado{"S235"};
     std::string madera{"Aserrada, procedente de coníferas o chopo (C24)"};
+    std::string clase_servicio_madera{"Clase 1 (Ambiente interior seco)"};
     std::string aluminio{"EN AW-5083 - F"};
     std::string hormigon_estructural{"C25/30"};
     std::string calidad_pernos{"8.8"};
@@ -267,6 +269,8 @@ struct DatosGeneralesObra {
     std::string acero_barras{"S-400"};
     std::string caracteristicas_arido{"Cuarcita (15 mm), 30 mm"};
     std::string ambiente_vigas{"X0"};
+    double recubrimiento_geometrico_cm{3.0};
+    double merma_acero_pct{10.0};
 
     // Acciones (Sismo, Viento, Fuego) y Terreno de cimentación
     bool con_sismo_dinamico{false};

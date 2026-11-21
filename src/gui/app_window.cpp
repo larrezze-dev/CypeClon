@@ -6,12 +6,16 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <commdlg.h>
 #include <GL/gl.h>
 #endif
 
 namespace cypeclon::gui {
 
 AppWindow::AppWindow() {
+    // Al iniciar el programa no debe haber ninguna obra abierta (Pantalla de Bienvenida activa)
+    obra_.set_abierta(false);
+
     // Precargar todos los iconos de ed3dlib.dll y planocim.dll en la caché de componen.dll
     ribbon_.preload_icons(palette_);
 
@@ -112,11 +116,29 @@ void AppWindow::set_dark_mode(bool dark) noexcept {
 void AppWindow::close_active_obra() noexcept {
     obra_.set_abierta(false);
     active_modal_ = ActiveModalDialog::None;
+    dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
     active_receptor_id_.clear();
     sync_status_bar();
 }
 
+void AppWindow::clear_calculated_results() noexcept {
+    last_solver_summary_ = {};
+    last_design_summary_ = {};
+    last_deformed_scene_ = {};
+    last_bar_diagrams_.clear();
+    last_shell_isovalues_ = {};
+    last_support_reactions_.clear();
+    last_utilization_colors_.clear();
+    last_baseplates_.clear();
+    last_connections_.clear();
+    last_foundation_model_ = {};
+    last_report_doc_ = {};
+    last_exported_payload_.clear();
+}
+
 void AppWindow::begin_nueva_obra_flow() noexcept {
+    wizard_nueva_obra_.set_modo_seleccionado(ModoCreacionNuevaObra::ObraVacia);
+    dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
     active_modal_ = ActiveModalDialog::NuevaObraClave;
     status_bar_text_ = "Nueva obra: especifique el directorio, clave del fichero .ed3 y descripción.";
 }
@@ -125,6 +147,7 @@ bool AppWindow::confirm_dialogo_nueva_obra() {
     if (active_modal_ != ActiveModalDialog::NuevaObraClave) {
         return false;
     }
+    clear_calculated_results();
     if (!dlg_nueva_obra_.accept(obra_)) {
         return false;
     }
@@ -137,10 +160,12 @@ bool AppWindow::confirm_asistente_nueva_obra() {
     if (active_modal_ != ActiveModalDialog::AsistenteNuevaObra) {
         return false;
     }
+    clear_calculated_results();
     if (!wizard_nueva_obra_.apply_creation_mode(obra_)) {
         return false;
     }
     dlg_datos_generales_.set_modo_asistente_inicial(true);
+    dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
     dlg_datos_generales_.load_from_obra(obra_);
     active_modal_ = ActiveModalDialog::DatosGenerales;
     status_bar_text_ = "Datos generales de la obra: configure normas, materiales, acciones y terreno de cimentación.";
@@ -152,6 +177,7 @@ bool AppWindow::confirm_dialogo_datos_generales() {
         active_modal_ != ActiveModalDialog::EstadosLimite) {
         return false;
     }
+    dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
     dlg_datos_generales_.apply_to_obra(obra_);
     obra_.set_abierta(true);
     welcome_.add_recent_file(dlg_nueva_obra_.full_ed3_path().string(), obra_.datos_generales().descripcion);
@@ -160,10 +186,33 @@ bool AppWindow::confirm_dialogo_datos_generales() {
     return true;
 }
 
+void AppWindow::step_back_modal_dialog() noexcept {
+    if (active_modal_ == ActiveModalDialog::EstadosLimite) {
+        active_modal_ = ActiveModalDialog::DatosGenerales;
+    } else if (active_modal_ == ActiveModalDialog::DatosGenerales && dlg_datos_generales_.modo_asistente_inicial()) {
+        dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+        active_modal_ = ActiveModalDialog::AsistenteNuevaObra;
+    } else if (active_modal_ == ActiveModalDialog::AsistenteNuevaObra) {
+        active_modal_ = ActiveModalDialog::NuevaObraClave;
+    }
+    sync_status_bar();
+}
+
 void AppWindow::cancel_modal_dialog() noexcept {
+    if (active_modal_ == ActiveModalDialog::DatosGenerales &&
+        dlg_datos_generales_.submodal_activo() != SubmodalDatosGenerales::Ninguno) {
+        dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+        return;
+    }
     if (active_modal_ == ActiveModalDialog::EstadosLimite) {
         active_modal_ = ActiveModalDialog::DatosGenerales;
     } else {
+        if (active_modal_ == ActiveModalDialog::AsistenteNuevaObra ||
+            (active_modal_ == ActiveModalDialog::DatosGenerales && dlg_datos_generales_.modo_asistente_inicial())) {
+            if (obra_.estructura().nudos.empty() && obra_.estructura().barras.empty()) {
+                obra_.set_abierta(false);
+            }
+        }
         active_modal_ = ActiveModalDialog::None;
     }
     sync_status_bar();
@@ -179,8 +228,32 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
     if (command_id == "Obra_DatosGenerales" || command_id == "datos_generales") {
+        if (!obra_.abierta()) {
+            begin_nueva_obra_flow();
+            return true;
+        }
+        dlg_datos_generales_.set_modo_asistente_inicial(false);
+        dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+        dlg_datos_generales_.load_from_obra(obra_);
+        active_modal_ = ActiveModalDialog::DatosGenerales;
+        status_bar_text_ = "Datos generales de la obra (" + obra_.datos_generales().clave + ".ed3)";
+        return true;
+    }
+    if (command_id == "Obra_perfiles_metalicos" || command_id == "Obra_perfiles_madera" ||
+        command_id == "Obra_Unidades_Acotacion") {
+        if (!obra_.abierta()) {
+            begin_nueva_obra_flow();
+            return true;
+        }
         dlg_datos_generales_.set_modo_asistente_inicial(false);
         dlg_datos_generales_.load_from_obra(obra_);
+        if (command_id == "Obra_perfiles_madera") {
+            dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Madera);
+        } else if (command_id == "Obra_Unidades_Acotacion") {
+            dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::OpcionesCalculo);
+        } else {
+            dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+        }
         active_modal_ = ActiveModalDialog::DatosGenerales;
         status_bar_text_ = "Datos generales de la obra (" + obra_.datos_generales().clave + ".ed3)";
         return true;
@@ -851,7 +924,55 @@ int AppWindow::run_headless_self_check() const {
 }
 
 #ifdef _WIN32
+#include <iomanip>
+#include <sstream>
 namespace {
+
+enum class GuiEditField {
+    None,
+    NuevaObraDirectorio,
+    NuevaObraClave,
+    NuevaObraDescripcion,
+    DatosGenDescrObra,
+    TerrenoPersistenteMpa,
+    TerrenoAccidentalMpa,
+    PiloteRozamientoFusteKpa,
+    PiloteFraccionDiametro,
+    PiloteLongNoColabSupM,
+    MicropiloteAdherenciaKpa,
+    MicropiloteLongNoColabM,
+    HormigonRecubrimientoCm,
+    HormigonMermaPct,
+    SismoAceleracionG,
+    SismoFactorSueloS,
+    SismoAmortiguamientoPct,
+    SismoFactorQ,
+    FuegoTempCriticaC
+};
+
+enum class GuiDropdownId {
+    None,
+    AceroLaminado,
+    AceroConformado,
+    HormigonPerfil,
+    HormigonPilares,
+    HormigonVigas,
+    HormigonCimentacion,
+    AceroBarras,
+    AridoHormigon,
+    AmbienteVigas,
+    NormaHormigon,
+    NormaAceroLaminado,
+    NormaAceroConformado,
+    NormaMadera,
+    NormaAluminio,
+    NormaSismo,
+    MaderaClase,
+    MaderaServicio,
+    AluminioAleacion,
+    FuegoResistenciaMin,
+    EstadosLimiteNieve
+};
 
 struct ClickableRegion {
     RectPx rect{};
@@ -871,6 +992,7 @@ struct Win32GuiContext {
     HFONT font_bold{nullptr};
     HFONT font_small{nullptr};
     HFONT font_mono{nullptr};
+    HFONT font_title_lg{nullptr};
 
     // Estado de visualización interactiva 3D
     cad::RenderRepresentationMode render_mode{cad::RenderRepresentationMode::PerfilRealExtruido3d};
@@ -882,6 +1004,13 @@ struct Win32GuiContext {
     bool show_report_modal{false};
     std::string report_modal_title;
     std::string report_modal_body;
+
+    // Estado de edición de campos de texto/numéricos y desplegables en diálogos modales
+    GuiEditField active_edit_field{GuiEditField::None};
+    std::string edit_buffer;
+    bool edit_replace_on_first_char{false};
+    GuiDropdownId open_dropdown{GuiDropdownId::None};
+    RectPx dropdown_anchor_rc{};
 
     // Estado de interacción ratón en viewport OpenGL
     bool dragging_orbit{false};
@@ -895,6 +1024,21 @@ struct Win32GuiContext {
     int hover_mouse_x{-1};
     int hover_mouse_y{-1};
 };
+
+std::string FormatDoubleCompact(double val, int max_dec = 2) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(max_dec) << val;
+    std::string s = oss.str();
+    if (s.find('.') != std::string::npos) {
+        while (s.size() > 1 && s.back() == '0') {
+            s.pop_back();
+        }
+        if (!s.empty() && s.back() == '.') {
+            s.push_back('0');
+        }
+    }
+    return s;
+}
 
 std::array<double, 16> Mat4ToOpenGLColMajor(const core::Mat4d& mat) noexcept {
     std::array<double, 16> out{};
@@ -1681,44 +1825,108 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         mx_pill += 100;
     }
 
-    // 5. Si no hay obra abierta, mostrar la Pantalla de Bienvenida (01_welcome_main_window.png)
+    // 5. Si no hay obra abierta, mostrar la Pantalla de Bienvenida de CYPE 3D (01_startup_welcome_screen.png)
     if (!ctx->app->obra().abierta()) {
         RectPx ws_rc{0, 180, win_w, lay.franja_selector_solapas.y - 180};
         FillRectColor(hdc, ws_rc, pal.bienvenida_fondo);
 
-        // Tarjeta Archivo
-        RectPx card_arch{60, 220, 420, 290};
-        FillRectColor(hdc, card_arch, pal.bienvenida_tarjeta_fondo);
-        FillRectColor(hdc, {60, 220, 420, 34}, pal.bienvenida_tarjeta_cabecera);
-        DrawBorderRect(hdc, card_arch, pal.panel_borde_control);
-        DrawTextUtf8(hdc, {76, 220, 380, 34}, "Archivo", {24, 26, 30}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        // Cabecera superior CYPE 3D en la pantalla de bienvenida
+        DrawTextUtf8(hdc, {60, 198, 420, 38}, "CYPE 3D", {255, 255, 255},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_title_lg ? ctx->font_title_lg : ctx->font_bold);
+        DrawTextUtf8(hdc, {210, 206, 620, 26},
+                     "Cálculo de estructuras espaciales de barras y láminas de acero, hormigón, madera y aluminio",
+                     {230, 234, 240}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
 
-        int by = 272;
-        for (const auto& btn : ctx->app->welcome_screen().botones_archivo()) {
-            RectPx brc{84, by, 372, 54};
-            FillRectColor(hdc, brc, {255, 255, 255});
-            DrawBorderRect(hdc, brc, {180, 186, 195});
-            DrawProceduralIcon(hdc, {96, by + 15, 24, 24}, 0x1C4E80, btn.id);
-            DrawTextUtf8(hdc, {132, by, 310, 54}, btn.label + " — Crear o abrir proyecto .ed3", {24, 26, 30},
-                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
-            ctx->hit_regions.push_back({brc, btn.id == "archivo_nuevo" ? "Archivo_Nuevo" : "QAT_DemoNave", btn.label});
-            by += 66;
+        // Tarjeta 1: Archivo (Nuevo..., Gestión archivos, Ejemplos)
+        RectPx card_arch{60, 248, 390, 310};
+        FillRectColor(hdc, card_arch, pal.bienvenida_tarjeta_fondo);
+        FillRectColor(hdc, {card_arch.x, card_arch.y, card_arch.width, 32}, pal.bienvenida_tarjeta_cabecera);
+        DrawBorderRect(hdc, card_arch, pal.panel_borde_control);
+        DrawTextUtf8(hdc, {card_arch.x + 14, card_arch.y, card_arch.width - 28, 32}, "Archivo",
+                     {24, 26, 30}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        struct WelcomeCardBtn {
+            const char* action;
+            const char* title;
+            const char* subtitle;
+            std::uint32_t icon_rgb;
+        };
+        const WelcomeCardBtn arch_btns[] = {
+            {"Archivo_Nuevo", "Nuevo...",         "Crear una nueva obra (.ed3) y configurar normativas y materiales", 0x1C5D99},
+            {"WELCOME_OPEN",  "Gestión archivos", "Examinar y abrir un fichero de obra existente (.ed3)",             0xD97706},
+            {"QAT_DemoNave",  "Ejemplos",         "Abrir obra ejemplo completa (NaveIndustrial2027.ed3)",             0x168258}
+        };
+        int by = card_arch.y + 48;
+        for (const auto& b : arch_btns) {
+            RectPx brc{card_arch.x + 18, by, card_arch.width - 36, 72};
+            const bool hov = brc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+            FillRectColor(hdc, brc, hov ? RgbColor{235, 244, 254} : RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, brc, hov ? RgbColor{36, 114, 200} : RgbColor{185, 190, 198});
+            DrawProceduralIcon(hdc, {brc.x + 14, brc.y + 18, 36, 36}, b.icon_rgb, b.action);
+            DrawTextUtf8(hdc, {brc.x + 62, brc.y + 12, brc.width - 72, 22}, b.title,
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            DrawTextUtf8(hdc, {brc.x + 62, brc.y + 34, brc.width - 72, 30}, b.subtitle,
+                         {75, 85, 99}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+            ctx->hit_regions.push_back({brc, b.action, b.title});
+            by += 82;
         }
 
-        // Tarjeta Últimos ficheros (MRU)
-        RectPx card_mru{510, 220, 560, 290};
+        // Tarjeta 2: Últimos ficheros (MRU)
+        RectPx card_mru{474, 248, 490, 310};
         FillRectColor(hdc, card_mru, pal.bienvenida_tarjeta_fondo);
-        FillRectColor(hdc, {510, 220, 560, 34}, pal.bienvenida_tarjeta_cabecera);
+        FillRectColor(hdc, {card_mru.x, card_mru.y, card_mru.width, 32}, pal.bienvenida_tarjeta_cabecera);
         DrawBorderRect(hdc, card_mru, pal.panel_borde_control);
-        DrawTextUtf8(hdc, {526, 220, 520, 34}, "Últimos ficheros (Clic para abrir obra 3D)", {24, 26, 30},
-                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {card_mru.x + 14, card_mru.y, card_mru.width - 28, 32}, "Últimos ficheros",
+                     {24, 26, 30}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
 
-        RectPx mru_btn{530, 272, 520, 64};
-        FillRectColor(hdc, mru_btn, {235, 244, 254});
-        DrawBorderRect(hdc, mru_btn, {36, 114, 200});
-        DrawTextUtf8(hdc, {546, 278, 490, 24}, "NaveIndustrial2027.ed3", {20, 65, 130}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
-        DrawTextUtf8(hdc, {546, 304, 490, 24}, "Nave Industrial de 2 Vanos con Puente Grúa, Uniones y Cimentación", {70, 80, 95}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
-        ctx->hit_regions.push_back({mru_btn, "QAT_DemoNave", "Abrir NaveIndustrial2027.ed3"});
+        int my_mru = card_mru.y + 46;
+        const auto& recents = ctx->app->welcome_screen().ultimos_ficheros();
+        for (std::size_t i = 0; i < recents.size() && i < 3; ++i) {
+            RectPx rrc{card_mru.x + 16, my_mru, card_mru.width - 32, 56};
+            const bool hov = rrc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+            FillRectColor(hdc, rrc, hov ? RgbColor{235, 244, 254} : RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, rrc, hov ? RgbColor{36, 114, 200} : RgbColor{190, 195, 204});
+            DrawTextUtf8(hdc, {rrc.x + 12, rrc.y + 6, rrc.width - 24, 22}, recents[i].display_path,
+                         {20, 65, 130}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            DrawTextUtf8(hdc, {rrc.x + 12, rrc.y + 28, rrc.width - 24, 20},
+                         recents[i].description.empty() ? "Obra de CYPE 3D (.ed3)" : recents[i].description,
+                         {80, 90, 105}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            ctx->hit_regions.push_back({rrc, "WELCOME_MRU_" + std::to_string(i), recents[i].display_path});
+            my_mru += 64;
+        }
+
+        RectPx demo_btn{card_mru.x + 16, my_mru, card_mru.width - 32, 60};
+        const bool demo_hov = demo_btn.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+        FillRectColor(hdc, demo_btn, demo_hov ? RgbColor{225, 240, 255} : RgbColor{242, 247, 253});
+        DrawBorderRect(hdc, demo_btn, {36, 114, 200});
+        DrawTextUtf8(hdc, {demo_btn.x + 14, demo_btn.y + 8, demo_btn.width - 28, 22},
+                     "Ejemplo: NaveIndustrial2027.ed3", {20, 65, 130}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {demo_btn.x + 14, demo_btn.y + 30, demo_btn.width - 28, 22},
+                     "Nave Industrial de 2 Vanos con Puente Grúa, Uniones y Cimentación",
+                     {70, 80, 95}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({demo_btn, "QAT_DemoNave", "Abrir NaveIndustrial2027.ed3"});
+
+        // Tarjeta 3: Ayuda
+        RectPx card_help{988, 248, std::max(320, std::min(420, win_w - 1030)), 310};
+        if (card_help.right() < win_w - 20) {
+            FillRectColor(hdc, card_help, pal.bienvenida_tarjeta_fondo);
+            FillRectColor(hdc, {card_help.x, card_help.y, card_help.width, 32}, pal.bienvenida_tarjeta_cabecera);
+            DrawBorderRect(hdc, card_help, pal.panel_borde_control);
+            DrawTextUtf8(hdc, {card_help.x + 14, card_help.y, card_help.width - 28, 32}, "Ayuda",
+                         {24, 26, 30}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            int hy = card_help.y + 44;
+            const auto& hlinks = ctx->app->welcome_screen().enlaces_ayuda();
+            for (std::size_t i = 0; i < hlinks.size() && i < 6; ++i) {
+                RectPx hrc{card_help.x + 16, hy, card_help.width - 32, 36};
+                FillRectColor(hdc, hrc, {255, 255, 255});
+                DrawBorderRect(hdc, hrc, {195, 200, 208});
+                DrawProceduralIcon(hdc, {hrc.x + 10, hrc.y + 8, 20, 20}, 0x2563EB, hlinks[i]);
+                DrawTextUtf8(hdc, {hrc.x + 40, hrc.y, hrc.width - 48, 36}, hlinks[i],
+                             {30, 41, 59}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                hy += 42;
+            }
+        }
     } else {
         // 6. Paneles laterales acoplables pndock (visibles en Solapa Estructura)
         if (lay.left_dock_visible) {
@@ -1881,75 +2089,815 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                      mdi_caption, pal.panel_texto_primario, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
     }
 
-    // 8. Diálogo Modal Activo (Nueva Obra / Asistente / Datos Generales / Estados Límite / Visor de Listados y BIM)
-    if (ctx->app->active_modal_dialog() != ActiveModalDialog::None || ctx->show_report_modal) {
-        const int mw = 740;
+    // 8. Diálogos Modales Interactivos de CYPE 3D
+    auto draw_cype_title_bar = [&](const RectPx& mrc, std::string_view title, std::string_view close_act = "MODAL_CANCEL") {
+        FillRectColor(hdc, {mrc.x, mrc.y, mrc.width, 28}, pal.dialogo_barra_titulo_roja);
+        DrawProceduralIcon(hdc, {mrc.x + 6, mrc.y + 5, 18, 18}, 0x2563EB, "CYPE3D");
+        DrawTextUtf8(hdc, {mrc.x + 30, mrc.y, mrc.width - 70, 28}, title, {255, 255, 255},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        RectPx x_rc{mrc.right() - 32, mrc.y + 3, 26, 22};
+        const bool x_hov = x_rc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+        FillRectColor(hdc, x_rc, x_hov ? RgbColor{220, 38, 38} : pal.dialogo_barra_titulo_roja);
+        DrawTextUtf8(hdc, x_rc, "X", {255, 255, 255}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        ctx->hit_regions.push_back({x_rc, std::string(close_act), "Cerrar"});
+    };
+
+    auto draw_cype_group_box = [&](const RectPx& grc, std::string_view caption) {
+        DrawBorderRect(hdc, {grc.x, grc.y + 7, grc.width, grc.height - 7}, {200, 204, 210});
+        if (!caption.empty()) {
+            const int cap_w = std::min(grc.width - 16, static_cast<int>(caption.size() * 7 + 12));
+            FillRectColor(hdc, {grc.x + 8, grc.y, cap_w, 16}, {240, 240, 240});
+            DrawTextUtf8(hdc, {grc.x + 12, grc.y - 1, cap_w - 4, 16}, caption, {25, 28, 34},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        }
+    };
+
+    auto draw_cype_button = [&](const RectPx& brc, std::string_view label, std::string_view act_id, bool primary = false) {
+        const bool hov = brc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+        RgbColor bg = primary ? (hov ? RgbColor{215, 234, 254} : RgbColor{225, 232, 242})
+                              : (hov ? RgbColor{226, 236, 248} : RgbColor{225, 225, 225});
+        FillRectColor(hdc, brc, bg);
+        DrawBorderRect(hdc, brc, (hov || primary) ? RgbColor{0, 120, 215} : RgbColor{166, 166, 166});
+        DrawTextUtf8(hdc, brc, label, {20, 22, 26}, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                     primary ? ctx->font_bold : ctx->font_ui);
+        ctx->hit_regions.push_back({brc, std::string(act_id), std::string(label)});
+    };
+
+    auto draw_cype_checkbox = [&](const RectPx& row_rc, bool checked, std::string_view label, std::string_view act_id) {
+        RectPx box{row_rc.x, row_rc.y + (row_rc.height - 14) / 2, 14, 14};
+        FillRectColor(hdc, box, {255, 255, 255});
+        DrawBorderRect(hdc, box, {110, 115, 124});
+        if (checked) {
+            FillRectColor(hdc, {box.x + 2, box.y + 2, 10, 10}, {0, 102, 204});
+            DrawTextUtf8(hdc, {box.x - 1, box.y - 2, 16, 16}, "✓", {255, 255, 255},
+                         DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        }
+        DrawTextUtf8(hdc, {row_rc.x + 20, row_rc.y, row_rc.width - 20, row_rc.height}, label,
+                     {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        ctx->hit_regions.push_back({row_rc, std::string(act_id), std::string(label)});
+    };
+
+    auto draw_cype_radio = [&](const RectPx& row_rc, bool selected, std::string_view label, std::string_view act_id) {
+        RectPx box{row_rc.x, row_rc.y + (row_rc.height - 14) / 2, 14, 14};
+        FillRectColor(hdc, box, {255, 255, 255});
+        DrawBorderRect(hdc, box, selected ? RgbColor{0, 102, 204} : RgbColor{115, 120, 128});
+        if (selected) {
+            FillRectColor(hdc, {box.x + 3, box.y + 3, 8, 8}, {0, 102, 204});
+        }
+        DrawTextUtf8(hdc, {row_rc.x + 22, row_rc.y, row_rc.width - 22, row_rc.height}, label,
+                     {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, selected ? ctx->font_bold : ctx->font_ui);
+        ctx->hit_regions.push_back({row_rc, std::string(act_id), std::string(label)});
+    };
+
+    auto draw_cype_edit_box = [&](const RectPx& erc, GuiEditField field, std::string_view current_val, std::string_view act_id, bool multiline = false) {
+        const bool focused = (ctx->active_edit_field == field);
+        FillRectColor(hdc, erc, focused ? RgbColor{255, 255, 242} : RgbColor{255, 255, 255});
+        DrawBorderRect(hdc, erc, focused ? RgbColor{0, 120, 215} : RgbColor{140, 145, 152});
+        std::string shown = focused ? (ctx->edit_buffer + "|") : std::string(current_val);
+        UINT flags = multiline ? (DT_LEFT | DT_TOP | DT_WORDBREAK) : (DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextUtf8(hdc, {erc.x + 5, erc.y + (multiline ? 4 : 0), erc.width - 10, erc.height - (multiline ? 6 : 0)},
+                     shown, {15, 18, 24}, flags, ctx->font_ui);
+        ctx->hit_regions.push_back({erc, std::string(act_id), std::string(current_val)});
+    };
+
+    auto draw_cype_combo = [&](const RectPx& crc, GuiDropdownId dd_id, std::string_view current_val, std::string_view act_id) {
+        const bool is_open = (ctx->open_dropdown == dd_id);
+        const bool hov = crc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+        FillRectColor(hdc, crc, (is_open || hov) ? RgbColor{229, 241, 251} : RgbColor{232, 232, 232});
+        DrawBorderRect(hdc, crc, (is_open || hov) ? RgbColor{0, 120, 215} : RgbColor{166, 166, 166});
+        DrawTextUtf8(hdc, {crc.x + 6, crc.y, crc.width - 22, crc.height}, current_val,
+                     {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        DrawTextUtf8(hdc, {crc.right() - 18, crc.y, 16, crc.height}, "v",
+                     {60, 64, 72}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({crc, std::string(act_id), std::string(current_val)});
+    };
+
+    if (ctx->show_report_modal) {
+        const int mw = 820;
+        const int mh = 540;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(50, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, ctx->report_modal_title);
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        RectPx body_rc{mx + 14, my + 38, mw - 28, mh - 86};
+        FillRectColor(hdc, body_rc, {255, 255, 255});
+        DrawBorderRect(hdc, body_rc, {180, 185, 192});
+        DrawTextUtf8(hdc, {body_rc.x + 10, body_rc.y + 8, body_rc.width - 20, body_rc.height - 16},
+                     ctx->report_modal_body, {24, 28, 34}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+        draw_cype_button({mx + mw - 116, my + mh - 38, 102, 26}, "Cerrar", "MODAL_CANCEL", true);
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::NuevaObraClave) {
+        // DIÁLOGO 1: Nueva obra (02_dialog_nueva_obra.png) — 535 x 297
+        const int mw = 540;
+        const int mh = 304;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(60, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Nueva obra");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const auto& dlg = ctx->app->dlg_nueva_obra();
+        RectPx grp{mx + 8, my + 34, mw - 16, mh - 78};
+        DrawBorderRect(hdc, grp, {205, 208, 214});
+
+        DrawTextUtf8(hdc, {grp.x + 10, grp.y + 12, 130, 22}, "Directorio:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 145, grp.y + 12, 268, 22}, GuiEditField::NuevaObraDirectorio,
+                           dlg.directorio(), "EDIT_NO_DIR");
+        draw_cype_button({grp.x + 420, grp.y + 11, 92, 24}, "Examinar", "BTN_NO_BROWSE");
+
+        DrawTextUtf8(hdc, {grp.x + 10, grp.y + 44, 130, 22}, "Nombre del fichero:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 145, grp.y + 44, 210, 22}, GuiEditField::NuevaObraClave,
+                           dlg.nombre_fichero(), "EDIT_NO_CLAVE");
+        DrawTextUtf8(hdc, {grp.x + 362, grp.y + 44, 140, 22}, ".ed3  (Haz clic para editar)", {70, 75, 84},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        DrawTextUtf8(hdc, {grp.x + 10, grp.y + 76, 130, 22}, "Descripción:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 10, grp.y + 100, grp.width - 20, 110}, GuiEditField::NuevaObraDescripcion,
+                           dlg.descripcion(), "EDIT_NO_DESC", true);
+
+        draw_cype_button({mx + mw - 196, my + mh - 34, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 98, my + mh - 34, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra) {
+        // DIÁLOGO 2: Asistente Nueva obra (03_dialog_wizard_nueva_obra.png) — 640 x 478
+        const int mw = 650;
         const int mh = 480;
         const int mx = std::max(40, (win_w - mw) / 2);
         const int my = std::max(60, (win_h - mh) / 2);
         RectPx mrc{mx, my, mw, mh};
-        FillRectColor(hdc, mrc, {245, 246, 248});
-        FillRectColor(hdc, {mx, my, mw, 30}, pal.dialogo_barra_titulo_roja);
-        DrawBorderRect(hdc, mrc, {90, 20, 20});
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Nueva obra");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
 
-        std::string title = ctx->report_modal_title;
-        if (ctx->app->active_modal_dialog() == ActiveModalDialog::NuevaObraClave) {
-            title = "Nueva obra (ed3obra) — Clave y descripción del proyecto";
-        } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra) {
-            title = "Asistente de Nueva Obra — Selección de generador (Obra vacía / IFC / DXF / Generador de Pórticos)";
-        } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::DatosGenerales) {
-            title = "Datos generales de la obra — Normativas, Materiales, Acciones y Terreno";
-        } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
-            title = "Estados límite (sestlim.dll / combs.dll) — Combinaciones E.L.U. y E.L.S.";
+        const auto& wiz = ctx->app->wizard_nueva_obra();
+        const auto modo = wiz.modo_seleccionado();
+
+        // Panel izquierdo con radio buttons y descripción detallada
+        RectPx left_rc{mx + 10, my + 36, 405, mh - 82};
+        DrawBorderRect(hdc, left_rc, {205, 208, 214});
+
+        draw_cype_radio({left_rc.x + 12, left_rc.y + 14, left_rc.width - 24, 24},
+                        modo == ModoCreacionNuevaObra::ObraVacia,
+                        "Obra vacía", "WIZ_MODE_VACIA");
+        draw_cype_radio({left_rc.x + 12, left_rc.y + 44, left_rc.width - 24, 24},
+                        modo == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC,
+                        "Introducción automática IFC", "WIZ_MODE_IFC");
+        draw_cype_radio({left_rc.x + 12, left_rc.y + 74, left_rc.width - 24, 24},
+                        modo == ModoCreacionNuevaObra::ImportacionDxfDwgTxt,
+                        "Importación de ficheros de texto y de ficheros DXF o DWG", "WIZ_MODE_DXF");
+        draw_cype_radio({left_rc.x + 12, left_rc.y + 104, left_rc.width - 24, 24},
+                        modo == ModoCreacionNuevaObra::GeneradorPorticos,
+                        "Generador de Pórticos integrado", "WIZ_MODE_PORTICOS");
+
+        FillRectColor(hdc, {left_rc.x + 8, left_rc.y + 140, left_rc.width - 16, 1}, {205, 208, 214});
+
+        std::string mode_desc;
+        if (modo == ModoCreacionNuevaObra::ObraVacia) {
+            mode_desc = "Crea una obra nueva vacía en CYPE 3D.\r\n\r\n"
+                        "Al pulsar Aceptar se abrirá automáticamente el diálogo modal de Datos generales "
+                        "(Normas, Acero laminado y conformado, Hormigón, Madera, Aluminio, Acciones sísmicas, "
+                        "Resistencia al fuego, Estados límite y Terreno de cimentación).";
+        } else if (modo == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC) {
+            mode_desc = "Permite generar automáticamente la estructura a partir de un modelo arquitectónico o estructural en formato IFC.";
+        } else if (modo == ModoCreacionNuevaObra::ImportacionDxfDwgTxt) {
+            mode_desc = "Genera una estructura espacial de nudos y barras a partir de las líneas de ficheros DXF, DWG o de texto.";
+        } else {
+            mode_desc = "Crea la geometría y las cargas de viento y nieve de una nave industrial de pórticos "
+                        "y la exporta directamente a CYPE 3D, abriendo a continuación los Datos generales de la obra.";
         }
-        DrawTextUtf8(hdc, {mx + 12, my, mw - 24, 30}, title, {255, 255, 255},
+        DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 154, left_rc.width - 28, left_rc.height - 164},
+                     mode_desc, {35, 40, 48}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
+
+        // Panel derecho con previsualización alámbrica 3D (CypeAreaDibujo)
+        RectPx prev_rc{mx + 423, my + 36, 216, 165};
+        FillRectColor(hdc, prev_rc, {191, 191, 191});
+        DrawBorderRect(hdc, prev_rc, {150, 154, 162});
+
+        HPEN pen_wire = CreatePen(PS_SOLID, 1, RGB(0, 110, 110));
+        HGDIOBJ old_pen = SelectObject(hdc, pen_wire);
+        for (const auto& seg : wiz.preview_wireframe_3d()) {
+            auto project_pt = [&](const core::Vec3d& p) -> POINT {
+                const double ix = (p.x - p.y * 0.55) * 9.5;
+                const double iy = (p.x * 0.30 + p.y * 0.35 - p.z * 1.15) * 9.5;
+                return POINT{
+                    static_cast<LONG>(prev_rc.x + 58 + ix),
+                    static_cast<LONG>(prev_rc.y + 122 + iy)
+                };
+            };
+            const POINT p0 = project_pt(seg.a);
+            const POINT p1 = project_pt(seg.b);
+            MoveToEx(hdc, p0.x, p0.y, nullptr);
+            LineTo(hdc, p1.x, p1.y);
+        }
+        SelectObject(hdc, old_pen);
+        DeleteObject(pen_wire);
+
+        draw_cype_button({mx + mw - 294, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "< Anterior", "MODAL_BACK");
+        draw_cype_button({mx + mw - 98,  my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::DatosGenerales) {
+        // DIÁLOGO 3: Datos generales / Obra vacía (04_dialog_step4.png & 14_dialog_datos_generales.png) — 848 x 774
+        const int mw = 848;
+        const int mh = std::min(774, win_h - 36);
+        const int mx = std::max(20, (win_w - mw) / 2);
+        const int my = std::max(18, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+
+        auto& dlg = ctx->app->dlg_datos_generales();
+        auto& dg = dlg.draft_mut();
+        const std::string dlg_title = dlg.modo_asistente_inicial()
+            ? (dg.descripcion.empty() ? "Obra vacía" : dg.descripcion)
+            : "Datos generales";
+        draw_cype_title_bar(mrc, dlg_title);
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        // Si no estamos en modo asistente, mostrar Clave y Descripción editables arriba (14_dialog_datos_generales.png)
+        int top_y = my + 34;
+        if (!dlg.modo_asistente_inicial()) {
+            RectPx clave_grp{mx + 10, top_y, mw - 20, 32};
+            DrawBorderRect(hdc, clave_grp, {200, 204, 210});
+            DrawTextUtf8(hdc, {clave_grp.x + 10, clave_grp.y + 5, 50, 22}, "Clave:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            DrawTextUtf8(hdc, {clave_grp.x + 60, clave_grp.y + 5, 160, 22}, dg.clave, {15, 55, 120},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            DrawTextUtf8(hdc, {clave_grp.x + 235, clave_grp.y + 5, 85, 22}, "Descripción:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({clave_grp.x + 322, clave_grp.y + 5, clave_grp.width - 332, 22},
+                               GuiEditField::DatosGenDescrObra, dg.descripcion, "EDIT_DG_DESC");
+            top_y += 36;
+        }
+
+        // 3.1 Franja superior de Normas (04_dialog_step4.png)
+        RectPx normas_grp{mx + 10, top_y, mw - 20, 56};
+        DrawBorderRect(hdc, normas_grp, {200, 204, 210});
+        DrawTextUtf8(hdc, {normas_grp.x + 10, normas_grp.y + 16, 62, 22}, "Normas:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+
+        RectPx normas_box{normas_grp.x + 76, normas_grp.y + 6, normas_grp.width - 144, 44};
+        FillRectColor(hdc, normas_box, {247, 248, 250});
+        DrawBorderRect(hdc, normas_box, {195, 198, 205});
+        const std::string normas_line1 =
+            "Hormigón: " + dg.norma_hormigon +
+            "    |    Aceros conformados: " + dg.norma_acero_conformado +
+            "    |    Aceros laminados y armados: " + dg.norma_acero_laminado;
+        const std::string normas_line2 =
+            "Madera: " + dg.norma_madera +
+            "    |    Aluminio Extruido: " + dg.norma_aluminio +
+            "    |    Sismo: " + dg.norma_sismo;
+        DrawTextUtf8(hdc, {normas_box.x + 8, normas_box.y + 4, normas_box.width - 16, 18}, normas_line1,
+                     {25, 30, 38}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        DrawTextUtf8(hdc, {normas_box.x + 8, normas_box.y + 22, normas_box.width - 16, 18}, normas_line2,
+                     {25, 30, 38}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({normas_box, "DG_SUB_NORMAS", "Configurar Normas"});
+
+        RectPx btn_normas{normas_grp.right() - 58, normas_grp.y + 8, 48, 40};
+        draw_cype_button(btn_normas, "", "DG_SUB_NORMAS");
+        DrawProceduralIcon(hdc, {btn_normas.x + 12, btn_normas.y + 8, 24, 24}, 0xB45309, "Normas");
+
+        const int col_y = top_y + 62;
+        const int left_x = mx + 10;
+        const int left_w = 342;
+        const int right_x = mx + 360;
+        const int right_w = mw - 370;
+
+        // 3.2 Columna Izquierda: Grupo Perfiles (Acero laminado, Acero conformado, Hormigón, Madera, Aluminio)
+        RectPx grp_perfiles{left_x, col_y, left_w, 168};
+        draw_cype_group_box(grp_perfiles, "Perfiles");
+
+        DrawTextUtf8(hdc, {left_x + 12, col_y + 22, 118, 22}, "Acero laminado:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 132, col_y + 22, 164, 22}, GuiDropdownId::AceroLaminado,
+                        dg.acero_laminado, "DD_OPEN_ACERO_LAM");
+        draw_cype_button({left_x + 302, col_y + 22, 28, 22}, "fy", "DG_INFO_FY_LAM");
+
+        DrawTextUtf8(hdc, {left_x + 12, col_y + 50, 118, 22}, "Acero conformado:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 132, col_y + 50, 164, 22}, GuiDropdownId::AceroConformado,
+                        dg.acero_conformado, "DD_OPEN_ACERO_CONF");
+        draw_cype_button({left_x + 302, col_y + 50, 28, 22}, "fy", "DG_INFO_FY_CONF");
+
+        DrawTextUtf8(hdc, {left_x + 12, col_y + 78, 118, 22}, "Hormigón:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 132, col_y + 78, 198, 22}, GuiDropdownId::HormigonPerfil,
+                        dg.hormigon_estructural, "DD_OPEN_HORM_PERFIL");
+
+        // Botones Madera y Aluminio con icono y valor actual
+        RectPx btn_madera{left_x + 28, col_y + 108, 132, 34};
+        draw_cype_button(btn_madera, "", "DG_SUB_MADERA");
+        DrawProceduralIcon(hdc, {btn_madera.x + 8, btn_madera.y + 7, 20, 20}, 0xB45309, "Madera");
+        DrawTextUtf8(hdc, {btn_madera.x + 34, btn_madera.y + 2, 94, 16}, "Madera", {20, 22, 26},
                      DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {btn_madera.x + 34, btn_madera.y + 16, 94, 14},
+                     dg.madera + " (" + dg.clase_servicio_madera + ")",
+                     {70, 76, 86}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
 
-        RectPx body_rc{mx + 16, my + 42, mw - 32, mh - 96};
-        FillRectColor(hdc, body_rc, {255, 255, 255});
-        DrawBorderRect(hdc, body_rc, {190, 196, 205});
+        RectPx btn_aluminio{left_x + 180, col_y + 108, 136, 34};
+        draw_cype_button(btn_aluminio, "", "DG_SUB_ALUMINIO");
+        DrawProceduralIcon(hdc, {btn_aluminio.x + 8, btn_aluminio.y + 7, 20, 20}, 0x475569, "Aluminio");
+        DrawTextUtf8(hdc, {btn_aluminio.x + 34, btn_aluminio.y + 2, 98, 16}, "Aluminio", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {btn_aluminio.x + 34, btn_aluminio.y + 16, 98, 14}, dg.aluminio,
+                     {70, 76, 86}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
 
-        std::string content_text = ctx->report_modal_body;
-        if (ctx->app->active_modal_dialog() == ActiveModalDialog::NuevaObraClave) {
-            content_text =
-                "Fichero de obra (.ed3): " + ctx->app->dlg_nueva_obra().full_ed3_path().string() + "\r\n\r\n"
-                "Descripción: " + ctx->app->dlg_nueva_obra().descripcion() + "\r\n\r\n"
-                "Pulse [Aceptar / Siguiente] para pasar al Asistente de creación (Generador de Pórticos / Obra vacía).";
-        } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra) {
-            content_text =
-                "Modo seleccionado: Generador de Pórticos integrado (ed3genport) / Nave Industrial 3D\r\n\r\n"
-                "• Generación automática de pórticos biempotrados, correas ZF, cargas de viento CTE/EC1 y nieve.\r\n"
-                "• Previsualización vectorial 3D activa (" +
-                std::to_string(ctx->app->wizard_nueva_obra().preview_wireframe_3d().size()) + " segmentos).\r\n\r\n"
-                "Pulse [Aceptar / Siguiente] para confirmar y revisar los Datos Generales.";
-        } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
-                   ctx->app->active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
-            const auto& dg = ctx->app->obra().datos_generales();
-            content_text =
-                "Normativa Hormigón:          " + dg.norma_hormigon + " (" + dg.hormigon_estructural + ")\r\n"
-                "Normativa Acero Laminado:    " + dg.norma_acero_laminado + " (" + dg.acero_laminado + ")\r\n"
-                "Normativa Acero Conformado:  " + dg.norma_acero_conformado + " (" + dg.acero_conformado + ")\r\n"
-                "Normativa Madera / Aluminio: " + dg.norma_madera + " / " + dg.norma_aluminio + "\r\n"
-                "Tensión admisible terreno:   " + std::to_string(core::round_decimals(dg.tension_terreno_persistente_mpa, 2)) + " MPa\r\n"
-                "Análisis Sísmico Dinámico:   " + std::string(dg.con_sismo_dinamico ? "Activado (Modal Espectral CQC)" : "No") + "\r\n\r\n"
-                "Pulse [Aceptar] para aplicar a la obra y abrir el entorno 3D.";
+        // 3.3 Columna Izquierda: Grupo Acciones
+        const int acc_y = col_y + 174;
+        RectPx grp_acciones{left_x, acc_y, left_w, 294};
+        draw_cype_group_box(grp_acciones, "Acciones");
+
+        draw_cype_checkbox({left_x + 16, acc_y + 22, 190, 22}, dg.con_sismo_dinamico,
+                           "Con sismo dinámico", "DG_TOGGLE_SISMO");
+        draw_cype_button({left_x + 216, acc_y + 20, 112, 24}, "Parámetros...", "DG_SUB_SISMO");
+
+        struct AccRowBtn {
+            const char* label;
+            std::string status;
+            const char* act_id;
+            std::uint32_t icon_rgb;
+        };
+        const AccRowBtn acc_rows[] = {
+            {"Resistencia al fuego",
+             dg.resistencia_al_fuego_activa ? ("Activa (" + dg.clase_resistencia_fuego + ")") : "No comprobar",
+             "DG_SUB_FUEGO", 0xDC2626},
+            {"Estados límite (combinaciones)",
+             "Criterio acero: " + dg.estados_limite.criterio_acero_laminado + " | Nieve: " + dg.estados_limite.categoria_uso_nieve,
+             "DG_OPEN_ESTADOS_LIMITE", 0x1D4ED8},
+            {"Hipótesis adicionales",
+             std::to_string(ctx->app->obra().estructura().hipotesis.size()) + " hipótesis definidas",
+             "DG_SUB_HIPOTESIS", 0x047857},
+            {"Cimentación", "Acciones en apoyos", "DG_SUB_HIPOTESIS", 0x7C2D12},
+            {"Proceso constructivo", "Fases de ejecución", "DG_SUB_HIPOTESIS", 0x4338CA}
+        };
+        int ay = acc_y + 54;
+        for (const auto& ar : acc_rows) {
+            DrawTextUtf8(hdc, {left_x + 16, ay + 2, 240, 20}, ar.label, {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            DrawTextUtf8(hdc, {left_x + 16, ay + 20, 240, 16}, ar.status, {80, 86, 98},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            RectPx brc{left_x + left_w - 64, ay + 2, 50, 34};
+            draw_cype_button(brc, "", ar.act_id);
+            DrawProceduralIcon(hdc, {brc.x + 15, brc.y + 7, 20, 20}, ar.icon_rgb, ar.act_id);
+            ctx->hit_regions.push_back({{left_x + 14, ay, left_w - 28, 38}, ar.act_id, ar.label});
+            ay += 46;
         }
 
-        DrawTextUtf8(hdc, {body_rc.x + 12, body_rc.y + 10, body_rc.width - 24, body_rc.height - 20},
-                     content_text, {24, 28, 34}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+        // 3.4 Columna Izquierda: Opciones y Ambiente
+        const int opt_y = acc_y + 300;
+        RectPx grp_opciones{left_x, opt_y, 206, 136};
+        draw_cype_group_box(grp_opciones, "Opciones");
+        draw_cype_button({left_x + 12,  opt_y + 26, 86, 42}, "Pilares",     "DG_SUB_OPCIONES");
+        draw_cype_button({left_x + 108, opt_y + 26, 86, 42}, "Cimentación", "DG_SUB_OPCIONES");
+        draw_cype_button({left_x + 12,  opt_y + 78, 86, 42}, "Vigas",       "DG_SUB_OPCIONES");
+        draw_cype_button({left_x + 108, opt_y + 78, 86, 42}, "Uniones",     "DG_SUB_OPCIONES");
 
-        RectPx btn_ok{mx + mw - 230, my + mh - 42, 104, 30};
-        RectPx btn_cancel{mx + mw - 116, my + mh - 42, 100, 30};
-        FillRectColor(hdc, btn_ok, RgbColor{28, 104, 180});
-        DrawBorderRect(hdc, btn_ok, RgbColor{18, 70, 130});
-        DrawTextUtf8(hdc, btn_ok, "Aceptar", {255, 255, 255}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        RectPx grp_ambiente{left_x + 214, opt_y, 128, 136};
+        draw_cype_group_box(grp_ambiente, "Ambiente");
+        draw_cype_button({grp_ambiente.x + 14, opt_y + 28, 100, 56}, "Vigas", "DD_OPEN_AMBIENTE");
+        DrawTextUtf8(hdc, {grp_ambiente.x + 6, opt_y + 92, 116, 34}, dg.ambiente_vigas,
+                     {45, 52, 64}, DT_CENTER | DT_TOP | DT_WORDBREAK, ctx->font_small);
 
-        FillRectColor(hdc, btn_cancel, RgbColor{220, 224, 230});
-        DrawBorderRect(hdc, btn_cancel, RgbColor{150, 156, 165});
-        DrawTextUtf8(hdc, btn_cancel, "Cerrar", {30, 34, 40}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        // 3.5 Columna Derecha: Hormigón armado
+        RectPx grp_ha{right_x, col_y, right_w, 286};
+        draw_cype_group_box(grp_ha, "Hormigón armado");
 
-        ctx->hit_regions.push_back({btn_ok, "MODAL_OK", "Aceptar"});
-        ctx->hit_regions.push_back({btn_cancel, "MODAL_CANCEL", "Cerrar"});
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 24, 240, 22}, "Hormigón para pilares:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({right_x + 258, col_y + 24, right_w - 272, 22}, GuiDropdownId::HormigonPilares,
+                        dg.hormigon_pilares, "DD_OPEN_HORM_PILARES");
+
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 52, 240, 22}, "Hormigón para vigas de forjado:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({right_x + 258, col_y + 52, right_w - 272, 22}, GuiDropdownId::HormigonVigas,
+                        dg.hormigon_vigas, "DD_OPEN_HORM_VIGAS");
+
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 80, 240, 22}, "Hormigón para elementos de cimentación:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({right_x + 258, col_y + 80, right_w - 272, 22}, GuiDropdownId::HormigonCimentacion,
+                        dg.hormigon_cimentacion, "DD_OPEN_HORM_CIM");
+
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 114, 150, 22}, "Acero de barras:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({right_x + 170, col_y + 114, 180, 22}, GuiDropdownId::AceroBarras,
+                        dg.acero_barras, "DD_OPEN_ACERO_BARRAS");
+        draw_cype_button({right_x + right_w - 110, col_y + 112, 96, 26}, "Detalles H.A.", "DG_SUB_HORMIGON");
+
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 148, 220, 22}, "Características del árido:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({right_x + 236, col_y + 148, right_w - 250, 22}, GuiDropdownId::AridoHormigon,
+                        dg.caracteristicas_arido, "DD_OPEN_ARIDO");
+
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 186, 280, 22}, "Recubrimientos geométricos (cm):", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({right_x + right_w - 134, col_y + 186, 68, 22}, GuiEditField::HormigonRecubrimientoCm,
+                           FormatDoubleCompact(dg.recubrimiento_geometrico_cm, 1), "EDIT_DG_RECUB");
+        draw_cype_button({right_x + right_w - 60, col_y + 184, 46, 24}, "...", "DG_SUB_HORMIGON");
+
+        DrawTextUtf8(hdc, {right_x + 14, col_y + 224, 280, 22}, "Mermas de acero (%):", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({right_x + right_w - 134, col_y + 224, 68, 22}, GuiEditField::HormigonMermaPct,
+                           FormatDoubleCompact(dg.merma_acero_pct, 1), "EDIT_DG_MERMA");
+        draw_cype_button({right_x + right_w - 60, col_y + 222, 46, 24}, "...", "DG_SUB_HORMIGON");
+
+        // 3.6 Columna Derecha: Terreno de cimentación (Zapatas + pestañas Pilotes / Micropilotes)
+        const int terr_y = col_y + 292;
+        RectPx grp_terr{right_x, terr_y, right_w, 318};
+        draw_cype_group_box(grp_terr, "Terreno de cimentación");
+
+        draw_cype_checkbox({right_x + 14, terr_y + 20, right_w - 28, 20},
+                           dg.verificar_deslizamiento_zapatas,
+                           "Verificar deslizamiento de zapatas", "DG_TOGGLE_DESLIZ_ZAP");
+
+        DrawTextUtf8(hdc, {right_x + 14, terr_y + 44, 300, 20},
+                     "Tensión admisible en situaciones persistentes:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({right_x + 318, terr_y + 44, 64, 20}, GuiEditField::TerrenoPersistenteMpa,
+                           FormatDoubleCompact(dg.tension_terreno_persistente_mpa, 2), "EDIT_TERR_PERS");
+        DrawTextUtf8(hdc, {right_x + 388, terr_y + 44, 38, 20}, "MPa", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_button({right_x + right_w - 44, terr_y + 42, 30, 24}, "...", "DG_CYCLE_SOIL_PRESET");
+
+        DrawTextUtf8(hdc, {right_x + 14, terr_y + 70, 300, 20},
+                     "Tensión admisible en situaciones sísmicas y accidentales:", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({right_x + 318, terr_y + 70, 64, 20}, GuiEditField::TerrenoAccidentalMpa,
+                           FormatDoubleCompact(dg.tension_terreno_accidental_mpa, 2), "EDIT_TERR_ACC");
+        DrawTextUtf8(hdc, {right_x + 388, terr_y + 70, 38, 20}, "MPa", {20, 22, 26},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+
+        // Pestañas Pilotes (Hormigón armado) / Micropilotes
+        const bool tab_pilotes = (dlg.pestana_terreno_activa() == PestanaPilotesTerreno::PilotesHormigonArmado);
+        RectPx tab0_rc{right_x + 10, terr_y + 100, 170, 24};
+        RectPx tab1_rc{right_x + 182, terr_y + 100, 110, 24};
+        FillRectColor(hdc, tab0_rc, tab_pilotes ? RgbColor{255, 255, 255} : RgbColor{225, 228, 232});
+        DrawBorderRect(hdc, tab0_rc, {180, 184, 190});
+        DrawTextUtf8(hdc, tab0_rc, "Pilotes (Hormigón armado)", {20, 22, 26},
+                     DT_CENTER | DT_VCENTER | DT_SINGLELINE, tab_pilotes ? ctx->font_bold : ctx->font_ui);
+        ctx->hit_regions.push_back({tab0_rc, "DG_TAB_PILOTES", "Pilotes"});
+
+        FillRectColor(hdc, tab1_rc, !tab_pilotes ? RgbColor{255, 255, 255} : RgbColor{225, 228, 232});
+        DrawBorderRect(hdc, tab1_rc, {180, 184, 190});
+        DrawTextUtf8(hdc, tab1_rc, "Micropilotes", {20, 22, 26},
+                     DT_CENTER | DT_VCENTER | DT_SINGLELINE, !tab_pilotes ? ctx->font_bold : ctx->font_ui);
+        ctx->hit_regions.push_back({tab1_rc, "DG_TAB_MICROPILOTES", "Micropilotes"});
+
+        RectPx tab_body{right_x + 10, terr_y + 123, right_w - 20, 186};
+        FillRectColor(hdc, tab_body, {246, 246, 246});
+        DrawBorderRect(hdc, tab_body, {190, 194, 200});
+
+        if (tab_pilotes) {
+            DrawTextUtf8(hdc, {tab_body.x + 10, tab_body.y + 12, 280, 20},
+                         "Excentricidad para momento mínimo:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({tab_body.x + 318, tab_body.y + 12, 64, 20}, GuiEditField::PiloteRozamientoFusteKpa,
+                               FormatDoubleCompact(dg.pilotes_hormigon.excentricidad_momento_minimo_m, 2), "EDIT_PIL_ROZ");
+            DrawTextUtf8(hdc, {tab_body.x + 388, tab_body.y + 12, 48, 20}, "m", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+
+            DrawTextUtf8(hdc, {tab_body.x + 10, tab_body.y + 40, 304, 34},
+                         "Factor de capacidad portante por fuste y punta:",
+                         {20, 22, 26}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
+            draw_cype_edit_box({tab_body.x + 318, tab_body.y + 46, 64, 20}, GuiEditField::PiloteFraccionDiametro,
+                               FormatDoubleCompact(dg.pilotes_hormigon.factor_pilotes_punta, 2), "EDIT_PIL_FRAC");
+
+            DrawTextUtf8(hdc, {tab_body.x + 10, tab_body.y + 82, 304, 34},
+                         "Coeficiente de pandeo de pilotes:",
+                         {20, 22, 26}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
+            draw_cype_edit_box({tab_body.x + 318, tab_body.y + 88, 64, 20}, GuiEditField::PiloteLongNoColabSupM,
+                               FormatDoubleCompact(dg.pilotes_hormigon.coeficiente_pandeo, 2), "EDIT_PIL_LONG");
+
+            draw_cype_checkbox({tab_body.x + 10, tab_body.y + 126, 380, 22},
+                               dg.pilotes_hormigon.considerar_esfuerzos_axil_reducido,
+                               "Considerar esfuerzos con axil reducido", "DG_TOGGLE_PIL_ROZ_NEG");
+            draw_cype_checkbox({tab_body.x + 10, tab_body.y + 152, 380, 22},
+                               dg.pilotes_hormigon.analisis_estabilidad_lateral,
+                               "Análisis de estabilidad lateral", "DG_TOGGLE_PIL_PANDEO");
+        } else {
+            DrawTextUtf8(hdc, {tab_body.x + 10, tab_body.y + 20, 300, 24},
+                         "Excentricidad para momento mínimo en micropilotes:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({tab_body.x + 318, tab_body.y + 20, 64, 22}, GuiEditField::MicropiloteAdherenciaKpa,
+                               FormatDoubleCompact(dg.micropilotes.excentricidad_momento_minimo_m, 2), "EDIT_MICRO_ADH");
+            DrawTextUtf8(hdc, {tab_body.x + 388, tab_body.y + 20, 48, 22}, "m", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+
+            DrawTextUtf8(hdc, {tab_body.x + 10, tab_body.y + 62, 300, 24},
+                         "Coeficiente de pandeo en micropilotes:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({tab_body.x + 318, tab_body.y + 62, 64, 22}, GuiEditField::MicropiloteLongNoColabM,
+                               FormatDoubleCompact(dg.micropilotes.coeficiente_pandeo, 2), "EDIT_MICRO_LONG");
+        }
+
+        // 3.7 Botonera inferior (Modo Asistente: Cancelar, < Anterior, Siguiente >, Terminar | Modo Edición: Aceptar, Cancelar)
+        const int btn_y = my + mh - 32;
+        if (dlg.modo_asistente_inicial()) {
+            draw_cype_button({mx + mw - 388, btn_y, 88, 24}, "Cancelar",    "MODAL_CANCEL");
+            draw_cype_button({mx + mw - 292, btn_y, 88, 24}, "< Anterior",  "MODAL_BACK");
+            draw_cype_button({mx + mw - 196, btn_y, 88, 24}, "Siguiente >", "DG_OPEN_ESTADOS_LIMITE");
+            draw_cype_button({mx + mw - 100, btn_y, 88, 24}, "Terminar",    "MODAL_OK", true);
+        } else {
+            draw_cype_button({mx + mw - 196, btn_y, 88, 24}, "Aceptar",  "MODAL_OK", true);
+            draw_cype_button({mx + mw - 100, btn_y, 88, 24}, "Cancelar", "MODAL_CANCEL");
+        }
+
+        // 3.8 Sub-diálogos modales emergentes sobre Datos Generales (Normas, Madera, Aluminio, Sismo, Fuego, Hormigón, Hipótesis, Opciones)
+        if (dlg.submodal_activo() != SubmodalDatosGenerales::Ninguno) {
+            const int smw = 560;
+            const int smh = 360;
+            const int smx = mx + (mw - smw) / 2;
+            const int smy = my + (mh - smh) / 2;
+            RectPx smrc{smx, smy, smw, smh};
+            FillRectColor(hdc, smrc, {244, 245, 247});
+
+            const auto sub = dlg.submodal_activo();
+            std::string sub_title = "Configuración";
+            if (sub == SubmodalDatosGenerales::Normas) sub_title = "Normas para el cálculo de la estructura";
+            else if (sub == SubmodalDatosGenerales::Madera) sub_title = "Perfiles de madera — Clase resistente y clase de servicio";
+            else if (sub == SubmodalDatosGenerales::Aluminio) sub_title = "Perfiles de aluminio extruido — Aleación y temple";
+            else if (sub == SubmodalDatosGenerales::SismoDinamico) sub_title = "Acción sísmica dinámica — Análisis modal espectral";
+            else if (sub == SubmodalDatosGenerales::ResistenciaFuego) sub_title = "Comprobación de resistencia al fuego";
+            else if (sub == SubmodalDatosGenerales::HormigonArmado) sub_title = "Hormigón armado — Árido, recubrimientos y mermas";
+            else if (sub == SubmodalDatosGenerales::HipotesisAdicionales) sub_title = "Hipótesis adicionales (Sobrecarga, Viento, Nieve, Sismo)";
+            else if (sub == SubmodalDatosGenerales::OpcionesCalculo) sub_title = "Opciones de cálculo y Sistema de Unidades";
+
+            draw_cype_title_bar(smrc, sub_title, "DG_SUB_CLOSE");
+            DrawBorderRect(hdc, smrc, {90, 20, 20});
+
+            RectPx sbody{smx + 12, smy + 38, smw - 24, smh - 82};
+            FillRectColor(hdc, sbody, {255, 255, 255});
+            DrawBorderRect(hdc, sbody, {195, 200, 208});
+
+            if (sub == SubmodalDatosGenerales::Normas) {
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 8, sbody.width - 24, 20},
+                             "Asistentes normativos rápidos (configuran todas las normas a la vez):",
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+                draw_cype_button({sbody.x + 12,  sbody.y + 32, 162, 26}, "España (CE / CTE)",     "DG_PRESET_ESP");
+                draw_cype_button({sbody.x + 184, sbody.y + 32, 162, 26}, "Eurocódigos (EN)",      "DG_PRESET_EURO");
+                draw_cype_button({sbody.x + 356, sbody.y + 32, 168, 26}, "ACI / AISC / NDS (US)", "DG_PRESET_USA");
+
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 72, 180, 22}, "Hormigón:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 200, sbody.y + 72, 320, 22}, GuiDropdownId::NormaHormigon, dg.norma_hormigon, "DD_OPEN_NORMA_HORM");
+
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 102, 180, 22}, "Acero laminado y armado:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 200, sbody.y + 102, 320, 22}, GuiDropdownId::NormaAceroLaminado, dg.norma_acero_laminado, "DD_OPEN_NORMA_LAM");
+
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 132, 180, 22}, "Acero conformado:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 200, sbody.y + 132, 320, 22}, GuiDropdownId::NormaAceroConformado, dg.norma_acero_conformado, "DD_OPEN_NORMA_CONF");
+
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 162, 180, 22}, "Madera:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 200, sbody.y + 162, 320, 22}, GuiDropdownId::NormaMadera, dg.norma_madera, "DD_OPEN_NORMA_MAD");
+
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 192, 180, 22}, "Aluminio extruido:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 200, sbody.y + 192, 320, 22}, GuiDropdownId::NormaAluminio, dg.norma_aluminio, "DD_OPEN_NORMA_ALU");
+
+                DrawTextUtf8(hdc, {sbody.x + 12, sbody.y + 222, 180, 22}, "Acciones sísmicas:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 200, sbody.y + 222, 320, 22}, GuiDropdownId::NormaSismo, dg.norma_sismo, "DD_OPEN_NORMA_SISMO");
+            } else if (sub == SubmodalDatosGenerales::Madera) {
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 20, 220, 22}, "Normativa activa de madera:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 20, 270, 22}, GuiDropdownId::NormaMadera, dg.norma_madera, "DD_OPEN_NORMA_MAD");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 62, 220, 22}, "Clase resistente de la madera:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 62, 270, 22}, GuiDropdownId::MaderaClase, dg.madera, "DD_OPEN_MADERA_CLASE");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 104, 220, 22}, "Clase de servicio (humedad):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 104, 270, 22}, GuiDropdownId::MaderaServicio, dg.clase_servicio_madera, "DD_OPEN_MADERA_SERV");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 150, sbody.width - 32, 90},
+                             "• Madera aserrada (C18, C24, C30, D30, D40) y madera laminada encolada (GL24h, GL28h, GL32h).\r\n"
+                             "• La clase de servicio (1: interior seco, 2: cubierto abierto, 3: intemperie) determina el factor kmod y kdef según Eurocódigo 5 / CTE DB SE-M.",
+                             {65, 72, 84}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+            } else if (sub == SubmodalDatosGenerales::Aluminio) {
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 24, 220, 22}, "Normativa activa de aluminio:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 24, 270, 22}, GuiDropdownId::NormaAluminio, dg.norma_aluminio, "DD_OPEN_NORMA_ALU");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 70, 220, 22}, "Aleación y estado de entrega:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 70, 270, 22}, GuiDropdownId::AluminioAleacion, dg.aluminio, "DD_OPEN_ALU_ALEACION");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 124, sbody.width - 32, 90},
+                             "• Aleaciones estructurales disponibles según EN 1999-1-1 (Eurocódigo 9):\r\n"
+                             "  EN AW-6061 T6, EN AW-6063 T6, EN AW-6082 T6, EN AW-5083 O y EN AW-7075 T6.\r\n"
+                             "• Se consideran las propiedades mecánicas f0, fu y reducción en zona afectada térmicamente (HAZ).",
+                             {65, 72, 84}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+            } else if (sub == SubmodalDatosGenerales::SismoDinamico) {
+                auto& cs = dlg.config_sismo_mut();
+                draw_cype_checkbox({sbody.x + 16, sbody.y + 16, 360, 22}, dg.con_sismo_dinamico,
+                                   "Activar cálculo sísmico dinámico (Modal Espectral CQC)", "DG_TOGGLE_SISMO");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 52, 220, 22}, "Norma sísmica:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 52, 270, 22}, GuiDropdownId::NormaSismo, dg.norma_sismo, "DD_OPEN_NORMA_SISMO");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 88, 260, 22}, "Aceleración sísmica básica (ag / g):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 280, sbody.y + 88, 90, 22}, GuiEditField::SismoAceleracionG,
+                                   FormatDoubleCompact(cs.aceleracion_basica_ag_g, 2), "EDIT_SISMO_AG");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 122, 260, 22}, "Coeficiente de contribución (K):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 280, sbody.y + 122, 90, 22}, GuiEditField::SismoFactorSueloS,
+                                   FormatDoubleCompact(cs.coeficiente_contribucion_k, 2), "EDIT_SISMO_S");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 156, 260, 22}, "Amortiguamiento relativo (%):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 280, sbody.y + 156, 90, 22}, GuiEditField::SismoAmortiguamientoPct,
+                                   FormatDoubleCompact(cs.amortiguamiento_porcentaje, 1), "EDIT_SISMO_AMORT");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 190, 260, 22}, "Factor de comportamiento (q / R):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 280, sbody.y + 190, 90, 22}, GuiEditField::SismoFactorQ,
+                                   FormatDoubleCompact(cs.factor_comportamiento_qx, 2), "EDIT_SISMO_Q");
+            } else if (sub == SubmodalDatosGenerales::ResistenciaFuego) {
+                auto& cf = dlg.config_fuego_mut();
+                draw_cype_checkbox({sbody.x + 16, sbody.y + 18, 380, 22}, dg.resistencia_al_fuego_activa,
+                                   "Comprobar la resistencia al fuego de la estructura", "DG_TOGGLE_FUEGO");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 60, 240, 22}, "Resistencia requerida (minutos):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 260, sbody.y + 60, 220, 22}, GuiDropdownId::FuegoResistenciaMin, dg.clase_resistencia_fuego, "DD_OPEN_FUEGO_MIN");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 102, 240, 22}, "Temperatura crítica del acero (°C):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 260, sbody.y + 102, 100, 22}, GuiEditField::FuegoTempCriticaC,
+                                   FormatDoubleCompact(cf.temperatura_critica_acero_c, 0), "EDIT_FUEGO_TEMP");
+
+                draw_cype_checkbox({sbody.x + 16, sbody.y + 144, 420, 22},
+                                   cf.tipo_proteccion_acero != codes::TipoRevestimientoIgnifugo::SinProteccion,
+                                   "Considerar revestimiento / pintura intumescente de protección", "DG_TOGGLE_FUEGO_PROT");
+            } else if (sub == SubmodalDatosGenerales::HormigonArmado) {
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 20, 220, 22}, "Acero en barras:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 20, 260, 22}, GuiDropdownId::AceroBarras, dg.acero_barras, "DD_OPEN_ACERO_BARRAS");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 60, 220, 22}, "Características del árido:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_combo({sbody.x + 240, sbody.y + 60, 260, 22}, GuiDropdownId::AridoHormigon, dg.caracteristicas_arido, "DD_OPEN_ARIDO");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 100, 220, 22}, "Recubrimiento geométrico (cm):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 240, sbody.y + 100, 100, 22}, GuiEditField::HormigonRecubrimientoCm,
+                                   FormatDoubleCompact(dg.recubrimiento_geometrico_cm, 1), "EDIT_DG_RECUB");
+
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 140, 220, 22}, "Porcentaje de mermas de acero (%):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                draw_cype_edit_box({sbody.x + 240, sbody.y + 140, 100, 22}, GuiEditField::HormigonMermaPct,
+                                   FormatDoubleCompact(dg.merma_acero_pct, 1), "EDIT_DG_MERMA");
+            } else if (sub == SubmodalDatosGenerales::HipotesisAdicionales) {
+                DrawTextUtf8(hdc, {sbody.x + 14, sbody.y + 10, sbody.width - 28, 22},
+                             "Hipótesis de carga definidas en la obra (pulse para añadir nuevas hipótesis):",
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+                draw_cype_button({sbody.x + 14,  sbody.y + 38, 120, 26}, "+ Sobrecarga (Q)", "DG_ADD_HIP_Q");
+                draw_cype_button({sbody.x + 142, sbody.y + 38, 120, 26}, "+ Viento (W)",     "DG_ADD_HIP_W");
+                draw_cype_button({sbody.x + 270, sbody.y + 38, 120, 26}, "+ Nieve (N)",      "DG_ADD_HIP_N");
+                draw_cype_button({sbody.x + 398, sbody.y + 38, 120, 26}, "+ Temperatura",    "DG_ADD_HIP_T");
+
+                int hy = sbody.y + 76;
+                for (const auto& h : ctx->app->obra().estructura().hipotesis) {
+                    if (hy + 22 > sbody.bottom()) break;
+                    DrawTextUtf8(hdc, {sbody.x + 18, hy, sbody.width - 36, 20},
+                                 "• [" + h.codigo + "] " + h.descripcion,
+                                 {30, 35, 44}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                    hy += 22;
+                }
+            } else if (sub == SubmodalDatosGenerales::OpcionesCalculo) {
+                DrawTextUtf8(hdc, {sbody.x + 16, sbody.y + 18, 320, 22},
+                             "Sistema de unidades de la obra:", {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+                draw_cype_radio({sbody.x + 20, sbody.y + 46, 360, 24},
+                                dg.sistema_unidades == units::UnitSystem::SI,
+                                "Sistema Internacional SI (kN, m, MPa)", "DG_UNIT_SI");
+                draw_cype_radio({sbody.x + 20, sbody.y + 74, 360, 24},
+                                dg.sistema_unidades == units::UnitSystem::MKS,
+                                "Sistema Técnico MKS (t, m, kp/cm²)", "DG_UNIT_MKS");
+                draw_cype_radio({sbody.x + 20, sbody.y + 102, 360, 24},
+                                dg.sistema_unidades == units::UnitSystem::Imperial,
+                                "Sistema Imperial (kip, ft, ksi)", "DG_UNIT_IMP");
+            }
+
+            draw_cype_button({smx + smw - 104, smy + smh - 34, 90, 24}, "Aceptar", "DG_SUB_CLOSE", true);
+        }
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
+        // DIÁLOGO 4: Estados límite (05_dialog_step5.png) — 356 x 452
+        const int mw = 380;
+        const int mh = 460;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(60, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Estados límite");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        auto& el = ctx->app->dlg_datos_generales().draft_mut().estados_limite;
+
+        RectPx grp_nieve{mx + 10, my + 36, mw - 20, 56};
+        draw_cype_group_box(grp_nieve, "Categoría de uso de sobrecarga de nieve");
+        draw_cype_combo({grp_nieve.x + 10, grp_nieve.y + 22, grp_nieve.width - 20, 22},
+                        GuiDropdownId::EstadosLimiteNieve, el.categoria_uso_nieve, "DD_OPEN_EL_NIEVE");
+
+        RectPx grp_elu{mx + 10, my + 100, mw - 20, 206};
+        draw_cype_group_box(grp_elu, "Situaciones de proyecto E.L.U.");
+        DrawTextUtf8(hdc, {grp_elu.x + 14, grp_elu.y + 24, 150, 20}, "Hormigón:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        DrawTextUtf8(hdc, {grp_elu.x + 180, grp_elu.y + 24, 150, 20}, "EHE-08", {60, 65, 75}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        DrawTextUtf8(hdc, {grp_elu.x + 14, grp_elu.y + 52, 150, 20}, "Elementos de cimentación:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        DrawTextUtf8(hdc, {grp_elu.x + 180, grp_elu.y + 52, 150, 20}, "CTE / EHE-08", {60, 65, 75}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        DrawTextUtf8(hdc, {grp_elu.x + 14, grp_elu.y + 80, 150, 20}, "Acero conformado:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        DrawTextUtf8(hdc, {grp_elu.x + 180, grp_elu.y + 80, 150, 20}, "CTE DB SE-A", {60, 65, 75}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        DrawTextUtf8(hdc, {grp_elu.x + 14, grp_elu.y + 108, 150, 20}, "Acero laminado y armado:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_radio({grp_elu.x + 180, grp_elu.y + 108, 60, 20}, el.criterio_acero_laminado == "CTE", "CTE", "EL_CRIT_CTE");
+        draw_cype_radio({grp_elu.x + 250, grp_elu.y + 108, 60, 20}, el.criterio_acero_laminado == "EC",  "EC",  "EL_CRIT_EC");
+
+        DrawTextUtf8(hdc, {grp_elu.x + 14, grp_elu.y + 136, 150, 20}, "Madera:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        DrawTextUtf8(hdc, {grp_elu.x + 180, grp_elu.y + 136, 150, 20}, "CTE DB SE-M", {60, 65, 75}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        DrawTextUtf8(hdc, {grp_elu.x + 14, grp_elu.y + 164, 150, 20}, "Aluminio Extruido:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        DrawTextUtf8(hdc, {grp_elu.x + 180, grp_elu.y + 164, 150, 20}, "Eurocódigo 9", {60, 65, 75}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        draw_cype_checkbox({mx + 16, my + 318, mw - 32, 24}, el.comprobar_desplazamientos,
+                           "Desplazamientos (E.L.S.)", "EL_TOGGLE_DESPL");
+        draw_cype_checkbox({mx + 16, my + 346, mw - 32, 24}, el.comprobar_tensiones_terreno,
+                           "Tensiones sobre el terreno", "EL_TOGGLE_TERR");
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "EL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "EL_BACK");
+    }
+
+    // 8.9 Si hay un desplegable (ComboBox) abierto, dibujarlo encima de cualquier control modal
+    if (ctx->open_dropdown != GuiDropdownId::None) {
+        std::vector<std::string> items;
+        auto& dlg = ctx->app->dlg_datos_generales();
+        switch (ctx->open_dropdown) {
+            case GuiDropdownId::AceroLaminado:
+                items = dlg.catalogo_aceros_laminados();
+                break;
+            case GuiDropdownId::AceroConformado:
+                items = dlg.catalogo_aceros_conformados();
+                break;
+            case GuiDropdownId::HormigonPerfil:
+            case GuiDropdownId::HormigonPilares:
+            case GuiDropdownId::HormigonVigas:
+            case GuiDropdownId::HormigonCimentacion:
+                items = dlg.catalogo_hormigones();
+                break;
+            case GuiDropdownId::AceroBarras:
+                items = dlg.catalogo_aceros_barras();
+                break;
+            case GuiDropdownId::AridoHormigon:
+                items = dlg.catalogo_aridos();
+                break;
+            case GuiDropdownId::AmbienteVigas:
+                items = dlg.catalogo_ambientes();
+                break;
+            case GuiDropdownId::NormaHormigon:
+                for (const auto& n : codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::Hormigon)) items.push_back(n.nombre_visible);
+                break;
+            case GuiDropdownId::NormaAceroLaminado:
+                for (const auto& n : codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::AceroLaminado)) items.push_back(n.nombre_visible);
+                break;
+            case GuiDropdownId::NormaAceroConformado:
+                for (const auto& n : codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::AceroConformado)) items.push_back(n.nombre_visible);
+                break;
+            case GuiDropdownId::NormaMadera:
+                for (const auto& n : codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::Madera)) items.push_back(n.nombre_visible);
+                break;
+            case GuiDropdownId::NormaAluminio:
+                for (const auto& n : codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::Aluminio)) items.push_back(n.nombre_visible);
+                break;
+            case GuiDropdownId::NormaSismo:
+                items = {"NCSE-02", "Eurocódigo 8 (EN 1998-1)", "ASCE 7-22", "CFE Sismo (México)"};
+                break;
+            case GuiDropdownId::MaderaClase:
+                items = dlg.catalogo_maderas();
+                break;
+            case GuiDropdownId::MaderaServicio:
+                items = dlg.catalogo_clases_servicio_madera();
+                break;
+            case GuiDropdownId::AluminioAleacion:
+                items = dlg.catalogo_aluminios();
+                break;
+            case GuiDropdownId::FuegoResistenciaMin:
+                items = {"R 15", "R 30", "R 45", "R 60", "R 90", "R 120", "R 180", "R 240"};
+                break;
+            case GuiDropdownId::EstadosLimiteNieve:
+                items = {"Altitud <= 1000 m", "Altitud > 1000 m", "Sin sobrecarga de nieve"};
+                break;
+            default:
+                break;
+        }
+        if (!items.empty()) {
+            const int item_h = 22;
+            const int pop_w = std::max(180, ctx->dropdown_anchor_rc.width);
+            const int pop_h = static_cast<int>(items.size()) * item_h + 4;
+            const int pop_x = ctx->dropdown_anchor_rc.x;
+            const int pop_y = std::min(win_h - pop_h - 10, ctx->dropdown_anchor_rc.bottom());
+            RectPx pop_rc{pop_x, pop_y, pop_w, pop_h};
+            FillRectColor(hdc, pop_rc, {255, 255, 255});
+            DrawBorderRect(hdc, pop_rc, {0, 102, 204});
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                RectPx irc{pop_x + 2, pop_y + 2 + static_cast<int>(i) * item_h, pop_w - 4, item_h};
+                const bool ihov = irc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+                if (ihov) {
+                    FillRectColor(hdc, irc, {0, 120, 215});
+                }
+                DrawTextUtf8(hdc, {irc.x + 6, irc.y, irc.width - 12, irc.height}, items[i],
+                             ihov ? RgbColor{255, 255, 255} : RgbColor{20, 22, 26},
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ctx->hit_regions.push_back({irc, "DD_PICK_" + std::to_string(i), items[i]});
+            }
+        }
     }
 
     // 9. Selector inferior de solapas (Estructura / Cimentación) y Barra de Estado
@@ -1971,9 +2919,438 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                  DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
 }
 
-void HandleHitAction(Win32GuiContext* ctx, const std::string& action) {
+void CommitActiveEditField(Win32GuiContext* ctx) {
+    if (!ctx || !ctx->app || ctx->active_edit_field == GuiEditField::None) return;
+    auto& app = *ctx->app;
+    auto& dg = app.dlg_datos_generales().draft_mut();
+    const std::string val = ctx->edit_buffer;
+
+    auto parse_pos_double = [](const std::string& s, double fallback) -> double {
+        try {
+            std::string clean = s;
+            for (char& c : clean) {
+                if (c == ',') c = '.';
+            }
+            const double v = std::stod(clean);
+            return v >= 0.0 ? v : fallback;
+        } catch (...) {
+            return fallback;
+        }
+    };
+
+    switch (ctx->active_edit_field) {
+        case GuiEditField::NuevaObraDirectorio:
+            if (!val.empty()) app.dlg_nueva_obra().set_directorio(val);
+            break;
+        case GuiEditField::NuevaObraClave:
+            if (!val.empty()) app.dlg_nueva_obra().set_nombre_fichero(val);
+            break;
+        case GuiEditField::NuevaObraDescripcion:
+            app.dlg_nueva_obra().set_descripcion(val);
+            break;
+        case GuiEditField::DatosGenDescrObra:
+            dg.descripcion = val;
+            break;
+        case GuiEditField::TerrenoPersistenteMpa:
+            dg.tension_terreno_persistente_mpa = parse_pos_double(val, dg.tension_terreno_persistente_mpa);
+            break;
+        case GuiEditField::TerrenoAccidentalMpa:
+            dg.tension_terreno_accidental_mpa = parse_pos_double(val, dg.tension_terreno_accidental_mpa);
+            break;
+        case GuiEditField::PiloteRozamientoFusteKpa:
+            dg.pilotes_hormigon.excentricidad_momento_minimo_m = parse_pos_double(val, dg.pilotes_hormigon.excentricidad_momento_minimo_m);
+            break;
+        case GuiEditField::PiloteFraccionDiametro:
+            dg.pilotes_hormigon.factor_pilotes_punta = parse_pos_double(val, dg.pilotes_hormigon.factor_pilotes_punta);
+            break;
+        case GuiEditField::PiloteLongNoColabSupM:
+            dg.pilotes_hormigon.coeficiente_pandeo = parse_pos_double(val, dg.pilotes_hormigon.coeficiente_pandeo);
+            break;
+        case GuiEditField::MicropiloteAdherenciaKpa:
+            dg.micropilotes.excentricidad_momento_minimo_m = parse_pos_double(val, dg.micropilotes.excentricidad_momento_minimo_m);
+            break;
+        case GuiEditField::MicropiloteLongNoColabM:
+            dg.micropilotes.coeficiente_pandeo = parse_pos_double(val, dg.micropilotes.coeficiente_pandeo);
+            break;
+        case GuiEditField::HormigonRecubrimientoCm:
+            dg.recubrimiento_geometrico_cm = parse_pos_double(val, dg.recubrimiento_geometrico_cm);
+            break;
+        case GuiEditField::HormigonMermaPct:
+            dg.merma_acero_pct = parse_pos_double(val, dg.merma_acero_pct);
+            break;
+        case GuiEditField::SismoAceleracionG: {
+            const double v = parse_pos_double(val, dg.aceleracion_sismica_basica_g);
+            dg.aceleracion_sismica_basica_g = v;
+            app.dlg_datos_generales().config_sismo_mut().aceleracion_basica_ag_g = v;
+            break;
+        }
+        case GuiEditField::SismoFactorSueloS: {
+            const double v = parse_pos_double(val, app.dlg_datos_generales().config_sismo().coeficiente_contribucion_k);
+            app.dlg_datos_generales().config_sismo_mut().coeficiente_contribucion_k = v;
+            break;
+        }
+        case GuiEditField::SismoAmortiguamientoPct:
+            app.dlg_datos_generales().config_sismo_mut().amortiguamiento_porcentaje =
+                parse_pos_double(val, app.dlg_datos_generales().config_sismo().amortiguamiento_porcentaje);
+            break;
+        case GuiEditField::SismoFactorQ: {
+            const double v = parse_pos_double(val, app.dlg_datos_generales().config_sismo().factor_comportamiento_qx);
+            dg.factor_ductilidad_q = v;
+            app.dlg_datos_generales().config_sismo_mut().factor_comportamiento_qx = v;
+            app.dlg_datos_generales().config_sismo_mut().factor_comportamiento_qy = v;
+            break;
+        }
+        case GuiEditField::FuegoTempCriticaC:
+            app.dlg_datos_generales().config_fuego_mut().temperatura_critica_acero_c =
+                parse_pos_double(val, app.dlg_datos_generales().config_fuego().temperatura_critica_acero_c);
+            break;
+        default:
+            break;
+    }
+    ctx->active_edit_field = GuiEditField::None;
+    ctx->edit_replace_on_first_char = false;
+}
+
+void BeginEditField(Win32GuiContext* ctx, GuiEditField field, std::string initial_text) {
+    CommitActiveEditField(ctx);
+    ctx->open_dropdown = GuiDropdownId::None;
+    ctx->active_edit_field = field;
+    ctx->edit_buffer = std::move(initial_text);
+    ctx->edit_replace_on_first_char = true;
+}
+
+void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const RectPx& hit_rc = {}) {
     if (!ctx || !ctx->app) return;
     auto& app = *ctx->app;
+    auto& dlg = app.dlg_datos_generales();
+    auto& dg = dlg.draft_mut();
+
+    // 1. Selección de un elemento del desplegable activo (ComboBox)
+    if (action.rfind("DD_PICK_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(8)));
+        const GuiDropdownId dd = ctx->open_dropdown;
+        ctx->open_dropdown = GuiDropdownId::None;
+        switch (dd) {
+            case GuiDropdownId::AceroLaminado: {
+                const auto& list = dlg.catalogo_aceros_laminados();
+                if (idx < list.size()) dlg.seleccionar_acero_laminado(list[idx]);
+                break;
+            }
+            case GuiDropdownId::AceroConformado: {
+                const auto& list = dlg.catalogo_aceros_conformados();
+                if (idx < list.size()) dlg.seleccionar_acero_conformado(list[idx]);
+                break;
+            }
+            case GuiDropdownId::HormigonPerfil: {
+                const auto& list = dlg.catalogo_hormigones();
+                if (idx < list.size()) dlg.seleccionar_hormigon_estructural(list[idx]);
+                break;
+            }
+            case GuiDropdownId::HormigonPilares: {
+                const auto& list = dlg.catalogo_hormigones();
+                if (idx < list.size()) dg.hormigon_pilares = list[idx];
+                break;
+            }
+            case GuiDropdownId::HormigonVigas: {
+                const auto& list = dlg.catalogo_hormigones();
+                if (idx < list.size()) dg.hormigon_vigas = list[idx];
+                break;
+            }
+            case GuiDropdownId::HormigonCimentacion: {
+                const auto& list = dlg.catalogo_hormigones();
+                if (idx < list.size()) dg.hormigon_cimentacion = list[idx];
+                break;
+            }
+            case GuiDropdownId::AceroBarras: {
+                const auto& list = dlg.catalogo_aceros_barras();
+                if (idx < list.size()) dlg.seleccionar_acero_barras(list[idx]);
+                break;
+            }
+            case GuiDropdownId::AridoHormigon: {
+                const auto& list = dlg.catalogo_aridos();
+                if (idx < list.size()) dlg.seleccionar_arido(list[idx]);
+                break;
+            }
+            case GuiDropdownId::AmbienteVigas: {
+                const auto& list = dlg.catalogo_ambientes();
+                if (idx < list.size()) dlg.seleccionar_ambiente_vigas(list[idx]);
+                break;
+            }
+            case GuiDropdownId::NormaHormigon: {
+                const auto& list = codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::Hormigon);
+                if (idx < list.size()) dlg.seleccionar_norma_familia(codes::FamiliaNormativa::Hormigon, list[idx].nombre_visible);
+                break;
+            }
+            case GuiDropdownId::NormaAceroLaminado: {
+                const auto& list = codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::AceroLaminado);
+                if (idx < list.size()) dlg.seleccionar_norma_familia(codes::FamiliaNormativa::AceroLaminado, list[idx].nombre_visible);
+                break;
+            }
+            case GuiDropdownId::NormaAceroConformado: {
+                const auto& list = codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::AceroConformado);
+                if (idx < list.size()) dlg.seleccionar_norma_familia(codes::FamiliaNormativa::AceroConformado, list[idx].nombre_visible);
+                break;
+            }
+            case GuiDropdownId::NormaMadera: {
+                const auto& list = codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::Madera);
+                if (idx < list.size()) dlg.seleccionar_norma_familia(codes::FamiliaNormativa::Madera, list[idx].nombre_visible);
+                break;
+            }
+            case GuiDropdownId::NormaAluminio: {
+                const auto& list = codes::NormativaEngine::catalogo_normas(codes::FamiliaNormativa::Aluminio);
+                if (idx < list.size()) dlg.seleccionar_norma_familia(codes::FamiliaNormativa::Aluminio, list[idx].nombre_visible);
+                break;
+            }
+            case GuiDropdownId::NormaSismo: {
+                const std::string list[] = {"NCSE-02", "Eurocódigo 8 (EN 1998-1)", "ASCE 7-22", "CFE Sismo (México)"};
+                if (idx < 4) dg.norma_sismo = list[idx];
+                break;
+            }
+            case GuiDropdownId::MaderaClase: {
+                const auto& list = dlg.catalogo_maderas();
+                if (idx < list.size()) dlg.seleccionar_madera(list[idx]);
+                break;
+            }
+            case GuiDropdownId::MaderaServicio: {
+                const auto& list = dlg.catalogo_clases_servicio_madera();
+                if (idx < list.size()) dlg.seleccionar_clase_servicio_madera(list[idx]);
+                break;
+            }
+            case GuiDropdownId::AluminioAleacion: {
+                const auto& list = dlg.catalogo_aluminios();
+                if (idx < list.size()) dlg.seleccionar_aluminio(list[idx]);
+                break;
+            }
+            case GuiDropdownId::FuegoResistenciaMin: {
+                const std::string list[] = {"R 15", "R 30", "R 45", "R 60", "R 90", "R 120", "R 180", "R 240"};
+                if (idx < 8) {
+                    dg.clase_resistencia_fuego = list[idx];
+                    dlg.config_fuego_mut().resistencia_requerida = static_cast<codes::ClaseResistenciaFuego>(idx);
+                }
+                break;
+            }
+            case GuiDropdownId::EstadosLimiteNieve: {
+                const std::string list[] = {"Altitud <= 1000 m", "Altitud > 1000 m", "Sin sobrecarga de nieve"};
+                if (idx < 3) {
+                    dg.estados_limite.categoria_uso_nieve = list[idx];
+                    dlg.dialogo_estados_limite().config_mut().categoria_uso_nieve = list[idx];
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    CommitActiveEditField(ctx);
+
+    auto toggle_dropdown = [&](GuiDropdownId id) {
+        if (ctx->open_dropdown == id) {
+            ctx->open_dropdown = GuiDropdownId::None;
+        } else {
+            ctx->open_dropdown = id;
+            ctx->dropdown_anchor_rc = hit_rc;
+        }
+        RefreshAllWindows(ctx);
+    };
+
+    if (action == "DD_OPEN_ACERO_LAM")     { toggle_dropdown(GuiDropdownId::AceroLaminado); return; }
+    if (action == "DD_OPEN_ACERO_CONF")    { toggle_dropdown(GuiDropdownId::AceroConformado); return; }
+    if (action == "DD_OPEN_HORM_PERFIL")   { toggle_dropdown(GuiDropdownId::HormigonPerfil); return; }
+    if (action == "DD_OPEN_HORM_PILARES")  { toggle_dropdown(GuiDropdownId::HormigonPilares); return; }
+    if (action == "DD_OPEN_HORM_VIGAS")    { toggle_dropdown(GuiDropdownId::HormigonVigas); return; }
+    if (action == "DD_OPEN_HORM_CIM")      { toggle_dropdown(GuiDropdownId::HormigonCimentacion); return; }
+    if (action == "DD_OPEN_ACERO_BARRAS")  { toggle_dropdown(GuiDropdownId::AceroBarras); return; }
+    if (action == "DD_OPEN_ARIDO")         { toggle_dropdown(GuiDropdownId::AridoHormigon); return; }
+    if (action == "DD_OPEN_AMBIENTE")      { toggle_dropdown(GuiDropdownId::AmbienteVigas); return; }
+    if (action == "DD_OPEN_NORMA_HORM")    { toggle_dropdown(GuiDropdownId::NormaHormigon); return; }
+    if (action == "DD_OPEN_NORMA_LAM")     { toggle_dropdown(GuiDropdownId::NormaAceroLaminado); return; }
+    if (action == "DD_OPEN_NORMA_CONF")    { toggle_dropdown(GuiDropdownId::NormaAceroConformado); return; }
+    if (action == "DD_OPEN_NORMA_MAD")     { toggle_dropdown(GuiDropdownId::NormaMadera); return; }
+    if (action == "DD_OPEN_NORMA_ALU")     { toggle_dropdown(GuiDropdownId::NormaAluminio); return; }
+    if (action == "DD_OPEN_NORMA_SISMO")   { toggle_dropdown(GuiDropdownId::NormaSismo); return; }
+    if (action == "DD_OPEN_MADERA_CLASE")  { toggle_dropdown(GuiDropdownId::MaderaClase); return; }
+    if (action == "DD_OPEN_MADERA_SERV")   { toggle_dropdown(GuiDropdownId::MaderaServicio); return; }
+    if (action == "DD_OPEN_ALU_ALEACION")  { toggle_dropdown(GuiDropdownId::AluminioAleacion); return; }
+    if (action == "DD_OPEN_FUEGO_MIN")     { toggle_dropdown(GuiDropdownId::FuegoResistenciaMin); return; }
+    if (action == "DD_OPEN_EL_NIEVE")      { toggle_dropdown(GuiDropdownId::EstadosLimiteNieve); return; }
+
+    ctx->open_dropdown = GuiDropdownId::None;
+
+    // 2. Activación de campos de edición de texto / numéricos
+    if (action == "EDIT_NO_DIR")   { BeginEditField(ctx, GuiEditField::NuevaObraDirectorio, app.dlg_nueva_obra().directorio()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_NO_CLAVE") { BeginEditField(ctx, GuiEditField::NuevaObraClave, app.dlg_nueva_obra().nombre_fichero()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_NO_DESC")  { BeginEditField(ctx, GuiEditField::NuevaObraDescripcion, app.dlg_nueva_obra().descripcion()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_DG_DESC")  { BeginEditField(ctx, GuiEditField::DatosGenDescrObra, dg.descripcion); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_TERR_PERS"){ BeginEditField(ctx, GuiEditField::TerrenoPersistenteMpa, FormatDoubleCompact(dg.tension_terreno_persistente_mpa, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_TERR_ACC") { BeginEditField(ctx, GuiEditField::TerrenoAccidentalMpa, FormatDoubleCompact(dg.tension_terreno_accidental_mpa, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_ROZ")  { BeginEditField(ctx, GuiEditField::PiloteRozamientoFusteKpa, FormatDoubleCompact(dg.pilotes_hormigon.excentricidad_momento_minimo_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_FRAC") { BeginEditField(ctx, GuiEditField::PiloteFraccionDiametro, FormatDoubleCompact(dg.pilotes_hormigon.factor_pilotes_punta, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_LONG") { BeginEditField(ctx, GuiEditField::PiloteLongNoColabSupM, FormatDoubleCompact(dg.pilotes_hormigon.coeficiente_pandeo, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MICRO_ADH"){ BeginEditField(ctx, GuiEditField::MicropiloteAdherenciaKpa, FormatDoubleCompact(dg.micropilotes.excentricidad_momento_minimo_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MICRO_LONG"){ BeginEditField(ctx, GuiEditField::MicropiloteLongNoColabM, FormatDoubleCompact(dg.micropilotes.coeficiente_pandeo, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_DG_RECUB") { BeginEditField(ctx, GuiEditField::HormigonRecubrimientoCm, FormatDoubleCompact(dg.recubrimiento_geometrico_cm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_DG_MERMA") { BeginEditField(ctx, GuiEditField::HormigonMermaPct, FormatDoubleCompact(dg.merma_acero_pct, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SISMO_AG") { BeginEditField(ctx, GuiEditField::SismoAceleracionG, FormatDoubleCompact(dlg.config_sismo().aceleracion_basica_ag_g, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SISMO_S")  { BeginEditField(ctx, GuiEditField::SismoFactorSueloS, FormatDoubleCompact(dlg.config_sismo().coeficiente_contribucion_k, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SISMO_AMORT"){ BeginEditField(ctx, GuiEditField::SismoAmortiguamientoPct, FormatDoubleCompact(dlg.config_sismo().amortiguamiento_porcentaje, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SISMO_Q")  { BeginEditField(ctx, GuiEditField::SismoFactorQ, FormatDoubleCompact(dlg.config_sismo().factor_comportamiento_qx, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_FUEGO_TEMP"){ BeginEditField(ctx, GuiEditField::FuegoTempCriticaC, FormatDoubleCompact(dlg.config_fuego().temperatura_critica_acero_c, 0)); RefreshAllWindows(ctx); return; }
+
+    // 3. Acciones de los diálogos Nueva Obra, Asistente, Datos Generales y Estados Límite
+    if (action == "BTN_NO_BROWSE" || action == "WELCOME_OPEN") {
+        wchar_t file_buf[MAX_PATH] = L"";
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = ctx->hwnd_main;
+        ofn.lpstrFilter = L"Obras de CYPE 3D (*.ed3)\0*.ed3\0Todos los ficheros (*.*)\0*.*\0";
+        ofn.lpstrFile = file_buf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = L"ed3";
+        if (action == "BTN_NO_BROWSE") {
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+            if (GetSaveFileNameW(&ofn)) {
+                std::filesystem::path p(file_buf);
+                app.dlg_nueva_obra().set_directorio(p.parent_path().string());
+                app.dlg_nueva_obra().set_nombre_fichero(p.stem().string());
+            }
+        } else {
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+            if (GetOpenFileNameW(&ofn)) {
+                std::filesystem::path p(file_buf);
+                if (app.obra_mut().load_ed3(p)) {
+                    app.obra_mut().set_abierta(true);
+                    app.welcome_screen().add_recent_file(p.string(), app.obra().datos_generales().descripcion);
+                }
+            }
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action.rfind("WELCOME_MRU_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(12)));
+        const auto& recents = app.welcome_screen().ultimos_ficheros();
+        if (idx < recents.size()) {
+            const std::filesystem::path p(recents[idx].display_path);
+            if (std::filesystem::exists(p) && app.obra_mut().load_ed3(p)) {
+                app.obra_mut().set_abierta(true);
+            } else {
+                app.load_default_demo_project();
+            }
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action == "WIZ_MODE_VACIA")    { app.wizard_nueva_obra().set_modo_seleccionado(ModoCreacionNuevaObra::ObraVacia); RefreshAllWindows(ctx); return; }
+    if (action == "WIZ_MODE_IFC")      { app.wizard_nueva_obra().set_modo_seleccionado(ModoCreacionNuevaObra::IntroduccionAutomaticaIFC); RefreshAllWindows(ctx); return; }
+    if (action == "WIZ_MODE_DXF")      { app.wizard_nueva_obra().set_modo_seleccionado(ModoCreacionNuevaObra::ImportacionDxfDwgTxt); RefreshAllWindows(ctx); return; }
+    if (action == "WIZ_MODE_PORTICOS") { app.wizard_nueva_obra().set_modo_seleccionado(ModoCreacionNuevaObra::GeneradorPorticos); RefreshAllWindows(ctx); return; }
+
+    if (action == "DG_SUB_NORMAS")     { dlg.set_submodal_activo(SubmodalDatosGenerales::Normas); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_MADERA")     { dlg.set_submodal_activo(SubmodalDatosGenerales::Madera); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_ALUMINIO")   { dlg.set_submodal_activo(SubmodalDatosGenerales::Aluminio); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_SISMO")      { dlg.set_submodal_activo(SubmodalDatosGenerales::SismoDinamico); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_FUEGO")      { dlg.set_submodal_activo(SubmodalDatosGenerales::ResistenciaFuego); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_HORMIGON")   { dlg.set_submodal_activo(SubmodalDatosGenerales::HormigonArmado); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_HIPOTESIS")  { dlg.set_submodal_activo(SubmodalDatosGenerales::HipotesisAdicionales); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_OPCIONES")   { dlg.set_submodal_activo(SubmodalDatosGenerales::OpcionesCalculo); RefreshAllWindows(ctx); return; }
+    if (action == "DG_SUB_CLOSE")      { dlg.set_submodal_activo(SubmodalDatosGenerales::Ninguno); RefreshAllWindows(ctx); return; }
+
+    if (action == "DG_PRESET_ESP")     { dlg.aplicar_asistente_normativo("ESPANA_CE_CTE"); RefreshAllWindows(ctx); return; }
+    if (action == "DG_PRESET_EURO")    { dlg.aplicar_asistente_normativo("EUROCODIGOS"); RefreshAllWindows(ctx); return; }
+    if (action == "DG_PRESET_USA")     { dlg.aplicar_asistente_normativo("INTERNACIONAL_USA"); RefreshAllWindows(ctx); return; }
+
+    if (action == "DG_TOGGLE_SISMO") {
+        dlg.set_sismo_dinamico_activo(!dg.con_sismo_dinamico);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DG_TOGGLE_FUEGO") {
+        dlg.set_resistencia_fuego_activa(!dg.resistencia_al_fuego_activa);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DG_TOGGLE_FUEGO_PROT") {
+        auto& cf = dlg.config_fuego_mut();
+        cf.tipo_proteccion_acero = (cf.tipo_proteccion_acero == codes::TipoRevestimientoIgnifugo::SinProteccion)
+            ? codes::TipoRevestimientoIgnifugo::PinturaIntumescente
+            : codes::TipoRevestimientoIgnifugo::SinProteccion;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DG_TOGGLE_DESLIZ_ZAP") {
+        dg.verificar_deslizamiento_zapatas = !dg.verificar_deslizamiento_zapatas;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DG_TOGGLE_PIL_ROZ_NEG") {
+        dg.pilotes_hormigon.considerar_esfuerzos_axil_reducido = !dg.pilotes_hormigon.considerar_esfuerzos_axil_reducido;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DG_TOGGLE_PIL_PANDEO") {
+        dg.pilotes_hormigon.analisis_estabilidad_lateral = !dg.pilotes_hormigon.analisis_estabilidad_lateral;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DG_TAB_PILOTES")      { dlg.set_pestana_terreno_activa(PestanaPilotesTerreno::PilotesHormigonArmado); RefreshAllWindows(ctx); return; }
+    if (action == "DG_TAB_MICROPILOTES") { dlg.set_pestana_terreno_activa(PestanaPilotesTerreno::Micropilotes); RefreshAllWindows(ctx); return; }
+    if (action == "DG_CYCLE_SOIL_PRESET") {
+        static std::size_t soil_idx = 0;
+        const double pers_presets[] = {0.15, 0.20, 0.25, 0.30, 0.40};
+        const double acc_presets[]  = {0.22, 0.30, 0.38, 0.45, 0.60};
+        soil_idx = (soil_idx + 1) % 5;
+        dg.tension_terreno_persistente_mpa = pers_presets[soil_idx];
+        dg.tension_terreno_accidental_mpa  = acc_presets[soil_idx];
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action == "DG_ADD_HIP_Q") { app.obra_mut().add_hipotesis_carga("Q_Uso", "Sobrecarga de uso adicional", 2); RefreshAllWindows(ctx); return; }
+    if (action == "DG_ADD_HIP_W") { app.obra_mut().add_hipotesis_carga("V_Viento", "Viento adicional", 3); RefreshAllWindows(ctx); return; }
+    if (action == "DG_ADD_HIP_N") { app.obra_mut().add_hipotesis_carga("N_Nieve", "Sobrecarga de nieve", 5); RefreshAllWindows(ctx); return; }
+    if (action == "DG_ADD_HIP_T") { app.obra_mut().add_hipotesis_carga("T_Temp", "Acción térmica", 6); RefreshAllWindows(ctx); return; }
+
+    if (action == "DG_UNIT_SI")  { dg.sistema_unidades = units::UnitSystem::SI; RefreshAllWindows(ctx); return; }
+    if (action == "DG_UNIT_MKS") { dg.sistema_unidades = units::UnitSystem::MKS; RefreshAllWindows(ctx); return; }
+    if (action == "DG_UNIT_IMP") { dg.sistema_unidades = units::UnitSystem::Imperial; RefreshAllWindows(ctx); return; }
+
+    if (action == "DG_OPEN_ESTADOS_LIMITE") {
+        dlg.dialogo_estados_limite().load_from_obra(app.obra());
+        dlg.dialogo_estados_limite().config_mut() = dg.estados_limite;
+        app.set_active_modal_dialog(ActiveModalDialog::EstadosLimite);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EL_CRIT_CTE")    { dg.estados_limite.criterio_acero_laminado = "CTE"; dlg.dialogo_estados_limite().config_mut().criterio_acero_laminado = "CTE"; RefreshAllWindows(ctx); return; }
+    if (action == "EL_CRIT_EC")     { dg.estados_limite.criterio_acero_laminado = "EC";  dlg.dialogo_estados_limite().config_mut().criterio_acero_laminado = "EC";  RefreshAllWindows(ctx); return; }
+    if (action == "EL_TOGGLE_DESPL"){ dg.estados_limite.comprobar_desplazamientos = !dg.estados_limite.comprobar_desplazamientos; dlg.dialogo_estados_limite().config_mut().comprobar_desplazamientos = dg.estados_limite.comprobar_desplazamientos; RefreshAllWindows(ctx); return; }
+    if (action == "EL_TOGGLE_TERR") { dg.estados_limite.comprobar_tensiones_terreno = !dg.estados_limite.comprobar_tensiones_terreno; dlg.dialogo_estados_limite().config_mut().comprobar_tensiones_terreno = dg.estados_limite.comprobar_tensiones_terreno; RefreshAllWindows(ctx); return; }
+    if (action == "EL_OK") {
+        if (dlg.modo_asistente_inicial()) {
+            app.confirm_dialogo_datos_generales();
+            if (!app.obra().estructura().barras.empty()) {
+                app.execute_command("Calculo_calcular");
+                app.execute_command("Calculo_comprueba_elementos");
+                if (auto* av = app.mdi_manager().active_view_mut()) {
+                    av->camera.zoom_extents(app.obra().bounding_box(), av->rect.width, av->rect.height);
+                }
+            }
+        } else {
+            app.set_active_modal_dialog(ActiveModalDialog::DatosGenerales);
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EL_BACK" || action == "MODAL_BACK") {
+        app.step_back_modal_dialog();
+        RefreshAllWindows(ctx);
+        return;
+    }
 
     if (action == "MODAL_CANCEL") {
         ctx->show_report_modal = false;
@@ -1987,15 +3364,16 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action) {
         } else if (app.active_modal_dialog() == ActiveModalDialog::NuevaObraClave) {
             app.confirm_dialogo_nueva_obra();
         } else if (app.active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra) {
-            app.wizard_nueva_obra().set_modo_seleccionado(ModoCreacionNuevaObra::GeneradorPorticos);
             app.confirm_asistente_nueva_obra();
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();
-            app.execute_command("Calculo_calcular");
-            app.execute_command("Calculo_comprueba_elementos");
-            if (auto* av = app.mdi_manager().active_view_mut()) {
-                av->camera.zoom_extents(app.obra().bounding_box(), av->rect.width, av->rect.height);
+            if (!app.obra().estructura().barras.empty()) {
+                app.execute_command("Calculo_calcular");
+                app.execute_command("Calculo_comprueba_elementos");
+                if (auto* av = app.mdi_manager().active_view_mut()) {
+                    av->camera.zoom_extents(app.obra().bounding_box(), av->rect.width, av->rect.height);
+                }
             }
         }
         RefreshAllWindows(ctx);
@@ -2156,14 +3534,16 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             return 0;
         }
         case WM_MOUSEMOVE: {
-            if (ctx) {
+            if (ctx && ctx->app) {
                 const int px = static_cast<short>(LOWORD(lparam));
                 const int py = static_cast<short>(HIWORD(lparam));
-                if (py < 180) {
+                const bool full_track = !ctx->app->obra().abierta() ||
+                                        ctx->app->active_modal_dialog() != ActiveModalDialog::None ||
+                                        ctx->show_report_modal;
+                if (full_track || py < 180) {
                     ctx->hover_mouse_x = px;
                     ctx->hover_mouse_y = py;
-                    RECT top_rc{0, 0, 4000, 180};
-                    InvalidateRect(hwnd, &top_rc, FALSE);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 } else if (ctx->hover_mouse_y >= 0 && ctx->hover_mouse_y < 180) {
                     ctx->hover_mouse_x = -1;
                     ctx->hover_mouse_y = -1;
@@ -2175,17 +3555,26 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         }
         case WM_LBUTTONDOWN: {
             if (ctx && ctx->app) {
+                SetFocus(hwnd);
                 const int px = static_cast<short>(LOWORD(lparam));
                 const int py = static_cast<short>(HIWORD(lparam));
                 const auto& lay = ctx->app->docking().layout();
 
-                // 1. Verificar regiones interactivas registradas (botones QAT, pestañas, Ribbon, snaps, modos, categorías, modal)
+                // 1. Verificar regiones interactivas registradas (en orden inverso para priorizar desplegables y submodales)
                 for (auto it = ctx->hit_regions.rbegin(); it != ctx->hit_regions.rend(); ++it) {
                     if (it->rect.contains(px, py)) {
                         const std::string act = it->action_id;
-                        HandleHitAction(ctx, act);
+                        const RectPx r = it->rect;
+                        HandleHitAction(ctx, act, r);
                         return 0;
                     }
+                }
+
+                // Clic fuera de controles activos cierra desplegables y confirma edición en curso
+                if (ctx->open_dropdown != GuiDropdownId::None || ctx->active_edit_field != GuiEditField::None) {
+                    ctx->open_dropdown = GuiDropdownId::None;
+                    CommitActiveEditField(ctx);
+                    RefreshAllWindows(ctx);
                 }
 
                 // 2. Selector inferior de solapas (Estructura / Cimentación)
@@ -2203,13 +3592,54 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             }
             return 0;
         }
+        case WM_CHAR: {
+            if (ctx && ctx->active_edit_field != GuiEditField::None) {
+                const wchar_t wc = static_cast<wchar_t>(wparam);
+                if (wc == L'\b') {
+                    if (ctx->edit_replace_on_first_char) {
+                        ctx->edit_buffer.clear();
+                        ctx->edit_replace_on_first_char = false;
+                    } else if (!ctx->edit_buffer.empty()) {
+                        ctx->edit_buffer.pop_back();
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                } else if (wc >= 32) {
+                    if (ctx->edit_replace_on_first_char) {
+                        ctx->edit_buffer.clear();
+                        ctx->edit_replace_on_first_char = false;
+                    }
+                    const std::wstring ws(1, wc);
+                    ctx->edit_buffer += core::StringUtils::wide_to_utf8(ws);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            }
+            return 0;
+        }
         case WM_KEYDOWN: {
             if (ctx && ctx->app) {
+                if (ctx->active_edit_field != GuiEditField::None) {
+                    if (wparam == VK_RETURN) {
+                        CommitActiveEditField(ctx);
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                    if (wparam == VK_ESCAPE) {
+                        ctx->active_edit_field = GuiEditField::None;
+                        ctx->edit_replace_on_first_char = false;
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                }
                 if (wparam == VK_F5) {
                     HandleHitAction(ctx, "Calculo_calcular");
                 } else if (wparam == VK_ESCAPE) {
-                    ctx->show_report_modal = false;
-                    ctx->app->cancel_modal_dialog();
+                    if (ctx->open_dropdown != GuiDropdownId::None) {
+                        ctx->open_dropdown = GuiDropdownId::None;
+                    } else {
+                        ctx->show_report_modal = false;
+                        ctx->app->cancel_modal_dialog();
+                    }
                     RefreshAllWindows(ctx);
                 }
             }
@@ -2275,24 +3705,21 @@ void RegisterCypeWindowClasses(HINSTANCE hinst) {
 
 int AppWindow::run_win32_window() {
 #ifdef _WIN32
-    // Si no se ha cargado ninguna estructura aún, inicializar la nave industrial 3D demostrativa completa
-    if (obra_.estructura().barras.empty()) {
-        load_default_demo_project();
-    }
-
     HINSTANCE hinst = GetModuleHandleW(nullptr);
     RegisterCypeWindowClasses(hinst);
 
     Win32GuiContext ctx{};
     ctx.app = this;
-    ctx.font_ui    = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    ctx.font_bold  = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    ctx.font_small = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    ctx.font_mono  = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    ctx.font_ui       = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    ctx.font_bold     = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    ctx.font_small    = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    ctx.font_mono     = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    ctx.font_title_lg = CreateFontW(-26, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
 
     const std::wstring wtitle = core::StringUtils::utf8_to_wide(window_title());
     HWND hwnd = CreateWindowExW(
@@ -2316,11 +3743,12 @@ int AppWindow::run_win32_window() {
         obra_.solapa_activa());
 
     const auto& area_rc = docking_.layout().cype_area_dibujo;
+    const DWORD gl_style = WS_CHILD | WS_CLIPSIBLINGS | (obra_.abierta() ? WS_VISIBLE : 0);
     HWND hwnd_gl = CreateWindowExW(
         0,
         L"CypeAreaDibujo",
         L"",
-        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+        gl_style,
         area_rc.x, area_rc.y, area_rc.width, area_rc.height,
         hwnd, nullptr, hinst, &ctx
     );
@@ -2342,15 +3770,15 @@ int AppWindow::run_win32_window() {
         wglMakeCurrent(ctx.gl_hdc, ctx.gl_hrc);
     }
 
-    if (auto* av = mdi_manager_.active_view_mut()) {
-        av->camera.zoom_extents(obra_.bounding_box(), area_rc.width, area_rc.height);
+    if (obra_.abierta()) {
+        if (auto* av = mdi_manager_.active_view_mut()) {
+            av->camera.zoom_extents(obra_.bounding_box(), area_rc.width, area_rc.height);
+        }
     }
 
     ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    RefreshAllWindows(&ctx);
     UpdateWindow(hwnd);
-    if (hwnd_gl) {
-        InvalidateRect(hwnd_gl, nullptr, FALSE);
-    }
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -2369,6 +3797,7 @@ int AppWindow::run_win32_window() {
     if (ctx.font_bold) DeleteObject(ctx.font_bold);
     if (ctx.font_small) DeleteObject(ctx.font_small);
     if (ctx.font_mono) DeleteObject(ctx.font_mono);
+    if (ctx.font_title_lg) DeleteObject(ctx.font_title_lg);
     return static_cast<int>(msg.wParam);
 #else
     return run_headless_self_check();

@@ -87,6 +87,7 @@ bool DialogoNuevaObra::accept(model::Obra& obra) const {
     if (nombre_fichero_.empty()) {
         return false;
     }
+    obra = model::Obra{};
     auto& dg = obra.datos_generales_mut();
     dg.ruta_directorio = directorio_;
     dg.clave = nombre_fichero_;
@@ -199,33 +200,50 @@ DialogoDatosGenerales::DialogoDatosGenerales() {
         "Uniones"
     };
 
-    cat_acero_laminado_ = {
-        "S235 (UNE-EN 10025-2)",
-        "S275 (UNE-EN 10025-2)",
-        "S355 (UNE-EN 10025-2)",
-        "S450 (UNE-EN 10025-2)",
-        "A36 (ASTM)",
-        "A572 Gr.50 (ASTM)",
-        "A992 (ASTM)"
+    for (const auto& ac : codes::NormativaEngine::catalogo_aceros_laminados()) {
+        cat_acero_laminado_.push_back(ac.referencia);
+    }
+    for (const auto& ac : codes::NormativaEngine::catalogo_aceros_conformados()) {
+        cat_acero_conformado_.push_back(ac.referencia);
+    }
+    for (const auto& h : codes::NormativaEngine::catalogo_hormigones()) {
+        cat_hormigon_.push_back(h.referencia);
+    }
+    for (const auto& m : codes::NormativaEngine::catalogo_maderas()) {
+        cat_madera_.push_back(m.descripcion_completa);
+    }
+    for (const auto& al : codes::NormativaEngine::catalogo_aluminios()) {
+        cat_aluminio_.push_back(al.referencia);
+    }
+    for (const auto& ab : codes::NormativaEngine::catalogo_aceros_armaduras()) {
+        cat_acero_barras_.push_back(ab.referencia);
+    }
+
+    cat_aridos_ = {
+        "Cuarcita (15 mm), 30 mm",
+        "Cuarcita (20 mm), 30 mm",
+        "Caliza (16 mm), 25 mm",
+        "Caliza (20 mm), 30 mm",
+        "Granito (20 mm), 30 mm",
+        "Silíceo (16 mm), 25 mm",
+        "Basalto (20 mm), 30 mm"
     };
 
-    cat_acero_conformado_ = {
-        "S235",
-        "S275",
-        "S355",
-        "S250GD",
-        "S320GD",
-        "S350GD"
+    cat_ambientes_ = {
+        "X0",
+        "XC1",
+        "XC2",
+        "XC3",
+        "XC4",
+        "XS1",
+        "XD1",
+        "XA1"
     };
 
-    cat_hormigon_ = {
-        "C20/25",
-        "C25/30",
-        "C30/37",
-        "C35/45",
-        "C40/50",
-        "C45/55",
-        "C50/60"
+    cat_clases_servicio_madera_ = {
+        "Clase 1 (Ambiente interior seco)",
+        "Clase 2 (Cubierto / Humedad media)",
+        "Clase 3 (Intemperie / Exterior)"
     };
 }
 
@@ -240,27 +258,33 @@ void DialogoDatosGenerales::seleccionar_norma_familia(codes::FamiliaNormativa fa
             draft_.hormigon_pilares = spec->material_defecto;
             draft_.hormigon_vigas = spec->material_defecto;
             draft_.hormigon_cimentacion = spec->material_defecto;
+            dlg_estados_limite_.config_mut().situacion_hormigon = "E.L.U. de rotura. " + spec->nombre_visible;
             break;
         case codes::FamiliaNormativa::AceroLaminado:
             draft_.norma_acero_laminado = spec->nombre_visible;
             draft_.acero_laminado = spec->material_defecto;
+            dlg_estados_limite_.config_mut().situacion_acero_laminado = "E.L.U. de rotura. " + spec->nombre_visible;
             break;
         case codes::FamiliaNormativa::AceroConformado:
             draft_.norma_acero_conformado = spec->nombre_visible;
             draft_.acero_conformado = spec->material_defecto;
+            dlg_estados_limite_.config_mut().situacion_acero_conformado = "E.L.U. de rotura. " + spec->nombre_visible;
             break;
         case codes::FamiliaNormativa::Madera:
             draft_.norma_madera = spec->nombre_visible;
             if (const auto* mad = codes::NormativaEngine::buscar_madera(spec->material_defecto)) {
                 draft_.madera = mad->descripcion_completa;
             }
+            dlg_estados_limite_.config_mut().situacion_madera = "E.L.U. de rotura. " + spec->nombre_visible;
             break;
         case codes::FamiliaNormativa::Aluminio:
             draft_.norma_aluminio = spec->nombre_visible;
             draft_.aluminio = spec->material_defecto;
+            dlg_estados_limite_.config_mut().situacion_aluminio = "E.L.U. de rotura. " + spec->nombre_visible;
             break;
         case codes::FamiliaNormativa::Cimentacion:
             draft_.norma_cimentacion = spec->nombre_visible;
+            dlg_estados_limite_.config_mut().situacion_cimentacion = "E.L.U. de rotura. " + spec->nombre_visible;
             break;
     }
 
@@ -273,8 +297,110 @@ void DialogoDatosGenerales::seleccionar_norma_familia(codes::FamiliaNormativa fa
     );
 }
 
+void DialogoDatosGenerales::aplicar_asistente_normativo(std::string_view preset_id) {
+    if (preset_id == "ESPANA_CE_CTE") {
+        seleccionar_norma_familia(codes::FamiliaNormativa::Hormigon, "Código Estructural");
+        seleccionar_norma_familia(codes::FamiliaNormativa::AceroLaminado, "Código Estructural");
+        seleccionar_norma_familia(codes::FamiliaNormativa::AceroConformado, "Código Estructural");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Madera, "CTE DB SE-M");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Aluminio, "UNE-EN 1999-1-1 (Eurocódigo 9)");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Cimentacion, "Código Estructural");
+        dlg_estados_limite_.config_mut().criterio_acero_laminado = "CTE";
+    } else if (preset_id == "EUROCODIGOS") {
+        seleccionar_norma_familia(codes::FamiliaNormativa::Hormigon, "Eurocódigo 2");
+        seleccionar_norma_familia(codes::FamiliaNormativa::AceroLaminado, "Eurocódigo 3");
+        seleccionar_norma_familia(codes::FamiliaNormativa::AceroConformado, "Eurocódigo 3 (EN 1993-1-3)");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Madera, "Eurocódigo 5");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Aluminio, "Eurocódigo 9");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Cimentacion, "Eurocódigo 7");
+        dlg_estados_limite_.config_mut().criterio_acero_laminado = "EC";
+    } else if (preset_id == "INTERNACIONAL_USA") {
+        seleccionar_norma_familia(codes::FamiliaNormativa::Hormigon, "ACI 318-19");
+        seleccionar_norma_familia(codes::FamiliaNormativa::AceroLaminado, "ANSI/AISC 360-22 (LRFD)");
+        seleccionar_norma_familia(codes::FamiliaNormativa::AceroConformado, "AISI S100-16 (LRFD)");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Madera, "Eurocódigo 5");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Aluminio, "Eurocódigo 9");
+        seleccionar_norma_familia(codes::FamiliaNormativa::Cimentacion, "Eurocódigo 7");
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_acero_laminado(std::string_view ref) {
+    if (const auto* ac = codes::NormativaEngine::buscar_acero_estructural(ref)) {
+        draft_.acero_laminado = ac->referencia;
+    } else if (!ref.empty()) {
+        draft_.acero_laminado = std::string(ref);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_acero_conformado(std::string_view ref) {
+    if (!ref.empty()) {
+        draft_.acero_conformado = std::string(ref);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_madera(std::string_view ref_o_desc) {
+    if (const auto* m = codes::NormativaEngine::buscar_madera(ref_o_desc)) {
+        draft_.madera = m->descripcion_completa;
+    } else if (!ref_o_desc.empty()) {
+        draft_.madera = std::string(ref_o_desc);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_clase_servicio_madera(std::string_view clase_serv) {
+    if (!clase_serv.empty()) {
+        draft_.clase_servicio_madera = std::string(clase_serv);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_aluminio(std::string_view ref) {
+    if (const auto* al = codes::NormativaEngine::buscar_aluminio(ref)) {
+        draft_.aluminio = al->referencia;
+    } else if (!ref.empty()) {
+        draft_.aluminio = std::string(ref);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_hormigon_estructural(std::string_view ref) {
+    if (const auto* h = codes::NormativaEngine::buscar_hormigon(ref)) {
+        draft_.hormigon_estructural = h->referencia;
+    } else if (!ref.empty()) {
+        draft_.hormigon_estructural = std::string(ref);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_acero_barras(std::string_view ref) {
+    if (const auto* ab = codes::NormativaEngine::buscar_acero_armaduras(ref)) {
+        draft_.acero_barras = ab->referencia;
+    } else if (!ref.empty()) {
+        draft_.acero_barras = std::string(ref);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_arido(std::string_view desc) {
+    if (!desc.empty()) {
+        draft_.caracteristicas_arido = std::string(desc);
+    }
+}
+
+void DialogoDatosGenerales::seleccionar_ambiente_vigas(std::string_view amb) {
+    if (!amb.empty()) {
+        draft_.ambiente_vigas = std::string(amb);
+    }
+}
+
+void DialogoDatosGenerales::set_sismo_dinamico_activo(bool activo) noexcept {
+    draft_.con_sismo_dinamico = activo;
+    cfg_sismo_.activo = activo;
+}
+
+void DialogoDatosGenerales::set_resistencia_fuego_activa(bool activo) noexcept {
+    draft_.resistencia_al_fuego_activa = activo;
+    cfg_fuego_.comprobar_resistencia_fuego = activo;
+}
+
 void DialogoDatosGenerales::load_from_obra(const model::Obra& obra) {
     draft_ = obra.datos_generales();
+    loaded_snapshot_ = draft_;
     cfg_sismo_.activo = draft_.con_sismo_dinamico;
     cfg_sismo_.aceleracion_basica_ag_g = draft_.aceleracion_sismica_basica_g;
     cfg_sismo_.factor_comportamiento_qx = draft_.factor_ductilidad_q;
@@ -287,13 +413,58 @@ void DialogoDatosGenerales::load_from_obra(const model::Obra& obra) {
 
 void DialogoDatosGenerales::apply_to_obra(model::Obra& obra) const {
     auto copy_draft = draft_;
-    copy_draft.con_sismo_dinamico = cfg_sismo_.activo || draft_.con_sismo_dinamico;
-    copy_draft.aceleracion_sismica_basica_g = cfg_sismo_.aceleracion_basica_ag_g;
-    copy_draft.factor_ductilidad_q = cfg_sismo_.factor_comportamiento_qx;
-    copy_draft.modos_vibracion_sismo = cfg_sismo_.numero_modos_manual;
-    copy_draft.comprobar_cortante_basal = cfg_sismo_.comprobar_cortante_basal;
-    copy_draft.resistencia_al_fuego_activa = cfg_fuego_.comprobar_resistencia_fuego || draft_.resistencia_al_fuego_activa;
-    copy_draft.clase_resistencia_fuego = cfg_fuego_.etiqueta_clase();
+
+    // Sincronizar cambios hechos tanto vía draft_ como vía cfg_sismo_ / cfg_fuego_
+    if (draft_.con_sismo_dinamico != loaded_snapshot_.con_sismo_dinamico) {
+        copy_draft.con_sismo_dinamico = draft_.con_sismo_dinamico;
+    } else {
+        copy_draft.con_sismo_dinamico = cfg_sismo_.activo;
+    }
+
+    if (std::abs(draft_.aceleracion_sismica_basica_g - loaded_snapshot_.aceleracion_sismica_basica_g) > 1e-9) {
+        copy_draft.aceleracion_sismica_basica_g = draft_.aceleracion_sismica_basica_g;
+    } else {
+        copy_draft.aceleracion_sismica_basica_g = cfg_sismo_.aceleracion_basica_ag_g;
+    }
+
+    if (std::abs(draft_.factor_ductilidad_q - loaded_snapshot_.factor_ductilidad_q) > 1e-9) {
+        copy_draft.factor_ductilidad_q = draft_.factor_ductilidad_q;
+    } else {
+        copy_draft.factor_ductilidad_q = cfg_sismo_.factor_comportamiento_qx;
+    }
+
+    if (draft_.modos_vibracion_sismo != loaded_snapshot_.modos_vibracion_sismo) {
+        copy_draft.modos_vibracion_sismo = draft_.modos_vibracion_sismo;
+    } else {
+        copy_draft.modos_vibracion_sismo = cfg_sismo_.numero_modos_manual;
+    }
+
+    if (draft_.comprobar_cortante_basal != loaded_snapshot_.comprobar_cortante_basal) {
+        copy_draft.comprobar_cortante_basal = draft_.comprobar_cortante_basal;
+    } else {
+        copy_draft.comprobar_cortante_basal = cfg_sismo_.comprobar_cortante_basal;
+    }
+
+    if (draft_.resistencia_al_fuego_activa != loaded_snapshot_.resistencia_al_fuego_activa) {
+        copy_draft.resistencia_al_fuego_activa = draft_.resistencia_al_fuego_activa;
+    } else {
+        copy_draft.resistencia_al_fuego_activa = cfg_fuego_.comprobar_resistencia_fuego;
+    }
+
+    if (draft_.clase_resistencia_fuego != loaded_snapshot_.clase_resistencia_fuego) {
+        copy_draft.clase_resistencia_fuego = draft_.clase_resistencia_fuego;
+    } else {
+        copy_draft.clase_resistencia_fuego = cfg_fuego_.etiqueta_clase();
+    }
+
+    copy_draft.normas_resumen = codes::NormativaEngine::construir_resumen_normas(
+        copy_draft.norma_hormigon,
+        copy_draft.norma_acero_laminado,
+        copy_draft.norma_acero_conformado,
+        copy_draft.norma_madera,
+        copy_draft.norma_aluminio
+    );
+
     obra.datos_generales_mut() = std::move(copy_draft);
     dlg_estados_limite_.apply_to_obra(obra);
 }
