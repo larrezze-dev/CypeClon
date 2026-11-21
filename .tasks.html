@@ -118,23 +118,23 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO (Fases 0 a 13 — 100% Tests OK)</span>
-      <p style="margin-top: 4px;">Última actualización: Flujo interactivo Nueva Obra y Datos Generales (P-03.2 / P-05.1 / A-009)</p>
+      <span class="badge badge-done">FASES 0 A 13 COMPLETADAS — FASE 14 (GUI/CAD INTERACTIVO) PLANIFICADA</span>
+      <p style="margin-top: 4px;">Última actualización: Añadida Fase 14 (P-15.1..P-15.5 / T-020..T-024 / A-035..A-039)</p>
     </div>
   </header>
 
   <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
-      <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">34 de 34 tareas atómicas completadas (A-001 a A-034)</div>
-      <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
+      <div class="kpi-value">87.2%</div>
+      <div class="kpi-sub">34 de 39 tareas atómicas completadas (A-001 a A-034 completadas; A-035 a A-039 pendientes)</div>
+      <div class="progress-bar"><div class="progress-fill" style="width: 87.2%;"></div></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">14 / 14</div>
-      <div class="kpi-sub">Fases 0 a 13 finalizadas al 100%</div>
-      <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
+      <div class="kpi-value">14 / 15</div>
+      <div class="kpi-sub">Fases 0 a 13 finalizadas al 100% | Fase 14 pendiente</div>
+      <div class="progress-bar"><div class="progress-fill" style="width: 93.3%;"></div></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">DLLs Nativas Inspeccionadas (REA)</div>
@@ -167,6 +167,7 @@
       <div class="phase-row"><span>Fase 11: Uniones Soldadas/Atornilladas y Placas (T-017)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 12: Solapa Cimentación Completa (T-018)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 13: Listados, Planos y Exportación BIM/IFC (T-019)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 14: Interactividad GUI, Dibujo CAD 3D y Diálogos en Vivo (T-020 a T-024)</span><span class="badge badge-pending">0% Pendiente (5 tareas)</span></div>
     </div>
 
     <div class="card">
@@ -267,6 +268,41 @@
           <td>Interoperabilidad CAD/BIM y Fabricación: Importación DXF/TXT y Exportación a IFC (IFC2x3 / IFC4), glTF 2.0 (BIMserver.center), CIS/2 (STEP ISO-10303-21), Tekla Structures y TecnoMETAL</td>
           <td><code>imporstr.dll</code>, <code>bimifc.dll</code>, <code>cytekla.dll</code>, <code>cypecis2.dll</code>, <code>cytecnometal.dll</code> / <code>test_reports_bim_phase13.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-035</strong></td>
+          <td>Fase 14 (P-15.1)</td>
+          <td>Dibujo y edición interactiva en el lienzo 3D OpenGL (<code>CypeAreaDibujo</code>): introducción con ratón, snaps visuales, línea guía rubber-band y cuadro de coordenadas (X, Y, Z) para Nudos, Barras, Láminas, Paños y Cimentación</td>
+          <td><code>paneldib.dll</code>, <code>enrcppan.dll</code>, <code>entobasi.dll</code>, <code>ed3dlib.dll</code>, <code>planocim.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-036</strong></td>
+          <td>Fase 14 (P-15.2)</td>
+          <td>Diálogos modales interactivos de Nudos y Propiedades de Barras: Vinculación exterior/interior, Describir perfil y material (todas las familias y series), Disposición, Pandeo (β), Pandeo lateral (Lc, C1), Flecha límite (L/N) y Empotramientos</td>
+          <td><code>ed3dlib.dll</code>, <code>barra3d.dll</code>, <code>bibperf3.dll</code>, <code>seccion.dll</code>, <code>elements.dll</code>, <code>compflecha.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-037</strong></td>
+          <td>Fase 14 (P-15.3)</td>
+          <td>Diálogos modales interactivos de Cargas: introducción y edición con valores numéricos, hipótesis y dirección para Cargas en nudos, Cargas en barras (puntual, uniforme, trapezoidal, térmica, pretensado), Cargas en paños y Cargas en láminas</td>
+          <td><code>ed3dlib.dll</code>, <code>calcesf.dll</code>, <code>panyos3d.dll</code>, <code>ghipocal.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-038</strong></td>
+          <td>Fase 14 (P-15.4)</td>
+          <td>Diálogo modal interactivo del Generador de Pórticos (<code>ed3genport</code>: geometría de vanos, correas, nieve y viento) y selectores de archivo nativos (<code>GetOpenFileNameW</code>) para importación DXF/TXT e IFC</td>
+          <td><code>ed3dlib.dll</code> (<code>ed3genport_*</code>), <code>imporstr.dll</code>, <code>bimifc.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-039</strong></td>
+          <td>Fase 14 (P-15.5)</td>
+          <td>Diálogos interactivos de Consulta de Resultados 3D (selector de combinación, leyes N, Ty, Tz, Mt, My, Mz, isovalores y escala de deformada), edición modal de zapatas/placas y selector <code>GetSaveFileNameW</code> para exportar Listados, Planos y BIM a disco</td>
+          <td><code>visesf3d.dll</code>, <code>isolin.dll</code>, <code>listados.dll</code>, <code>enplanos.dll</code>, <code>bimifc.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
         </tr>
       </tbody>
     </table>
