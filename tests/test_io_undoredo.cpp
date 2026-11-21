@@ -65,6 +65,15 @@ void run_io_undoredo_tests() {
     (void)b1; (void)b2; (void)b3;
 
     // 2. Prueba de Serialización Binaria cypesave (con salto de sección desconocida futura)
+    obra.datos_generales_mut().norma_acero_laminado = "Eurocódigo 3";
+    obra.datos_generales_mut().madera = "GL28h";
+    obra.datos_generales_mut().clase_servicio_madera = "Clase 2 (Cubierto abierto)";
+    obra.datos_generales_mut().aluminio = "EN AW-6082 - T6";
+    obra.datos_generales_mut().con_sismo_dinamico = true;
+    obra.datos_generales_mut().resistencia_al_fuego_activa = true;
+    obra.datos_generales_mut().clase_resistencia_fuego = "R 90";
+    obra.datos_generales_mut().estados_limite.criterio_acero_laminado = "EC";
+
     BinaryWriter writer({2027, 1, 0});
     obra.write_binary(writer);
 
@@ -78,9 +87,18 @@ void run_io_undoredo_tests() {
     IO_ASSERT(obra_leida.read_binary(reader));
     IO_ASSERT(reader.version().major == 2027);
     IO_ASSERT(obra_leida.datos_generales().clave == "NaveIndustrial_01");
+    IO_ASSERT(obra_leida.datos_generales().norma_acero_laminado == "Eurocódigo 3");
+    IO_ASSERT(obra_leida.datos_generales().madera == "GL28h");
+    IO_ASSERT(obra_leida.datos_generales().clase_servicio_madera == "Clase 2 (Cubierto abierto)");
+    IO_ASSERT(obra_leida.datos_generales().aluminio == "EN AW-6082 - T6");
+    IO_ASSERT(obra_leida.datos_generales().con_sismo_dinamico);
+    IO_ASSERT(obra_leida.datos_generales().resistencia_al_fuego_activa);
+    IO_ASSERT(obra_leida.datos_generales().clase_resistencia_fuego == "R 90");
+    IO_ASSERT(obra_leida.datos_generales().estados_limite.criterio_acero_laminado == "EC");
     IO_ASSERT(obra_leida.estructura().nudos.size() == 4);
     IO_ASSERT(obra_leida.estructura().barras.size() == 3);
     IO_ASSERT(obra_leida.find_barra(2)->perfil == "IPE 300");
+    IO_ASSERT(obra_leida.find_nudo(1)->vinc_ext_datos.gdl_coaccionados[0]);
     IO_ASSERT(obra_leida.find_nudo(3)->pos.equals({12.0, 0.0, 6.0}));
 
     // 3. Prueba de Serialización JSON (ida y vuelta)
@@ -92,8 +110,13 @@ void run_io_undoredo_tests() {
     Obra obra_json;
     IO_ASSERT(obra_json.from_json(*jparsed));
     IO_ASSERT(obra_json.datos_generales().clave == "NaveIndustrial_01");
+    IO_ASSERT(obra_json.datos_generales().norma_acero_laminado == "Eurocódigo 3");
+    IO_ASSERT(obra_json.datos_generales().madera == "GL28h");
+    IO_ASSERT(obra_json.datos_generales().aluminio == "EN AW-6082 - T6");
+    IO_ASSERT(obra_json.datos_generales().estados_limite.criterio_acero_laminado == "EC");
     IO_ASSERT(obra_json.estructura().nudos.size() == 4);
     IO_ASSERT(obra_json.estructura().barras.size() == 3);
+    IO_ASSERT(obra_json.find_nudo(1)->vinc_ext_datos.gdl_coaccionados[0]);
 
     // 4. Prueba del Octree 3D (ebaoctree) sobre los nudos de la obra
     Octree3d octree(obra.bounding_box());

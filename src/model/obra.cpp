@@ -379,16 +379,39 @@ std::uint32_t Obra::desempatar_nudo(std::uint32_t nudo_id,
   if (b->nudo_inicial_id != nudo_id && b->nudo_final_id != nudo_id)
     return 0;
 
-  const core::Vec3d pos_copy = orig->pos;
-  const VinculacionExterior vinc_copy = orig->vinc_ext;
-  const std::uint32_t new_nudo_id = add_nudo(pos_copy, vinc_copy);
+  const bool es_ini = (b->nudo_inicial_id == nudo_id);
+  const std::uint32_t new_nudo_id = estructura_.next_nudo_id++;
+  Nudo3d nudo_copy = *orig;
+  nudo_copy.id = new_nudo_id;
+  nudo_copy.referencia = "N" + std::to_string(new_nudo_id);
 
-  b = find_barra_mut(barra_id);
-  if (b->nudo_inicial_id == nudo_id) {
-    b->nudo_inicial_id = new_nudo_id;
-  } else {
-    b->nudo_final_id = new_nudo_id;
-  }
+  undo_redo_.record_action(
+      "Desempatar nudo N" + std::to_string(nudo_id) + " en B" +
+          std::to_string(barra_id),
+      [this, nudo_copy, barra_id, es_ini, new_nudo_id]() {
+        estructura_.nudos.push_back(nudo_copy);
+        if (auto *bm = find_barra_mut(barra_id)) {
+          if (es_ini)
+            bm->nudo_inicial_id = new_nudo_id;
+          else
+            bm->nudo_final_id = new_nudo_id;
+        }
+      },
+      [this, nudo_id, barra_id, es_ini, new_nudo_id]() {
+        if (auto *bm = find_barra_mut(barra_id)) {
+          if (es_ini)
+            bm->nudo_inicial_id = nudo_id;
+          else
+            bm->nudo_final_id = nudo_id;
+        }
+        auto &vec = estructura_.nudos;
+        vec.erase(std::remove_if(vec.begin(), vec.end(),
+                                 [new_nudo_id](const Nudo3d &n) {
+                                   return n.id == new_nudo_id;
+                                 }),
+                  vec.end());
+      },
+      true);
   return new_nudo_id;
 }
 
@@ -1438,7 +1461,7 @@ bool Obra::cambiar_hipotesis_carga_superficial_panyo(
 void Obra::write_binary(io::BinaryWriter &writer) const {
   writer.write_header();
 
-  const auto sec_dg = writer.begin_section("DATOS_GENERALES", 3);
+  const auto sec_dg = writer.begin_section("DATOS_GENERALES", 4);
   writer.write_string_utf8(datos_generales_.ruta_directorio);
   writer.write_string_utf8(datos_generales_.clave);
   writer.write_string_utf8(datos_generales_.descripcion);
@@ -1475,6 +1498,42 @@ void Obra::write_binary(io::BinaryWriter &writer) const {
   writer.write_string_utf8(datos_generales_.clase_resistencia_fuego);
   writer.write_f64(datos_generales_.recubrimiento_geometrico_cm);
   writer.write_f64(datos_generales_.merma_acero_pct);
+  // Campos v4: sismo completo, fuego completo, pilotes/micropilotes completos y estados límite
+  writer.write_string_utf8(datos_generales_.norma_sismo);
+  writer.write_f64(datos_generales_.aceleracion_sismica_basica_g);
+  writer.write_f64(datos_generales_.factor_ductilidad_q);
+  writer.write_u32(datos_generales_.modos_vibracion_sismo);
+  writer.write_bool(datos_generales_.comprobar_cortante_basal);
+  writer.write_string_utf8(datos_generales_.revestimiento_fuego_acero);
+  writer.write_bool(datos_generales_.proceso_constructivo_activo);
+  writer.write_bool(
+      datos_generales_.pilotes_hormigon.considerar_esfuerzos_axil_reducido);
+  writer.write_f64(datos_generales_.pilotes_hormigon.factor_pilotes_fuste);
+  writer.write_bool(
+      datos_generales_.pilotes_hormigon.analisis_estabilidad_lateral);
+  writer.write_f64(
+      datos_generales_.micropilotes.excentricidad_momento_minimo_m);
+  writer.write_bool(
+      datos_generales_.micropilotes.considerar_esfuerzos_axil_reducido);
+  writer.write_f64(datos_generales_.micropilotes.factor_pilotes_fuste);
+  writer.write_f64(datos_generales_.micropilotes.factor_pilotes_punta);
+  writer.write_f64(datos_generales_.micropilotes.coeficiente_pandeo);
+  writer.write_bool(datos_generales_.micropilotes.analisis_estabilidad_lateral);
+  writer.write_string_utf8(datos_generales_.estados_limite.situacion_hormigon);
+  writer.write_string_utf8(
+      datos_generales_.estados_limite.situacion_cimentacion);
+  writer.write_string_utf8(
+      datos_generales_.estados_limite.situacion_acero_laminado);
+  writer.write_string_utf8(
+      datos_generales_.estados_limite.situacion_acero_conformado);
+  writer.write_string_utf8(datos_generales_.estados_limite.situacion_madera);
+  writer.write_string_utf8(datos_generales_.estados_limite.situacion_aluminio);
+  writer.write_string_utf8(datos_generales_.estados_limite.categoria_uso_nieve);
+  writer.write_string_utf8(
+      datos_generales_.estados_limite.criterio_acero_laminado);
+  writer.write_bool(datos_generales_.estados_limite.comprobar_desplazamientos);
+  writer.write_bool(
+      datos_generales_.estados_limite.comprobar_tensiones_terreno);
   writer.end_section(sec_dg);
 
   const auto sec_ed3 = writer.begin_section("METAL3D_ESTRUCTURA", 1);
@@ -1582,6 +1641,50 @@ bool Obra::read_binary(io::BinaryReader &reader) {
         datos_generales_.recubrimiento_geometrico_cm = reader.read_f64();
         datos_generales_.merma_acero_pct = reader.read_f64();
       }
+      if (sec.version >= 4) {
+        datos_generales_.norma_sismo = reader.read_string_utf8();
+        datos_generales_.aceleracion_sismica_basica_g = reader.read_f64();
+        datos_generales_.factor_ductilidad_q = reader.read_f64();
+        datos_generales_.modos_vibracion_sismo = reader.read_u32();
+        datos_generales_.comprobar_cortante_basal = reader.read_bool();
+        datos_generales_.revestimiento_fuego_acero = reader.read_string_utf8();
+        datos_generales_.proceso_constructivo_activo = reader.read_bool();
+        datos_generales_.pilotes_hormigon.considerar_esfuerzos_axil_reducido =
+            reader.read_bool();
+        datos_generales_.pilotes_hormigon.factor_pilotes_fuste =
+            reader.read_f64();
+        datos_generales_.pilotes_hormigon.analisis_estabilidad_lateral =
+            reader.read_bool();
+        datos_generales_.micropilotes.excentricidad_momento_minimo_m =
+            reader.read_f64();
+        datos_generales_.micropilotes.considerar_esfuerzos_axil_reducido =
+            reader.read_bool();
+        datos_generales_.micropilotes.factor_pilotes_fuste = reader.read_f64();
+        datos_generales_.micropilotes.factor_pilotes_punta = reader.read_f64();
+        datos_generales_.micropilotes.coeficiente_pandeo = reader.read_f64();
+        datos_generales_.micropilotes.analisis_estabilidad_lateral =
+            reader.read_bool();
+        datos_generales_.estados_limite.situacion_hormigon =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.situacion_cimentacion =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.situacion_acero_laminado =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.situacion_acero_conformado =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.situacion_madera =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.situacion_aluminio =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.categoria_uso_nieve =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.criterio_acero_laminado =
+            reader.read_string_utf8();
+        datos_generales_.estados_limite.comprobar_desplazamientos =
+            reader.read_bool();
+        datos_generales_.estados_limite.comprobar_tensiones_terreno =
+            reader.read_bool();
+      }
       reader.end_section(sec);
     } else if (sec.name == "METAL3D_ESTRUCTURA") {
       estructura_.next_nudo_id = reader.read_u32();
@@ -1595,7 +1698,12 @@ bool Obra::read_binary(io::BinaryReader &reader) {
         n.pos = reader.read_vec3d();
         n.referencia = reader.read_string_utf8();
         n.vinc_ext = static_cast<VinculacionExterior>(reader.read_u8());
+        n.vinc_ext_datos = DatosVinculacionExteriorNudo::from_tipo(n.vinc_ext);
         n.empotrado_interior = reader.read_bool();
+        n.tipo_vinc_int = n.empotrado_interior
+                              ? TipoVinculacionInterior::Empotrado
+                              : TipoVinculacionInterior::Articulado;
+        n.grado_empotramiento_interior = n.empotrado_interior ? 1.0 : 0.0;
         reader.end_block(blk);
         estructura_.nudos.push_back(std::move(n));
       }
@@ -1666,13 +1774,59 @@ io::JsonValue Obra::to_json() const {
   root["version"] = 2027;
 
   io::JsonValue dg = io::JsonValue::make_object();
+  dg["ruta_directorio"] = datos_generales_.ruta_directorio;
   dg["clave"] = datos_generales_.clave;
   dg["descripcion"] = datos_generales_.descripcion;
   dg["sistema_unidades"] = static_cast<int>(datos_generales_.sistema_unidades);
+  dg["norma_hormigon"] = datos_generales_.norma_hormigon;
+  dg["norma_acero_laminado"] = datos_generales_.norma_acero_laminado;
+  dg["norma_acero_conformado"] = datos_generales_.norma_acero_conformado;
+  dg["norma_madera"] = datos_generales_.norma_madera;
+  dg["norma_aluminio"] = datos_generales_.norma_aluminio;
+  dg["norma_cimentacion"] = datos_generales_.norma_cimentacion;
+  dg["normas_resumen"] = datos_generales_.normas_resumen;
   dg["acero_laminado"] = datos_generales_.acero_laminado;
+  dg["acero_conformado"] = datos_generales_.acero_conformado;
+  dg["madera"] = datos_generales_.madera;
+  dg["clase_servicio_madera"] = datos_generales_.clase_servicio_madera;
+  dg["aluminio"] = datos_generales_.aluminio;
   dg["hormigon_estructural"] = datos_generales_.hormigon_estructural;
+  dg["calidad_pernos"] = datos_generales_.calidad_pernos;
+  dg["hormigon_pilares"] = datos_generales_.hormigon_pilares;
+  dg["hormigon_vigas"] = datos_generales_.hormigon_vigas;
+  dg["hormigon_cimentacion"] = datos_generales_.hormigon_cimentacion;
+  dg["acero_barras"] = datos_generales_.acero_barras;
+  dg["caracteristicas_arido"] = datos_generales_.caracteristicas_arido;
+  dg["ambiente_vigas"] = datos_generales_.ambiente_vigas;
+  dg["recubrimiento_geometrico_cm"] =
+      datos_generales_.recubrimiento_geometrico_cm;
+  dg["merma_acero_pct"] = datos_generales_.merma_acero_pct;
+  dg["con_sismo_dinamico"] = datos_generales_.con_sismo_dinamico;
+  dg["norma_sismo"] = datos_generales_.norma_sismo;
+  dg["aceleracion_sismica_basica_g"] =
+      datos_generales_.aceleracion_sismica_basica_g;
+  dg["factor_ductilidad_q"] = datos_generales_.factor_ductilidad_q;
+  dg["modos_vibracion_sismo"] =
+      static_cast<int>(datos_generales_.modos_vibracion_sismo);
+  dg["comprobar_cortante_basal"] = datos_generales_.comprobar_cortante_basal;
+  dg["resistencia_al_fuego_activa"] =
+      datos_generales_.resistencia_al_fuego_activa;
+  dg["clase_resistencia_fuego"] = datos_generales_.clase_resistencia_fuego;
+  dg["revestimiento_fuego_acero"] = datos_generales_.revestimiento_fuego_acero;
+  dg["verificar_deslizamiento_zapatas"] =
+      datos_generales_.verificar_deslizamiento_zapatas;
   dg["tension_terreno_persistente_mpa"] =
       datos_generales_.tension_terreno_persistente_mpa;
+  dg["tension_terreno_accidental_mpa"] =
+      datos_generales_.tension_terreno_accidental_mpa;
+  dg["categoria_uso_nieve"] =
+      datos_generales_.estados_limite.categoria_uso_nieve;
+  dg["criterio_acero_laminado"] =
+      datos_generales_.estados_limite.criterio_acero_laminado;
+  dg["comprobar_desplazamientos"] =
+      datos_generales_.estados_limite.comprobar_desplazamientos;
+  dg["comprobar_tensiones_terreno"] =
+      datos_generales_.estados_limite.comprobar_tensiones_terreno;
   root["datos_generales"] = std::move(dg);
 
   io::JsonValue nudos_arr = io::JsonValue::make_array();
@@ -1684,6 +1838,7 @@ io::JsonValue Obra::to_json() const {
     jn["z"] = n.pos.z;
     jn["referencia"] = n.referencia;
     jn["vinc_ext"] = static_cast<int>(n.vinc_ext);
+    jn["empotrado_interior"] = n.empotrado_interior;
     nudos_arr.as_array_mut().push_back(std::move(jn));
   }
   root["nudos"] = std::move(nudos_arr);
@@ -1697,6 +1852,8 @@ io::JsonValue Obra::to_json() const {
     jb["perfil"] = b.perfil;
     jb["material"] = b.material;
     jb["angulo_giro_rad"] = b.angulo_giro_rad;
+    jb["es_tirante"] = b.es_tirante;
+    jb["capa_id"] = static_cast<int>(b.capa_id);
     barras_arr.as_array_mut().push_back(std::move(jb));
   }
   root["barras"] = std::move(barras_arr);
@@ -1708,15 +1865,107 @@ bool Obra::from_json(const io::JsonValue &root) {
     return false;
   const auto &dg = root.get("datos_generales");
   if (dg.is_object()) {
-    datos_generales_.clave = dg.get("clave").as_string();
-    datos_generales_.descripcion = dg.get("descripcion").as_string();
+    auto read_str = [&](const char *key, const std::string &def) {
+      const auto &v = dg.get(key);
+      return v.is_string() ? v.as_string() : def;
+    };
+    datos_generales_.ruta_directorio =
+        read_str("ruta_directorio", datos_generales_.ruta_directorio);
+    datos_generales_.clave = read_str("clave", datos_generales_.clave);
+    datos_generales_.descripcion =
+        read_str("descripcion", datos_generales_.descripcion);
     datos_generales_.sistema_unidades =
         static_cast<units::UnitSystem>(dg.get("sistema_unidades").as_int64(0));
-    datos_generales_.acero_laminado = dg.get("acero_laminado").as_string();
+    datos_generales_.norma_hormigon =
+        read_str("norma_hormigon", datos_generales_.norma_hormigon);
+    datos_generales_.norma_acero_laminado =
+        read_str("norma_acero_laminado", datos_generales_.norma_acero_laminado);
+    datos_generales_.norma_acero_conformado = read_str(
+        "norma_acero_conformado", datos_generales_.norma_acero_conformado);
+    datos_generales_.norma_madera =
+        read_str("norma_madera", datos_generales_.norma_madera);
+    datos_generales_.norma_aluminio =
+        read_str("norma_aluminio", datos_generales_.norma_aluminio);
+    datos_generales_.norma_cimentacion =
+        read_str("norma_cimentacion", datos_generales_.norma_cimentacion);
+    datos_generales_.normas_resumen =
+        read_str("normas_resumen", datos_generales_.normas_resumen);
+    datos_generales_.acero_laminado =
+        read_str("acero_laminado", datos_generales_.acero_laminado);
+    datos_generales_.acero_conformado =
+        read_str("acero_conformado", datos_generales_.acero_conformado);
+    datos_generales_.madera = read_str("madera", datos_generales_.madera);
+    datos_generales_.clase_servicio_madera = read_str(
+        "clase_servicio_madera", datos_generales_.clase_servicio_madera);
+    datos_generales_.aluminio = read_str("aluminio", datos_generales_.aluminio);
     datos_generales_.hormigon_estructural =
-        dg.get("hormigon_estructural").as_string();
+        read_str("hormigon_estructural", datos_generales_.hormigon_estructural);
+    datos_generales_.calidad_pernos =
+        read_str("calidad_pernos", datos_generales_.calidad_pernos);
+    datos_generales_.hormigon_pilares =
+        read_str("hormigon_pilares", datos_generales_.hormigon_pilares);
+    datos_generales_.hormigon_vigas =
+        read_str("hormigon_vigas", datos_generales_.hormigon_vigas);
+    datos_generales_.hormigon_cimentacion =
+        read_str("hormigon_cimentacion", datos_generales_.hormigon_cimentacion);
+    datos_generales_.acero_barras =
+        read_str("acero_barras", datos_generales_.acero_barras);
+    datos_generales_.caracteristicas_arido = read_str(
+        "caracteristicas_arido", datos_generales_.caracteristicas_arido);
+    datos_generales_.ambiente_vigas =
+        read_str("ambiente_vigas", datos_generales_.ambiente_vigas);
+    datos_generales_.recubrimiento_geometrico_cm =
+        dg.get("recubrimiento_geometrico_cm")
+            .as_number(datos_generales_.recubrimiento_geometrico_cm);
+    datos_generales_.merma_acero_pct =
+        dg.get("merma_acero_pct").as_number(datos_generales_.merma_acero_pct);
+    datos_generales_.con_sismo_dinamico =
+        dg.get("con_sismo_dinamico")
+            .as_bool(datos_generales_.con_sismo_dinamico);
+    datos_generales_.norma_sismo =
+        read_str("norma_sismo", datos_generales_.norma_sismo);
+    datos_generales_.aceleracion_sismica_basica_g =
+        dg.get("aceleracion_sismica_basica_g")
+            .as_number(datos_generales_.aceleracion_sismica_basica_g);
+    datos_generales_.factor_ductilidad_q =
+        dg.get("factor_ductilidad_q")
+            .as_number(datos_generales_.factor_ductilidad_q);
+    datos_generales_.modos_vibracion_sismo = static_cast<std::uint32_t>(
+        dg.get("modos_vibracion_sismo")
+            .as_int64(datos_generales_.modos_vibracion_sismo));
+    datos_generales_.comprobar_cortante_basal =
+        dg.get("comprobar_cortante_basal")
+            .as_bool(datos_generales_.comprobar_cortante_basal);
+    datos_generales_.resistencia_al_fuego_activa =
+        dg.get("resistencia_al_fuego_activa")
+            .as_bool(datos_generales_.resistencia_al_fuego_activa);
+    datos_generales_.clase_resistencia_fuego = read_str(
+        "clase_resistencia_fuego", datos_generales_.clase_resistencia_fuego);
+    datos_generales_.revestimiento_fuego_acero =
+        read_str("revestimiento_fuego_acero",
+                 datos_generales_.revestimiento_fuego_acero);
+    datos_generales_.verificar_deslizamiento_zapatas =
+        dg.get("verificar_deslizamiento_zapatas")
+            .as_bool(datos_generales_.verificar_deslizamiento_zapatas);
     datos_generales_.tension_terreno_persistente_mpa =
-        dg.get("tension_terreno_persistente_mpa").as_number(0.2);
+        dg.get("tension_terreno_persistente_mpa")
+            .as_number(datos_generales_.tension_terreno_persistente_mpa);
+    datos_generales_.tension_terreno_accidental_mpa =
+        dg.get("tension_terreno_accidental_mpa")
+            .as_number(datos_generales_.tension_terreno_accidental_mpa);
+    datos_generales_.estados_limite.categoria_uso_nieve =
+        read_str("categoria_uso_nieve",
+                 datos_generales_.estados_limite.categoria_uso_nieve);
+    datos_generales_.estados_limite.criterio_acero_laminado =
+        read_str("criterio_acero_laminado",
+                 datos_generales_.estados_limite.criterio_acero_laminado);
+    datos_generales_.estados_limite.comprobar_desplazamientos =
+        dg.get("comprobar_desplazamientos")
+            .as_bool(datos_generales_.estados_limite.comprobar_desplazamientos);
+    datos_generales_.estados_limite.comprobar_tensiones_terreno =
+        dg.get("comprobar_tensiones_terreno")
+            .as_bool(
+                datos_generales_.estados_limite.comprobar_tensiones_terreno);
   }
 
   estructura_.nudos.clear();
@@ -1730,6 +1979,12 @@ bool Obra::from_json(const io::JsonValue &root) {
     n.referencia = jn.get("referencia").as_string();
     n.vinc_ext =
         static_cast<VinculacionExterior>(jn.get("vinc_ext").as_int64(0));
+    n.vinc_ext_datos = DatosVinculacionExteriorNudo::from_tipo(n.vinc_ext);
+    n.empotrado_interior = jn.get("empotrado_interior").as_bool(true);
+    n.tipo_vinc_int = n.empotrado_interior
+                          ? TipoVinculacionInterior::Empotrado
+                          : TipoVinculacionInterior::Articulado;
+    n.grado_empotramiento_interior = n.empotrado_interior ? 1.0 : 0.0;
     max_nid = std::max(max_nid, n.id);
     estructura_.nudos.push_back(std::move(n));
   }
@@ -1746,6 +2001,8 @@ bool Obra::from_json(const io::JsonValue &root) {
     b.perfil = jb.get("perfil").as_string();
     b.material = jb.get("material").as_string();
     b.angulo_giro_rad = jb.get("angulo_giro_rad").as_number();
+    b.es_tirante = jb.get("es_tirante").as_bool(false);
+    b.capa_id = static_cast<std::uint32_t>(jb.get("capa_id").as_int64(1));
     max_bid = std::max(max_bid, b.id);
     estructura_.barras.push_back(std::move(b));
   }
