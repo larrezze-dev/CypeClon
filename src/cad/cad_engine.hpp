@@ -310,6 +310,28 @@ public:
         const CadCategoryFilter& cat_filter = {}
     ) const;
 
+    std::optional<PickHit> pick_lamina(
+        const model::Obra& obra,
+        double screen_x,
+        double screen_y,
+        const Camera3d& camera,
+        int viewport_w,
+        int viewport_h,
+        double tolerance_px = 14.0,
+        const CadCategoryFilter& cat_filter = {}
+    ) const;
+
+    std::optional<PickHit> pick_panyo(
+        const model::Obra& obra,
+        double screen_x,
+        double screen_y,
+        const Camera3d& camera,
+        int viewport_w,
+        int viewport_h,
+        double tolerance_px = 14.0,
+        const CadCategoryFilter& cat_filter = {}
+    ) const;
+
     std::vector<PickHit> select_box(
         const model::Obra& obra,
         double x0_px,
@@ -442,6 +464,53 @@ public:
         const DxfTemplate* dxf_template = nullptr,
         const CadCategoryFilter& cat_filter = {}
     ) const;
+
+    SnapResult find_best_snap(
+        const model::Obra& obra,
+        double screen_x,
+        double screen_y,
+        const Camera3d& camera,
+        int viewport_w,
+        int viewport_h,
+        const core::Plane3d& work_plane = {{0.0, 0.0, 1.0}, 0.0},
+        const std::optional<core::Vec3d>& reference_pt = std::nullopt,
+        const DxfTemplate* dxf_template = nullptr,
+        const CadCategoryFilter& cat_filter = {}
+    ) const {
+        return find_snap(
+            obra, screen_x, screen_y, camera, viewport_w, viewport_h,
+            work_plane, reference_pt, dxf_template, cat_filter);
+    }
+
+    /**
+     * @brief Proyecta un punto de pantalla (screen_x, screen_y) sobre las entidades 3D de la obra
+     *        usando `find_best_snap` y, si no hay captura a entidad, interseca el rayo de cámara
+     *        (`Camera3d::screen_to_ray`) con el plano horizontal de trabajo (`Z = cota_trabajo_m`)
+     *        redondeando a la rejilla activa si `snap_rejilla` está habilitado.
+     */
+    SnapResult project_cursor_to_snap_or_work_plane(
+        const model::Obra& obra,
+        double screen_x,
+        double screen_y,
+        const Camera3d& camera,
+        int viewport_w,
+        int viewport_h,
+        double cota_trabajo_m = 0.0,
+        const std::optional<core::Vec3d>& reference_pt = std::nullopt,
+        const DxfTemplate* dxf_template = nullptr,
+        const CadCategoryFilter& cat_filter = {}
+    ) const;
+
+    /**
+     * @brief Interpreta una cadena de entrada de coordenadas exactas `(X, Y, Z)` o incrementos
+     *        relativos `dX, dY, dZ` / `@dX, dY, dZ` introducidos por teclado o diálogo modal.
+     */
+    static std::optional<core::Vec3d> parse_coordinate_expression(
+        std::string_view expr,
+        const core::Vec3d& reference_pt = {0.0, 0.0, 0.0},
+        double default_z_m = 0.0,
+        bool force_relative = false
+    ) noexcept;
 
 private:
     SnapConfig config_{};

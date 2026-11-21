@@ -45,6 +45,7 @@ AppWindow::AppWindow() {
 void AppWindow::switch_solapa(model::SolapaActiva nueva_solapa) noexcept {
     obra_.set_solapa_activa(nueva_solapa);
     active_receptor_id_.clear();
+    cancel_interactive_tool_step();
     const auto& cur = docking_.layout().cype_aplicacion;
     docking_.recalculate_layout(cur.width, cur.height, nueva_solapa);
     const auto& mf = docking_.layout().cype_mdi_frame;
@@ -283,7 +284,16 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
 
-    auto* item = ribbon_.find_command_mut(command_id);
+    // Alias normalizados para herramientas interactivas CAD de Fase 14 (A-035)
+    std::string normalized_cmd(command_id);
+    if (normalized_cmd == "Lamina_Nueva") normalized_cmd = "lamef_nueva_lamina";
+    else if (normalized_cmd == "Lamina_Borrar") normalized_cmd = "lamef_borrar";
+    else if (normalized_cmd == "Panyo_Nuevo") normalized_cmd = "nuevo_panyo";
+    else if (normalized_cmd == "Panyo_Borrar") normalized_cmd = "borrar_panyo";
+    else if (normalized_cmd == "nuevo_viga_atado") normalized_cmd = "nueva_viga_atado";
+    else if (normalized_cmd == "nuevo_viga_centradora") normalized_cmd = "nueva_viga_centradora";
+
+    auto* item = ribbon_.find_command_mut(normalized_cmd);
     if (!item || !item->enabled) {
         return false;
     }
@@ -295,6 +305,9 @@ bool AppWindow::execute_command(std::string_view command_id) {
     }
 
     if (item->kind == RibbonButtonKind::ReceptorOpcion) {
+        if (active_receptor_id_ != item->id) {
+            cancel_interactive_tool_step();
+        }
         active_receptor_id_ = item->id;
     }
 
@@ -786,11 +799,670 @@ void AppWindow::sync_status_bar() noexcept {
     const std::string solapa_str = (obra_.solapa_activa() == model::SolapaActiva::Estructura)
                                        ? "Estructura [METAL3D_ESTRUCTURA]"
                                        : "Cimentación [ID_CIMENTACION]";
-    status_bar_text_ = "Solapa: " + solapa_str + " | Unidades: " +
-                       std::string(units::UnitManager::system_name(obra_.datos_generales().sistema_unidades)) +
-                       " | Nudos: " + std::to_string(obra_.estructura().nudos.size()) +
-                       " | Barras: " + std::to_string(obra_.estructura().barras.size()) +
-                       " | Zapatas: " + std::to_string(obra_.cimentacion().elementos.size());
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2);
+    oss << "Solapa: " << solapa_str
+        << " | Unidades: " << units::UnitManager::system_name(obra_.datos_generales().sistema_unidades)
+        << " | Nudos: " << obra_.estructura().nudos.size()
+        << " | Barras: " << obra_.estructura().barras.size()
+        << " | Zapatas: " << obra_.cimentacion().elementos.size()
+        << " | Cursor (X,Y,Z): ("
+        << drawing_state_.current_cursor_world.x << ", "
+        << drawing_state_.current_cursor_world.y << ", "
+        << drawing_state_.current_cursor_world.z << ") m";
+    if (drawing_state_.current_snap.hit && !drawing_state_.current_snap.tooltip.empty()) {
+        oss << " [" << drawing_state_.current_snap.tooltip << "]";
+    }
+    status_bar_text_ = oss.str();
+}
+
+void AppWindow::set_cota_trabajo_actual_m(double z_m) noexcept {
+    drawing_state_.cota_trabajo_actual_m = z_m;
+    drawing_state_.coord_input_z_m = z_m;
+    if (auto* av = mdi_manager_.active_view_mut()) {
+        av->cota_z_m = z_m;
+        av->plane_origin.z = z_m;
+        av->work_plane = core::Plane3d::from_point_and_normal({0.0, 0.0, z_m}, {0.0, 0.0, 1.0});
+    }
+    sync_status_bar();
+}
+
+void AppWindow::cancel_interactive_tool_step() noexcept {
+    drawing_state_.has_step1_point = false;
+    drawing_state_.step1_nudo_id = 0;
+    drawing_state_.rubber_band_length_m = 0.0;
+    drawing_state_.polygon_vertices.clear();
+}
+
+std::uint32_t AppWindow::find_or_create_nudo_at(const core::Vec3d& pos, double tol_m) {
+    for (const auto& n : obra_.estructura().nudos) {
+        if ((n.pos - pos).norm() <= tol_m) {
+            return n.id;
+        }
+    }
+    // En cota Z <= 0.0 m si es el primer nivel de apoyo en cimentación o libre por defecto
+    return obra_.add_nudo(pos, model::VinculacionExterior::Libre);
+}
+
+cad::SnapResult AppWindow::update_viewport_cursor(int screen_x, int screen_y, int viewport_w, int viewport_h) {
+    sync_cad_configs_from_docking();
+    const auto* av = mdi_manager_.active_view();
+    if (!av || viewport_w <= 0 || viewport_h <= 0) {
+        return drawing_state_.current_snap;
+    }
+
+    std::optional<core::Vec3d> ref_pt = std::nullopt;
+    if (drawing_state_.has_step1_point) {
+        ref_pt = drawing_state_.step1_world_pos;
+    } else if (!drawing_state_.polygon_vertices.empty()) {
+        ref_pt = drawing_state_.polygon_vertices.back();
+    }
+
+    const auto cat_filter = build_category_filter();
+    drawing_state_.current_snap = snap_engine_.project_cursor_to_snap_or_work_plane(
+        obra_,
+        static_cast<double>(screen_x),
+        static_cast<double>(screen_y),
+        av->camera,
+        viewport_w,
+        viewport_h,
+        drawing_state_.cota_trabajo_actual_m,
+        ref_pt,
+        &dxf_template_,
+        cat_filter);
+
+    drawing_state_.current_cursor_world = drawing_state_.current_snap.world_pos;
+    if (ref_pt.has_value()) {
+        drawing_state_.rubber_band_length_m = (drawing_state_.current_cursor_world - *ref_pt).norm();
+    } else {
+        drawing_state_.rubber_band_length_m = 0.0;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2);
+    if (!active_receptor_id_.empty()) {
+        oss << "Herramienta: " << active_receptor_id_ << " | ";
+    }
+    oss << "Cursor (X, Y, Z): ("
+        << drawing_state_.current_cursor_world.x << ", "
+        << drawing_state_.current_cursor_world.y << ", "
+        << drawing_state_.current_cursor_world.z << ") m";
+    if (drawing_state_.current_snap.hit) {
+        oss << " | Snap: " << drawing_state_.current_snap.tooltip;
+    }
+    if (ref_pt.has_value()) {
+        oss << " | Longitud L = " << drawing_state_.rubber_band_length_m << " m";
+    }
+    oss << " | Nudos: " << obra_.estructura().nudos.size()
+        << " | Barras: " << obra_.estructura().barras.size();
+    status_bar_text_ = oss.str();
+    return drawing_state_.current_snap;
+}
+
+bool AppWindow::close_active_polygon_receptor() {
+    if (drawing_state_.polygon_vertices.size() < 3) {
+        return false;
+    }
+    if (active_receptor_id_ == "lamef_nueva_lamina" || active_receptor_id_ == "Lamina_Nueva") {
+        const auto lam_id = obra_.add_lamina(
+            drawing_state_.polygon_vertices,
+            drawing_state_.active_shell_thickness_m,
+            drawing_state_.active_shell_material,
+            docking_.panel_capas().capa_activa_id);
+        const std::size_t n_verts = drawing_state_.polygon_vertices.size();
+        drawing_state_.polygon_vertices.clear();
+        drawing_state_.rubber_band_length_m = 0.0;
+        status_bar_text_ = "Lámina MEF 3D creada: L" + std::to_string(lam_id) +
+                           " (" + std::to_string(n_verts) + " vértices, e = " +
+                           std::to_string(core::round_decimals(drawing_state_.active_shell_thickness_m, 2)) + " m).";
+        return true;
+    }
+    if (active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo") {
+        const auto pan_id = obra_.add_panyo(
+            drawing_state_.polygon_vertices,
+            drawing_state_.active_panyo_dir_reparto,
+            docking_.panel_capas().capa_activa_id);
+        const std::size_t n_verts = drawing_state_.polygon_vertices.size();
+        drawing_state_.polygon_vertices.clear();
+        drawing_state_.rubber_band_length_m = 0.0;
+        status_bar_text_ = "Paño de reparto de cargas creado: P" + std::to_string(pan_id) +
+                           " (" + std::to_string(n_verts) + " vértices).";
+        return true;
+    }
+    return false;
+}
+
+bool AppWindow::apply_world_point_to_active_receptor(
+    const core::Vec3d& world_pt,
+    const std::optional<cad::PickHit>& picked_entity
+) {
+    if (!obra_.abierta() || active_receptor_id_.empty()) {
+        return false;
+    }
+
+    const std::string& tool = active_receptor_id_;
+    drawing_state_.current_cursor_world = world_pt;
+
+    // -------------------------------------------------------------------------
+    // 1. NUDOS: Nudo_Nuevo, Nudo_Borrar, Nudo_Mover
+    // -------------------------------------------------------------------------
+    if (tool == "Nudo_Nuevo") {
+        const auto nid = find_or_create_nudo_at(world_pt, 1e-3);
+        picker_.rebuild_index(obra_, build_category_filter());
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(2)
+            << "Nudo N" << nid << " introducido en ("
+            << world_pt.x << ", " << world_pt.y << ", " << world_pt.z << ") m.";
+        status_bar_text_ = oss.str();
+        return true;
+    }
+
+    if (tool == "Nudo_Borrar") {
+        std::uint32_t target_nid = 0;
+        if (picked_entity && picked_entity->kind == cad::EntityKind::Nudo) {
+            target_nid = picked_entity->entity_id;
+        } else {
+            double best_d = 0.60;
+            for (const auto& n : obra_.estructura().nudos) {
+                const double d = (n.pos - world_pt).norm();
+                if (d <= best_d) {
+                    best_d = d;
+                    target_nid = n.id;
+                }
+            }
+        }
+        if (target_nid != 0 && obra_.delete_nudo(target_nid, true)) {
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Nudo N" + std::to_string(target_nid) + " eliminado.";
+            return true;
+        }
+        status_bar_text_ = "Nudo_Borrar: haga clic sobre un nudo existente para eliminarlo.";
+        return false;
+    }
+
+    if (tool == "Nudo_Mover") {
+        if (!drawing_state_.has_step1_point) {
+            std::uint32_t target_nid = 0;
+            if (picked_entity && picked_entity->kind == cad::EntityKind::Nudo) {
+                target_nid = picked_entity->entity_id;
+            } else {
+                double best_d = 0.60;
+                for (const auto& n : obra_.estructura().nudos) {
+                    const double d = (n.pos - world_pt).norm();
+                    if (d <= best_d) {
+                        best_d = d;
+                        target_nid = n.id;
+                    }
+                }
+            }
+            if (target_nid != 0) {
+                if (const auto* n = obra_.find_nudo(target_nid)) {
+                    drawing_state_.has_step1_point = true;
+                    drawing_state_.step1_nudo_id = target_nid;
+                    drawing_state_.step1_world_pos = n->pos;
+                    status_bar_text_ = "Mover Nudo N" + std::to_string(target_nid) +
+                                       ": indique nueva posición destino o desplazamiento (dX, dY, dZ).";
+                    return true;
+                }
+            }
+            status_bar_text_ = "Nudo_Mover: seleccione primero el nudo origen que desea mover.";
+            return false;
+        } else {
+            const std::uint32_t nid = drawing_state_.step1_nudo_id;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+            if (obra_.move_nudo(nid, world_pt)) {
+                picker_.rebuild_index(obra_, build_category_filter());
+                std::ostringstream oss;
+                oss << std::fixed << std::setprecision(2)
+                    << "Nudo N" << nid << " movido a ("
+                    << world_pt.x << ", " << world_pt.y << ", " << world_pt.z << ") m.";
+                status_bar_text_ = oss.str();
+                return true;
+            }
+            return false;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. BARRAS: Barra_Nueva (2 pasos con rubber-band y encadenamiento continuo), Barra_Borrar
+    // -------------------------------------------------------------------------
+    if (tool == "Barra_Nueva") {
+        const std::uint32_t nid = find_or_create_nudo_at(world_pt, 1e-3);
+        const auto* n_obj = obra_.find_nudo(nid);
+        const core::Vec3d n_pos = n_obj ? n_obj->pos : world_pt;
+
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = nid;
+            drawing_state_.step1_world_pos = n_pos;
+            picker_.rebuild_index(obra_, build_category_filter());
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(2)
+                << "Nueva Barra: nudo inicial N" << nid << " ("
+                << n_pos.x << ", " << n_pos.y << ", " << n_pos.z
+                << ") m fijado. Indique nudo final (Clic derecho o ESC para terminar cadena).";
+            status_bar_text_ = oss.str();
+            return true;
+        } else {
+            if (nid == drawing_state_.step1_nudo_id || (n_pos - drawing_state_.step1_world_pos).norm() < 1e-4) {
+                status_bar_text_ = "Nueva Barra: el nudo final debe ser distinto del nudo inicial.";
+                return false;
+            }
+            const std::uint32_t bar_id = obra_.add_barra(
+                drawing_state_.step1_nudo_id,
+                nid,
+                drawing_state_.active_bar_profile,
+                drawing_state_.active_bar_material);
+            if (auto* b_mut = obra_.find_barra_mut(bar_id)) {
+                b_mut->capa_id = docking_.panel_capas().capa_activa_id;
+                const core::Vec3d dvec = n_pos - drawing_state_.step1_world_pos;
+                if (std::hypot(dvec.x, dvec.y) < 1e-3 && std::abs(dvec.z) > 1e-3) {
+                    b_mut->tipo_estructural = model::TipoBarraEstructural::ColumnaPilar;
+                } else {
+                    b_mut->tipo_estructural = model::TipoBarraEstructural::Viga;
+                }
+            }
+            // Si está activo el interruptor "Generar nudos en cortes entre barras", resolver cruces
+            if (const auto* div_cmd = ribbon_.find_command("Barra_ConDivisionBarras"); div_cmd && div_cmd->toggled) {
+                obra_.generar_nudos_y_dividir_barras_en_cruces(1e-3);
+            }
+            const double len_m = (n_pos - drawing_state_.step1_world_pos).norm();
+            // Encadenamiento continuo: el nudo final pasa a ser el nudo inicial del siguiente tramo
+            drawing_state_.step1_nudo_id = nid;
+            drawing_state_.step1_world_pos = n_pos;
+            drawing_state_.rubber_band_length_m = 0.0;
+            picker_.rebuild_index(obra_, build_category_filter());
+
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(2)
+                << "Barra B" << bar_id << " (" << drawing_state_.active_bar_profile << " "
+                << drawing_state_.active_bar_material << ", L = " << len_m
+                << " m) creada. Continuando desde N" << nid << " (Clic der./ESC para cortar).";
+            status_bar_text_ = oss.str();
+            return true;
+        }
+    }
+
+    if (tool == "Barra_Borrar") {
+        std::uint32_t target_bid = 0;
+        if (picked_entity && picked_entity->kind == cad::EntityKind::Barra) {
+            target_bid = picked_entity->entity_id;
+        } else {
+            // Buscar barra más cercana al punto 3D world_pt
+            double best_d = 0.50;
+            for (const auto& b : obra_.estructura().barras) {
+                const auto* ni = obra_.find_nudo(b.nudo_inicial_id);
+                const auto* nf = obra_.find_nudo(b.nudo_final_id);
+                if (!ni || !nf) continue;
+                const core::Vec3d ab = nf->pos - ni->pos;
+                const double len_sq = ab.norm_sq();
+                const double t = (len_sq > 1e-12) ? std::clamp((world_pt - ni->pos).dot(ab) / len_sq, 0.0, 1.0) : 0.0;
+                const double d = (world_pt - (ni->pos + ab * t)).norm();
+                if (d <= best_d) {
+                    best_d = d;
+                    target_bid = b.id;
+                }
+            }
+        }
+        if (target_bid != 0 && obra_.delete_barra(target_bid)) {
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Barra B" + std::to_string(target_bid) + " eliminada.";
+            return true;
+        }
+        status_bar_text_ = "Barra_Borrar: haga clic sobre una barra existente para eliminarla.";
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. LÁMINAS Y PAÑOS: introducción poligonal multiclic y borrado
+    // -------------------------------------------------------------------------
+    if (tool == "lamef_nueva_lamina" || tool == "Lamina_Nueva" ||
+        tool == "nuevo_panyo" || tool == "Panyo_Nuevo") {
+        // Si ya hay >= 3 vértices y el usuario hace clic sobre el primer vértice, cerrar el polígono
+        if (drawing_state_.polygon_vertices.size() >= 3 &&
+            (world_pt - drawing_state_.polygon_vertices.front()).norm() <= 0.25) {
+            return close_active_polygon_receptor();
+        }
+        // Evitar duplicar el último vértice consecutivo
+        if (!drawing_state_.polygon_vertices.empty() &&
+            (world_pt - drawing_state_.polygon_vertices.back()).norm() < 1e-4) {
+            return false;
+        }
+        drawing_state_.polygon_vertices.push_back(world_pt);
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(2)
+            << ((tool == "lamef_nueva_lamina" || tool == "Lamina_Nueva") ? "Nueva Lámina" : "Nuevo Paño")
+            << ": vértice #" << drawing_state_.polygon_vertices.size() << " en ("
+            << world_pt.x << ", " << world_pt.y << ", " << world_pt.z
+            << ") m. (Clic en 1.er vértice, Enter o Clic derecho con >=3 vértices para cerrar).";
+        status_bar_text_ = oss.str();
+        return true;
+    }
+
+    if (tool == "lamef_borrar" || tool == "Lamina_Borrar") {
+        std::uint32_t target_lid = 0;
+        if (picked_entity && picked_entity->kind == cad::EntityKind::Lamina) {
+            target_lid = picked_entity->entity_id;
+        } else {
+            double best_d = 2.0;
+            for (const auto& l : obra_.estructura().laminas) {
+                if (l.vertices.empty()) continue;
+                core::Vec3d c{0.0, 0.0, 0.0};
+                for (const auto& v : l.vertices) c = c + v;
+                c = c * (1.0 / static_cast<double>(l.vertices.size()));
+                const double d = (c - world_pt).norm();
+                if (d <= best_d) {
+                    best_d = d;
+                    target_lid = l.id;
+                }
+            }
+        }
+        if (target_lid != 0 && obra_.delete_lamina(target_lid)) {
+            status_bar_text_ = "Lámina L" + std::to_string(target_lid) + " eliminada.";
+            return true;
+        }
+        status_bar_text_ = "Lamina_Borrar: haga clic sobre una lámina para eliminarla.";
+        return false;
+    }
+
+    if (tool == "borrar_panyo" || tool == "Panyo_Borrar") {
+        std::uint32_t target_pid = 0;
+        if (picked_entity && picked_entity->kind == cad::EntityKind::Panyo) {
+            target_pid = picked_entity->entity_id;
+        } else {
+            double best_d = 2.0;
+            for (const auto& p : obra_.estructura().panyos) {
+                if (p.vertices.empty()) continue;
+                core::Vec3d c{0.0, 0.0, 0.0};
+                for (const auto& v : p.vertices) c = c + v;
+                c = c * (1.0 / static_cast<double>(p.vertices.size()));
+                const double d = (c - world_pt).norm();
+                if (d <= best_d) {
+                    best_d = d;
+                    target_pid = p.id;
+                }
+            }
+        }
+        if (target_pid != 0 && obra_.delete_panyo(target_pid)) {
+            status_bar_text_ = "Paño P" + std::to_string(target_pid) + " eliminado.";
+            return true;
+        }
+        status_bar_text_ = "Panyo_Borrar: haga clic sobre un paño para eliminarlo.";
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. SOLAPA CIMENTACIÓN: Zapatas H.A., Zapatas H.M., Encepados y Vigas de Atado/Centradoras
+    // -------------------------------------------------------------------------
+    auto find_support_nudo_near = [&](const core::Vec3d& pt) -> std::uint32_t {
+        if (picked_entity && picked_entity->kind == cad::EntityKind::Nudo) {
+            return picked_entity->entity_id;
+        }
+        std::uint32_t best_id = 0;
+        double best_d = 1.25;
+        // Priorizar nudos con vinculación exterior
+        for (const auto& n : obra_.estructura().nudos) {
+            if (n.vinc_ext == model::VinculacionExterior::Libre) continue;
+            const double d = (n.pos - pt).norm();
+            if (d <= best_d) {
+                best_d = d;
+                best_id = n.id;
+            }
+        }
+        if (best_id != 0) return best_id;
+        for (const auto& n : obra_.estructura().nudos) {
+            const double d = (n.pos - pt).norm();
+            if (d <= best_d) {
+                best_d = d;
+                best_id = n.id;
+            }
+        }
+        return best_id;
+    };
+
+    if (tool == "nuevo_zapata_horm_arm" || tool == "nuevo_zapata_horm_masa" || tool == "nuevo_encepado") {
+        std::uint32_t nid = find_support_nudo_near(world_pt);
+        if (nid == 0) {
+            // Si no existe un nudo de arranque en ese punto, crear un nudo de apoyo empotrado en Z=0
+            nid = obra_.add_nudo({world_pt.x, world_pt.y, 0.0}, model::VinculacionExterior::Empotrado);
+        } else if (auto* n_mut = obra_.find_nudo_mut(nid)) {
+            if (n_mut->vinc_ext == model::VinculacionExterior::Libre) {
+                n_mut->vinc_ext = model::VinculacionExterior::Empotrado;
+            }
+        }
+        const auto* n_arr = obra_.find_nudo(nid);
+        const core::Vec2d pos2d{n_arr ? n_arr->pos.x : world_pt.x, n_arr ? n_arr->pos.y : world_pt.y};
+
+        last_foundation_model_.arranques = foundation::FoundationEngine::extract_foundation_starters(
+            obra_, &last_solver_summary_, &last_baseplates_);
+
+        if (tool == "nuevo_encepado") {
+            const auto cid = obra_.add_elemento_cimentacion(
+                model::TipoElementoCimentacion::Encepado, nid, 2.25, 0.95, 0.80);
+            foundation::EncepadoCimentacion enc{};
+            enc.id = static_cast<std::uint32_t>(last_foundation_model_.encepados.size() + 1);
+            enc.referencia = "E" + std::to_string(enc.id);
+            enc.nudo_arranque_id = nid;
+            enc.centro_planta_m = pos2d;
+            foundation::FoundationEngine::populate_pile_positions(enc);
+            last_foundation_model_.encepados.push_back(enc);
+            foundation::FoundationEngine::check_all_foundation(last_foundation_model_, obra_.datos_generales());
+            last_foundation_model_.medicion = foundation::FoundationEngine::compute_foundation_takeoff(last_foundation_model_);
+            status_bar_text_ = "Encepado " + enc.referencia + " (ID " + std::to_string(cid) +
+                               ") creado en arranque N" + std::to_string(nid) + ".";
+            return true;
+        } else {
+            const auto tipo = (tool == "nuevo_zapata_horm_masa")
+                                  ? model::TipoElementoCimentacion::ZapataHormigonMasa
+                                  : model::TipoElementoCimentacion::ZapataHormigonArmado;
+            const auto cid = obra_.add_elemento_cimentacion(tipo, nid, 1.40, 1.40, 0.55);
+            foundation::ZapataCimentacion zp{};
+            zp.id = static_cast<std::uint32_t>(last_foundation_model_.zapatas.size() + 1);
+            zp.referencia = "Z" + std::to_string(zp.id);
+            zp.tipo_material = tipo;
+            zp.nudos_arranque_ids = {nid};
+            zp.centro_planta_m = pos2d;
+            zp.ancho_x_m = 1.40;
+            zp.ancho_y_m = 1.40;
+            zp.canto_total_m = 0.55;
+            zp.contorno_recortado_planta_m = foundation::FoundationEngine::build_footing_rectangle_polygon(zp);
+            last_foundation_model_.zapatas.push_back(zp);
+            foundation::FoundationEngine::check_all_foundation(last_foundation_model_, obra_.datos_generales());
+            last_foundation_model_.medicion = foundation::FoundationEngine::compute_foundation_takeoff(last_foundation_model_);
+            status_bar_text_ = ((tipo == model::TipoElementoCimentacion::ZapataHormigonArmado)
+                                    ? "Zapata H.A. "
+                                    : "Zapata H.M. ") +
+                               zp.referencia + " (ID " + std::to_string(cid) + ") creada en arranque N" + std::to_string(nid) + ".";
+            return true;
+        }
+    }
+
+    if (tool == "nueva_viga_atado" || tool == "nueva_viga_centradora" ||
+        tool == "nuevo_viga_atado" || tool == "nuevo_viga_centradora") {
+        std::uint32_t nid = find_support_nudo_near(world_pt);
+        if (nid == 0) {
+            status_bar_text_ = "Viga de cimentación: haga clic sobre un nudo de arranque con vinculación exterior.";
+            return false;
+        }
+        const auto* n_arr = obra_.find_nudo(nid);
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = nid;
+            drawing_state_.step1_world_pos = n_arr ? n_arr->pos : world_pt;
+            status_bar_text_ = "Viga de cimentación: arranque inicial N" + std::to_string(nid) +
+                               " seleccionado. Haga clic en el segundo arranque.";
+            return true;
+        } else {
+            if (nid == drawing_state_.step1_nudo_id) {
+                status_bar_text_ = "Viga de cimentación: el segundo arranque debe ser distinto del primero.";
+                return false;
+            }
+            const bool es_centradora = (tool == "nueva_viga_centradora" || tool == "nuevo_viga_centradora");
+            const auto tipo = es_centradora
+                                  ? model::TipoElementoCimentacion::VigaCentradora
+                                  : model::TipoElementoCimentacion::VigaAtado;
+            obra_.add_elemento_cimentacion(tipo, drawing_state_.step1_nudo_id, 0.40, 0.40, 0.50);
+
+            const auto* n_ini = obra_.find_nudo(drawing_state_.step1_nudo_id);
+            const double len_m = (n_ini && n_arr) ? (n_arr->pos - n_ini->pos).norm() : 5.0;
+
+            foundation::VigaCimentacion vig{};
+            vig.id = static_cast<std::uint32_t>(last_foundation_model_.vigas.size() + 1);
+            vig.referencia = (es_centradora ? "VC" : "VA") + std::to_string(vig.id);
+            vig.tipo = tipo;
+            vig.nudo_ini_id = drawing_state_.step1_nudo_id;
+            vig.nudo_fin_id = nid;
+            vig.longitud_eje_a_eje_m = len_m;
+            vig.longitud_libre_m = std::max(1.0, len_m - 1.20);
+            const auto cat_vigas = foundation::FoundationEngine::build_foundation_beam_catalog();
+            for (const auto& cv : cat_vigas) {
+                if (cv.es_centradora == es_centradora) {
+                    vig.seccion_armado = cv;
+                    break;
+                }
+            }
+            last_foundation_model_.vigas.push_back(vig);
+            last_foundation_model_.arranques = foundation::FoundationEngine::extract_foundation_starters(
+                obra_, &last_solver_summary_, &last_baseplates_);
+            foundation::FoundationEngine::check_all_foundation(last_foundation_model_, obra_.datos_generales());
+            last_foundation_model_.medicion = foundation::FoundationEngine::compute_foundation_takeoff(last_foundation_model_);
+
+            const std::uint32_t n1 = drawing_state_.step1_nudo_id;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+            status_bar_text_ = (es_centradora ? "Viga centradora " : "Viga de atado ") + vig.referencia +
+                               " creada entre arranques N" + std::to_string(n1) + " y N" + std::to_string(nid) + ".";
+            return true;
+        }
+    }
+
+    if (tool == "borrar" && obra_.solapa_activa() == model::SolapaActiva::Cimentacion) {
+        const std::uint32_t nid = find_support_nudo_near(world_pt);
+        if (nid != 0) {
+            auto& elems = obra_.cimentacion_mut().elementos;
+            elems.erase(std::remove_if(elems.begin(), elems.end(),
+                                       [nid](const model::ElementoCimentacion& e) { return e.nudo_arranque_id == nid; }),
+                        elems.end());
+            auto& zaps = last_foundation_model_.zapatas;
+            zaps.erase(std::remove_if(zaps.begin(), zaps.end(),
+                                      [nid](const foundation::ZapataCimentacion& z) {
+                                          return std::find(z.nudos_arranque_ids.begin(), z.nudos_arranque_ids.end(), nid) != z.nudos_arranque_ids.end();
+                                      }),
+                       zaps.end());
+            auto& encs = last_foundation_model_.encepados;
+            encs.erase(std::remove_if(encs.begin(), encs.end(),
+                                      [nid](const foundation::EncepadoCimentacion& e) { return e.nudo_arranque_id == nid; }),
+                       encs.end());
+            status_bar_text_ = "Elemento de cimentación en arranque N" + std::to_string(nid) + " eliminado.";
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool AppWindow::handle_viewport_left_click(int screen_x, int screen_y, int viewport_w, int viewport_h) {
+    if (!obra_.abierta() || active_receptor_id_.empty()) {
+        return false;
+    }
+
+    const auto snap = update_viewport_cursor(screen_x, screen_y, viewport_w, viewport_h);
+    std::optional<cad::PickHit> picked = std::nullopt;
+    if (const auto* av = mdi_manager_.active_view()) {
+        const auto cat_filter = build_category_filter();
+        picker_.rebuild_index(obra_, cat_filter);
+        if (active_receptor_id_ == "lamef_borrar" || active_receptor_id_ == "Lamina_Borrar") {
+            picked = picker_.pick_lamina(obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 16.0, cat_filter);
+        } else if (active_receptor_id_ == "borrar_panyo" || active_receptor_id_ == "Panyo_Borrar") {
+            picked = picker_.pick_panyo(obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 16.0, cat_filter);
+        } else {
+            picked = picker_.pick_entity(obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 14.0, cat_filter);
+        }
+    }
+    return apply_world_point_to_active_receptor(snap.world_pos, picked);
+}
+
+bool AppWindow::handle_viewport_right_click() {
+    if (!obra_.abierta() || active_receptor_id_.empty()) {
+        return false;
+    }
+    if ((active_receptor_id_ == "lamef_nueva_lamina" || active_receptor_id_ == "Lamina_Nueva" ||
+         active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo") &&
+        drawing_state_.polygon_vertices.size() >= 3) {
+        return close_active_polygon_receptor();
+    }
+    if (drawing_state_.has_step1_point || !drawing_state_.polygon_vertices.empty()) {
+        cancel_interactive_tool_step();
+        status_bar_text_ = "Herramienta " + active_receptor_id_ + ": cadena / selección en curso finalizada.";
+        return true;
+    }
+    active_receptor_id_.clear();
+    sync_status_bar();
+    return true;
+}
+
+bool AppWindow::apply_exact_coordinate_input(const core::Vec3d& coords_or_delta, bool is_relative) {
+    if (!obra_.abierta()) {
+        return false;
+    }
+    if (active_receptor_id_.empty()) {
+        active_receptor_id_ = "Nudo_Nuevo";
+    }
+
+    core::Vec3d ref_pt{0.0, 0.0, drawing_state_.cota_trabajo_actual_m};
+    if (drawing_state_.has_step1_point) {
+        ref_pt = drawing_state_.step1_world_pos;
+    } else if (!drawing_state_.polygon_vertices.empty()) {
+        ref_pt = drawing_state_.polygon_vertices.back();
+    }
+
+    const core::Vec3d target_pt = is_relative ? (ref_pt + coords_or_delta) : coords_or_delta;
+    drawing_state_.coord_input_relative = is_relative;
+    drawing_state_.coord_input_x_m = coords_or_delta.x;
+    drawing_state_.coord_input_y_m = coords_or_delta.y;
+    drawing_state_.coord_input_z_m = coords_or_delta.z;
+    return apply_world_point_to_active_receptor(target_pt, std::nullopt);
+}
+
+bool AppWindow::apply_exact_coordinate_expression(std::string_view expr) {
+    if (!obra_.abierta()) {
+        return false;
+    }
+    core::Vec3d ref_pt{0.0, 0.0, drawing_state_.cota_trabajo_actual_m};
+    if (drawing_state_.has_step1_point) {
+        ref_pt = drawing_state_.step1_world_pos;
+    } else if (!drawing_state_.polygon_vertices.empty()) {
+        ref_pt = drawing_state_.polygon_vertices.back();
+    }
+
+    const auto parsed = cad::SnapEngine::parse_coordinate_expression(
+        expr, ref_pt, drawing_state_.cota_trabajo_actual_m, drawing_state_.coord_input_relative);
+    if (!parsed.has_value()) {
+        status_bar_text_ = "Coordenadas no válidas. Use formato 'X, Y, Z' (p.ej. '4.5, 6.0, 3.0') o relativo '@dX, dY, dZ'.";
+        return false;
+    }
+    drawing_state_.coord_quick_expression = std::string(core::StringUtils::trim(expr));
+    if (active_receptor_id_.empty()) {
+        active_receptor_id_ = "Nudo_Nuevo";
+    }
+    return apply_world_point_to_active_receptor(*parsed, std::nullopt);
+}
+
+bool AppWindow::confirm_exact_coordinates_dialog() {
+    if (active_modal_ != ActiveModalDialog::CoordenadasExactas) {
+        return false;
+    }
+    const core::Vec3d v{
+        drawing_state_.coord_input_x_m,
+        drawing_state_.coord_input_y_m,
+        drawing_state_.coord_input_z_m
+    };
+    const bool ok = apply_exact_coordinate_input(v, drawing_state_.coord_input_relative);
+    active_modal_ = ActiveModalDialog::None;
+    return ok;
 }
 
 std::string AppWindow::window_title() const {
@@ -947,7 +1619,12 @@ enum class GuiEditField {
     SismoFactorSueloS,
     SismoAmortiguamientoPct,
     SismoFactorQ,
-    FuegoTempCriticaC
+    FuegoTempCriticaC,
+    CadCotaTrabajoZ,
+    CadQuickCoordExpr,
+    CadModalCoordX,
+    CadModalCoordY,
+    CadModalCoordZ
 };
 
 enum class GuiDropdownId {
@@ -1138,7 +1815,8 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
 
     const bool dark = ctx->app->is_dark_mode();
 
-    // 1. Rejilla del plano de referencia Z = 0 y triedro de ejes globales (X rojo, Y verde, Z azul)
+    // 1. Rejilla del plano de referencia Z = cota_trabajo_actual_m y triedro de ejes globales (X rojo, Y verde, Z azul)
+    const double z_work = ctx->app->cota_trabajo_actual_m();
     glLineWidth(1.0f);
     glBegin(GL_LINES);
     if (dark) {
@@ -1147,12 +1825,12 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         glColor4f(0.76f, 0.79f, 0.83f, 0.85f);
     }
     for (int i = -4; i <= 24; i += 2) {
-        glVertex3d(static_cast<double>(i), -4.0, 0.0);
-        glVertex3d(static_cast<double>(i), 18.0, 0.0);
+        glVertex3d(static_cast<double>(i), -4.0, z_work);
+        glVertex3d(static_cast<double>(i), 18.0, z_work);
     }
     for (int j = -4; j <= 18; j += 2) {
-        glVertex3d(-4.0, static_cast<double>(j), 0.0);
-        glVertex3d(24.0, static_cast<double>(j), 0.0);
+        glVertex3d(-4.0, static_cast<double>(j), z_work);
+        glVertex3d(24.0, static_cast<double>(j), z_work);
     }
     glEnd();
 
@@ -1457,6 +2135,166 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         }
     }
 
+    // 9. Fase 14 (A-035): Marcador visual de captura (Snap), Línea Guía Rubber-Band 3D y Contorno Poligonal en Curso
+    const auto& dstate = ctx->app->drawing_state();
+    glDisable(GL_DEPTH_TEST);
+
+    // 9.1 Línea guía Rubber-Band 3D en `Barra_Nueva`, `Nudo_Mover` o `nueva_viga_atado` / `nueva_viga_centradora`
+    if (dstate.has_step1_point) {
+        const core::Vec3d& p0 = dstate.step1_world_pos;
+        const core::Vec3d& p1 = dstate.current_cursor_world;
+
+        // Sombra proyectada sobre el plano de trabajo Z = z_work para referencia espacial 3D
+        glLineWidth(1.2f);
+        glColor4f(0.45f, 0.52f, 0.62f, 0.65f);
+        glBegin(GL_LINES);
+        glVertex3d(p0.x, p0.y, z_work);
+        glVertex3d(p1.x, p1.y, z_work);
+        glVertex3d(p0.x, p0.y, z_work);
+        glVertex3d(p0.x, p0.y, p0.z);
+        glVertex3d(p1.x, p1.y, z_work);
+        glVertex3d(p1.x, p1.y, p1.z);
+        glEnd();
+
+        // Línea guía principal Rubber-Band 3D (Naranja/Ámbar CYPE o Cian brillante)
+        glLineWidth(2.6f);
+        glColor4f(1.0f, 0.55f, 0.0f, 0.96f);
+        glBegin(GL_LINES);
+        glVertex3d(p0.x, p0.y, p0.z);
+        glVertex3d(p1.x, p1.y, p1.z);
+        glEnd();
+
+        // Punto ancla inicial destacado
+        glPointSize(8.0f);
+        glBegin(GL_POINTS);
+        glColor3f(1.0f, 0.35f, 0.0f);
+        glVertex3d(p0.x, p0.y, p0.z);
+        glEnd();
+        glPointSize(1.0f);
+        glLineWidth(1.0f);
+    }
+
+    // 9.2 Previsualización del contorno poligonal multiclic en `Lamina_Nueva` y `Panyo_Nuevo`
+    if (!dstate.polygon_vertices.empty()) {
+        const auto& verts = dstate.polygon_vertices;
+        if (verts.size() >= 2) {
+            glColor4f(0.15f, 0.68f, 0.92f, 0.24f);
+            glBegin(GL_TRIANGLE_FAN);
+            for (const auto& v : verts) {
+                glVertex3d(v.x, v.y, v.z);
+            }
+            glVertex3d(dstate.current_cursor_world.x, dstate.current_cursor_world.y, dstate.current_cursor_world.z);
+            glEnd();
+        }
+
+        glLineWidth(2.4f);
+        glColor4f(0.05f, 0.72f, 0.95f, 0.95f);
+        glBegin(GL_LINE_STRIP);
+        for (const auto& v : verts) {
+            glVertex3d(v.x, v.y, v.z);
+        }
+        glVertex3d(dstate.current_cursor_world.x, dstate.current_cursor_world.y, dstate.current_cursor_world.z);
+        if (verts.size() >= 2) {
+            glColor4f(0.05f, 0.72f, 0.95f, 0.45f);
+            glVertex3d(verts.front().x, verts.front().y, verts.front().z);
+        }
+        glEnd();
+
+        glPointSize(7.5f);
+        glBegin(GL_POINTS);
+        for (std::size_t i = 0; i < verts.size(); ++i) {
+            if (i == 0) {
+                glColor3f(0.10f, 0.90f, 0.35f); // Primer vértice de cierre en verde
+            } else {
+                glColor3f(0.05f, 0.78f, 1.0f);
+            }
+            glVertex3d(verts[i].x, verts[i].y, verts[i].z);
+        }
+        glEnd();
+        glPointSize(1.0f);
+        glLineWidth(1.0f);
+    }
+
+    // 9.3 Marcador visual de Snap 3D (Cuadrado = Extremo, Triángulo = Punto Medio, Cruz = Intersección/Rejilla, Rombo = Perpendicular)
+    if (!ctx->app->active_receptor_id().empty() || dstate.current_snap.hit) {
+        const core::Vec3d& sp = dstate.current_cursor_world;
+        const double px_scale = av->camera.world_units_per_pixel(width, height);
+        const double r = std::max(0.12, px_scale * 7.5);
+        const core::Vec3d right_v = av->camera.right_dir() * r;
+        const core::Vec3d up_v = av->camera.up_dir() * r;
+
+        glLineWidth(2.2f);
+        if (dstate.current_snap.hit) {
+            switch (dstate.current_snap.type) {
+                case cad::SnapType::Extremo:
+                case cad::SnapType::PlantillaDxf: {
+                    // Cuadrado amarillo/naranja (Snap Extremo)
+                    glColor3f(1.0f, 0.75f, 0.0f);
+                    glBegin(GL_LINE_LOOP);
+                    glVertex3d(sp.x - right_v.x - up_v.x, sp.y - right_v.y - up_v.y, sp.z - right_v.z - up_v.z);
+                    glVertex3d(sp.x + right_v.x - up_v.x, sp.y + right_v.y - up_v.y, sp.z + right_v.z - up_v.z);
+                    glVertex3d(sp.x + right_v.x + up_v.x, sp.y + right_v.y + up_v.y, sp.z + right_v.z + up_v.z);
+                    glVertex3d(sp.x - right_v.x + up_v.x, sp.y - right_v.y + up_v.y, sp.z - right_v.z + up_v.z);
+                    glEnd();
+                    break;
+                }
+                case cad::SnapType::PuntoMedio: {
+                    // Triángulo verde brillante (Snap Punto Medio)
+                    glColor3f(0.10f, 0.88f, 0.35f);
+                    glBegin(GL_LINE_LOOP);
+                    glVertex3d(sp.x - right_v.x - up_v.x, sp.y - right_v.y - up_v.y, sp.z - right_v.z - up_v.z);
+                    glVertex3d(sp.x + right_v.x - up_v.x, sp.y + right_v.y - up_v.y, sp.z + right_v.z - up_v.z);
+                    glVertex3d(sp.x + up_v.x * 1.15,      sp.y + up_v.y * 1.15,      sp.z + up_v.z * 1.15);
+                    glEnd();
+                    break;
+                }
+                case cad::SnapType::Perpendicular: {
+                    // Símbolo de ángulo recto magenta (Snap Perpendicular)
+                    glColor3f(0.92f, 0.25f, 0.85f);
+                    glBegin(GL_LINE_STRIP);
+                    glVertex3d(sp.x - right_v.x, sp.y - right_v.y, sp.z - right_v.z);
+                    glVertex3d(sp.x - right_v.x - up_v.x, sp.y - right_v.y - up_v.y, sp.z - right_v.z - up_v.z);
+                    glVertex3d(sp.x + up_v.x, sp.y + up_v.y, sp.z + up_v.z);
+                    glEnd();
+                    break;
+                }
+                case cad::SnapType::Interseccion: {
+                    // Aspa en X roja/naranja (Snap Intersección)
+                    glColor3f(1.0f, 0.30f, 0.20f);
+                    glBegin(GL_LINES);
+                    glVertex3d(sp.x - right_v.x - up_v.x, sp.y - right_v.y - up_v.y, sp.z - right_v.z - up_v.z);
+                    glVertex3d(sp.x + right_v.x + up_v.x, sp.y + right_v.y + up_v.y, sp.z + right_v.z + up_v.z);
+                    glVertex3d(sp.x - right_v.x + up_v.x, sp.y - right_v.y + up_v.y, sp.z - right_v.z + up_v.z);
+                    glVertex3d(sp.x + right_v.x - up_v.x, sp.y + right_v.y - up_v.y, sp.z + right_v.z - up_v.z);
+                    glEnd();
+                    break;
+                }
+                default: {
+                    // Cruz cian para Snap Rejilla / Rastreo Polar / Más cercano
+                    glColor3f(0.0f, 0.82f, 0.96f);
+                    glBegin(GL_LINES);
+                    glVertex3d(sp.x - right_v.x, sp.y - right_v.y, sp.z - right_v.z);
+                    glVertex3d(sp.x + right_v.x, sp.y + right_v.y, sp.z + right_v.z);
+                    glVertex3d(sp.x - up_v.x, sp.y - up_v.y, sp.z - up_v.z);
+                    glVertex3d(sp.x + up_v.x, sp.y + up_v.y, sp.z + up_v.z);
+                    glEnd();
+                    break;
+                }
+            }
+        } else {
+            // Cursor cruz 3D sobre el plano de trabajo activo
+            glColor4f(0.20f, 0.65f, 0.95f, 0.85f);
+            glBegin(GL_LINES);
+            glVertex3d(sp.x - right_v.x, sp.y - right_v.y, sp.z - right_v.z);
+            glVertex3d(sp.x + right_v.x, sp.y + right_v.y, sp.z + right_v.z);
+            glVertex3d(sp.x - up_v.x, sp.y - up_v.y, sp.z - up_v.z);
+            glVertex3d(sp.x + up_v.x, sp.y + up_v.y, sp.z + up_v.z);
+            glEnd();
+        }
+        glLineWidth(1.0f);
+    }
+    glEnable(GL_DEPTH_TEST);
+
     SwapBuffers(ctx->gl_hdc);
 }
 
@@ -1566,26 +2404,52 @@ LRESULT CALLBACK CypeAreaDibujoWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             const int my = static_cast<short>(HIWORD(lparam));
             ctx->last_mouse_x = mx;
             ctx->last_mouse_y = my;
-            if ((wparam & MK_SHIFT) != 0) {
-                ctx->dragging_pan = true;
-            } else {
-                ctx->dragging_orbit = true;
-            }
             if (ctx && ctx->app) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
+                const int vw = rc.right - rc.left;
+                const int vh = rc.bottom - rc.top;
+
+                // Si hay una herramienta CAD activa en el Ribbon y no se pulsa Shift/Control para navegar,
+                // ejecutar la acción interactiva del receptor CAD en el punto 3D capturado
+                if (!ctx->app->active_receptor_id().empty() && (wparam & (MK_SHIFT | MK_CONTROL)) == 0) {
+                    ctx->app->handle_viewport_left_click(mx, my, vw, vh);
+                    RefreshAllWindows(ctx);
+                    ReleaseCapture();
+                    return 0;
+                }
+
+                if ((wparam & MK_SHIFT) != 0) {
+                    ctx->dragging_pan = true;
+                } else {
+                    ctx->dragging_orbit = true;
+                }
                 if (const auto* av = ctx->app->mdi_manager().active_view()) {
                     ctx->app->picker().rebuild_index(ctx->app->obra(), ctx->app->build_category_filter());
                     ctx->selected_entity = ctx->app->picker().pick_entity(
                         ctx->app->obra(), mx, my, av->camera,
-                        rc.right - rc.left, rc.bottom - rc.top,
-                        14.0, ctx->app->build_category_filter());
+                        vw, vh, 14.0, ctx->app->build_category_filter());
                 }
                 RefreshAllWindows(ctx);
             }
             return 0;
         }
-        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDOWN: {
+            SetFocus(hwnd);
+            const int mx = static_cast<short>(LOWORD(lparam));
+            const int my = static_cast<short>(HIWORD(lparam));
+            ctx->last_mouse_x = mx;
+            ctx->last_mouse_y = my;
+            if (ctx && ctx->app && !ctx->app->active_receptor_id().empty()) {
+                // En herramientas poligonales o encadenamiento continuo de barras, clic derecho cierra polígono o corta cadena
+                ctx->app->handle_viewport_right_click();
+                RefreshAllWindows(ctx);
+                return 0;
+            }
+            SetCapture(hwnd);
+            ctx->dragging_pan = true;
+            return 0;
+        }
         case WM_MBUTTONDOWN: {
             SetFocus(hwnd);
             SetCapture(hwnd);
@@ -1622,19 +2486,52 @@ LRESULT CALLBACK CypeAreaDibujoWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             ctx->last_mouse_x = mx;
             ctx->last_mouse_y = my;
 
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            const int vw = rc.right - rc.left;
+            const int vh = rc.bottom - rc.top;
+
             if (ctx->dragging_orbit || ctx->dragging_pan) {
-                RECT rc{};
-                GetClientRect(hwnd, &rc);
                 if (auto* av = ctx->app->mdi_manager().active_view_mut()) {
                     if (ctx->dragging_orbit) {
                         av->camera.orbit(-dx * 0.008, dy * 0.008);
                     } else if (ctx->dragging_pan) {
-                        av->camera.pan_pixels(dx, dy, rc.right - rc.left, rc.bottom - rc.top);
+                        av->camera.pan_pixels(dx, dy, vw, vh);
                     }
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
+            } else {
+                // Actualizar captura 3D (Snap), línea guía rubber-band y coordenadas (X, Y, Z) en barra de estado
+                ctx->app->update_viewport_cursor(mx, my, vw, vh);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                if (ctx->hwnd_main) {
+                    const auto& lay = ctx->app->docking().layout();
+                    RECT sb_rc{0, lay.barra_estado.y - 4, 4000, lay.barra_estado.bottom() + 4};
+                    InvalidateRect(ctx->hwnd_main, &sb_rc, FALSE);
+                }
             }
             return 0;
+        }
+        case WM_KEYDOWN: {
+            if (ctx && ctx->app) {
+                if (wparam == VK_ESCAPE) {
+                    ctx->app->handle_viewport_right_click();
+                    RefreshAllWindows(ctx);
+                    return 0;
+                }
+                if (wparam == VK_RETURN) {
+                    if (ctx->app->drawing_state().polygon_vertices.size() >= 3) {
+                        ctx->app->handle_viewport_right_click();
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                    // Abrir el cuadro modal de entrada exacta de coordenadas (X, Y, Z)
+                    ctx->app->set_active_modal_dialog(ActiveModalDialog::CoordenadasExactas);
+                    RefreshAllWindows(ctx);
+                    return 0;
+                }
+            }
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         case WM_MOUSEWHEEL: {
             if (ctx && ctx->app) {
@@ -1799,6 +2696,46 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
         ctx->hit_regions.push_back({pr, sp.id, sp.label});
         sx += 90;
+    }
+
+    // Fase 14 (A-035): Cuadro interactivo rápido de Cota Z y Entrada Exacta de Coordenadas (X, Y, Z) / (@dX, dY, dZ)
+    if (ctx->app->obra().abierta()) {
+        const auto& dst = ctx->app->drawing_state();
+        DrawTextUtf8(hdc, {sx + 4, 149, 44, 24}, "Cota Z:", pal.panel_texto_primario,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        RectPx z_rc{sx + 48, 149, 52, 24};
+        const bool z_foc = (ctx->active_edit_field == GuiEditField::CadCotaTrabajoZ);
+        FillRectColor(hdc, z_rc, z_foc ? RgbColor{255, 255, 235} : RgbColor{255, 255, 255});
+        DrawBorderRect(hdc, z_rc, z_foc ? RgbColor{0, 120, 215} : pal.panel_borde_control);
+        const std::string z_str = z_foc ? (ctx->edit_buffer + "|") : FormatDoubleCompact(dst.cota_trabajo_actual_m, 2);
+        DrawTextUtf8(hdc, {z_rc.x + 4, z_rc.y, z_rc.width - 8, z_rc.height}, z_str,
+                     {20, 24, 30}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({z_rc, "EDIT_CAD_COTA_Z", "Cota Z de trabajo (m)"});
+        sx += 106;
+
+        DrawTextUtf8(hdc, {sx, 149, 54, 24}, "(X,Y,Z):", pal.panel_texto_primario,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        RectPx xyz_rc{sx + 54, 149, 134, 24};
+        const bool xyz_foc = (ctx->active_edit_field == GuiEditField::CadQuickCoordExpr);
+        FillRectColor(hdc, xyz_rc, xyz_foc ? RgbColor{255, 255, 235} : RgbColor{255, 255, 255});
+        DrawBorderRect(hdc, xyz_rc, xyz_foc ? RgbColor{0, 120, 215} : pal.panel_borde_control);
+        const std::string xyz_str = xyz_foc ? (ctx->edit_buffer + "|") : dst.coord_quick_expression;
+        DrawTextUtf8(hdc, {xyz_rc.x + 5, xyz_rc.y, xyz_rc.width - 10, xyz_rc.height}, xyz_str,
+                     {20, 24, 30}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({xyz_rc, "EDIT_CAD_QUICK_XYZ", "Introducir coordenadas X, Y, Z o @dX, dY, dZ"});
+
+        RectPx apply_rc{xyz_rc.right() + 4, 149, 56, 24};
+        FillRectColor(hdc, apply_rc, RgbColor{36, 114, 200});
+        DrawBorderRect(hdc, apply_rc, pal.panel_borde_control);
+        DrawTextUtf8(hdc, apply_rc, "Aplicar", {255, 255, 255}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({apply_rc, "CAD_APPLY_QUICK_XYZ", "Insertar punto (X,Y,Z)"});
+
+        RectPx modal_xyz_rc{apply_rc.right() + 4, 149, 64, 24};
+        FillRectColor(hdc, modal_xyz_rc, RgbColor{180, 83, 9});
+        DrawBorderRect(hdc, modal_xyz_rc, pal.panel_borde_control);
+        DrawTextUtf8(hdc, modal_xyz_rc, "XYZ...", {255, 255, 255}, DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        ctx->hit_regions.push_back({modal_xyz_rc, "CAD_OPEN_MODAL_XYZ", "Diálogo de Coordenadas Exactas (X,Y,Z)"});
+        sx = modal_xyz_rc.right() + 8;
     }
 
     // Selector de modo de representación 3D y superposición de resultados
@@ -2813,6 +3750,61 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
 
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "EL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "EL_BACK");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::CoordenadasExactas) {
+        // DIÁLOGO 5 (Fase 14 / A-035): Cuadro Modal de Entrada Exacta de Coordenadas (X, Y, Z) o Incrementos (dX, dY, dZ)
+        const int mw = 460;
+        const int mh = 310;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(60, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        const std::string tool_lbl = ctx->app->active_receptor_id().empty()
+                                         ? "Nudo_Nuevo"
+                                         : ctx->app->active_receptor_id();
+        draw_cype_title_bar(mrc, "Introducción exacta de coordenadas 3D — " + tool_lbl);
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const auto& dst = ctx->app->drawing_state();
+
+        RectPx grp_mode{mx + 12, my + 36, mw - 24, 64};
+        draw_cype_group_box(grp_mode, "Sistema de referencia de coordenadas");
+        draw_cype_radio({grp_mode.x + 14, grp_mode.y + 18, grp_mode.width - 28, 20},
+                        !dst.coord_input_relative,
+                        "Coordenadas absolutas globales (X, Y, Z) en metros", "CAD_COORD_MODE_ABS");
+        draw_cype_radio({grp_mode.x + 14, grp_mode.y + 38, grp_mode.width - 28, 20},
+                        dst.coord_input_relative,
+                        "Incrementos relativos (dX, dY, dZ) respecto al último punto", "CAD_COORD_MODE_REL");
+
+        RectPx grp_vals{mx + 12, my + 106, mw - 24, 154};
+        draw_cype_group_box(grp_vals, dst.coord_input_relative ? "Desplazamiento relativo (dX, dY, dZ)" : "Coordenadas globales (X, Y, Z)");
+
+        const std::string lbl_x = dst.coord_input_relative ? "Incremento dX (m):" : "Coordenada X (m):";
+        const std::string lbl_y = dst.coord_input_relative ? "Incremento dY (m):" : "Coordenada Y (m):";
+        const std::string lbl_z = dst.coord_input_relative ? "Incremento dZ (m):" : "Coordenada Z (m):";
+
+        DrawTextUtf8(hdc, {grp_vals.x + 16, grp_vals.y + 24, 160, 22}, lbl_x, {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_vals.x + 184, grp_vals.y + 24, 120, 22}, GuiEditField::CadModalCoordX,
+                           FormatDoubleCompact(dst.coord_input_x_m, 3), "EDIT_CAD_MODAL_X");
+
+        DrawTextUtf8(hdc, {grp_vals.x + 16, grp_vals.y + 58, 160, 22}, lbl_y, {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_vals.x + 184, grp_vals.y + 58, 120, 22}, GuiEditField::CadModalCoordY,
+                           FormatDoubleCompact(dst.coord_input_y_m, 3), "EDIT_CAD_MODAL_Y");
+
+        DrawTextUtf8(hdc, {grp_vals.x + 16, grp_vals.y + 92, 160, 22}, lbl_z, {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_vals.x + 184, grp_vals.y + 92, 120, 22}, GuiEditField::CadModalCoordZ,
+                           FormatDoubleCompact(dst.coord_input_z_m, 3), "EDIT_CAD_MODAL_Z");
+
+        if (dst.has_step1_point) {
+            std::ostringstream ref_oss;
+            ref_oss << std::fixed << std::setprecision(2)
+                    << "Punto origen actual: (" << dst.step1_world_pos.x << ", "
+                    << dst.step1_world_pos.y << ", " << dst.step1_world_pos.z << ") m";
+            DrawTextUtf8(hdc, {grp_vals.x + 16, grp_vals.y + 124, grp_vals.width - 32, 20},
+                         ref_oss.str(), {36, 114, 200}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        }
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "CAD_MODAL_XYZ_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
 
     // 8.9 Si hay un desplegable (ComboBox) abierto, dibujarlo encima de cualquier control modal
@@ -3004,6 +3996,43 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
             app.dlg_datos_generales().config_fuego_mut().temperatura_critica_acero_c =
                 parse_pos_double(val, app.dlg_datos_generales().config_fuego().temperatura_critica_acero_c);
             break;
+        case GuiEditField::CadCotaTrabajoZ: {
+            try {
+                std::string clean = val;
+                for (char& c : clean) if (c == ',') c = '.';
+                app.set_cota_trabajo_actual_m(std::stod(clean));
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::CadQuickCoordExpr:
+            if (!val.empty()) {
+                app.drawing_state().coord_quick_expression = val;
+            }
+            break;
+        case GuiEditField::CadModalCoordX: {
+            try {
+                std::string clean = val;
+                for (char& c : clean) if (c == ',') c = '.';
+                app.drawing_state().coord_input_x_m = std::stod(clean);
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::CadModalCoordY: {
+            try {
+                std::string clean = val;
+                for (char& c : clean) if (c == ',') c = '.';
+                app.drawing_state().coord_input_y_m = std::stod(clean);
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::CadModalCoordZ: {
+            try {
+                std::string clean = val;
+                for (char& c : clean) if (c == ',') c = '.';
+                app.drawing_state().coord_input_z_m = std::stod(clean);
+            } catch (...) {}
+            break;
+        }
         default:
             break;
     }
@@ -3198,6 +4227,36 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "EDIT_SISMO_AMORT"){ BeginEditField(ctx, GuiEditField::SismoAmortiguamientoPct, FormatDoubleCompact(dlg.config_sismo().amortiguamiento_porcentaje, 1)); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_SISMO_Q")  { BeginEditField(ctx, GuiEditField::SismoFactorQ, FormatDoubleCompact(dlg.config_sismo().factor_comportamiento_qx, 2)); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_FUEGO_TEMP"){ BeginEditField(ctx, GuiEditField::FuegoTempCriticaC, FormatDoubleCompact(dlg.config_fuego().temperatura_critica_acero_c, 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CAD_COTA_Z") { BeginEditField(ctx, GuiEditField::CadCotaTrabajoZ, FormatDoubleCompact(app.cota_trabajo_actual_m(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CAD_QUICK_XYZ") { BeginEditField(ctx, GuiEditField::CadQuickCoordExpr, app.drawing_state().coord_quick_expression); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CAD_MODAL_X") { BeginEditField(ctx, GuiEditField::CadModalCoordX, FormatDoubleCompact(app.drawing_state().coord_input_x_m, 3)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CAD_MODAL_Y") { BeginEditField(ctx, GuiEditField::CadModalCoordY, FormatDoubleCompact(app.drawing_state().coord_input_y_m, 3)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CAD_MODAL_Z") { BeginEditField(ctx, GuiEditField::CadModalCoordZ, FormatDoubleCompact(app.drawing_state().coord_input_z_m, 3)); RefreshAllWindows(ctx); return; }
+    if (action == "CAD_APPLY_QUICK_XYZ") {
+        app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "CAD_OPEN_MODAL_XYZ") {
+        app.set_active_modal_dialog(ActiveModalDialog::CoordenadasExactas);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "CAD_COORD_MODE_ABS") {
+        app.drawing_state().coord_input_relative = false;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "CAD_COORD_MODE_REL") {
+        app.drawing_state().coord_input_relative = true;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "CAD_MODAL_XYZ_OK") {
+        app.confirm_exact_coordinates_dialog();
+        RefreshAllWindows(ctx);
+        return;
+    }
 
     // 3. Acciones de los diálogos Nueva Obra, Asistente, Datos Generales y Estados Límite
     if (action == "BTN_NO_BROWSE" || action == "WELCOME_OPEN") {
@@ -3361,6 +4420,8 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "MODAL_OK") {
         if (ctx->show_report_modal) {
             ctx->show_report_modal = false;
+        } else if (app.active_modal_dialog() == ActiveModalDialog::CoordenadasExactas) {
+            app.confirm_exact_coordinates_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::NuevaObraClave) {
             app.confirm_dialogo_nueva_obra();
         } else if (app.active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra) {
@@ -3620,7 +4681,11 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             if (ctx && ctx->app) {
                 if (ctx->active_edit_field != GuiEditField::None) {
                     if (wparam == VK_RETURN) {
+                        const GuiEditField prev_field = ctx->active_edit_field;
                         CommitActiveEditField(ctx);
+                        if (prev_field == GuiEditField::CadQuickCoordExpr && ctx->app->obra().abierta()) {
+                            ctx->app->apply_exact_coordinate_expression(ctx->app->drawing_state().coord_quick_expression);
+                        }
                         RefreshAllWindows(ctx);
                         return 0;
                     }
@@ -3630,6 +4695,12 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                         RefreshAllWindows(ctx);
                         return 0;
                     }
+                }
+                if (wparam == VK_RETURN &&
+                    ctx->app->active_modal_dialog() == ActiveModalDialog::CoordenadasExactas) {
+                    ctx->app->confirm_exact_coordinates_dialog();
+                    RefreshAllWindows(ctx);
+                    return 0;
                 }
                 if (wparam == VK_F5) {
                     HandleHitAction(ctx, "Calculo_calcular");

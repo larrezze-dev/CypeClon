@@ -857,6 +857,117 @@ std::optional<PickHit> CadPicker::pick_entity(
     return best_barra;
 }
 
+namespace {
+bool point_in_polygon_2d(const core::Vec2d& pt, const std::vector<core::Vec2d>& poly) noexcept {
+    if (poly.size() < 3) return false;
+    bool inside = false;
+    for (std::size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+        const auto& pi = poly[i];
+        const auto& pj = poly[j];
+        const bool intersect = ((pi.y > pt.y) != (pj.y > pt.y)) &&
+                               (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / (pj.y - pi.y + 1e-12) + pi.x);
+        if (intersect) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+} // namespace
+
+std::optional<PickHit> CadPicker::pick_lamina(
+    const model::Obra& obra,
+    double screen_x,
+    double screen_y,
+    const Camera3d& camera,
+    int viewport_w,
+    int viewport_h,
+    double tolerance_px,
+    const CadCategoryFilter& cat_filter
+) const {
+    const core::Vec2d cursor_px{screen_x, screen_y};
+    std::optional<PickHit> best;
+
+    for (const auto& lam : obra.estructura().laminas) {
+        if (!is_lamina_visible(obra, lam, cat_filter) || lam.vertices.size() < 3) continue;
+        std::vector<core::Vec2d> scr_poly;
+        scr_poly.reserve(lam.vertices.size());
+        core::Vec3d centroid{0.0, 0.0, 0.0};
+        double avg_z = 0.0;
+        double min_edge_dist = 1e9;
+        for (std::size_t i = 0; i < lam.vertices.size(); ++i) {
+            const auto& v0 = lam.vertices[i];
+            const auto& v1 = lam.vertices[(i + 1) % lam.vertices.size()];
+            centroid = centroid + v0;
+            const core::Vec3d s0 = camera.world_to_screen(v0, viewport_w, viewport_h);
+            const core::Vec3d s1 = camera.world_to_screen(v1, viewport_w, viewport_h);
+            scr_poly.push_back({s0.x, s0.y});
+            avg_z += s0.z;
+            double t_seg = 0.0;
+            core::Vec2d closest_px{};
+            const double d_px = distance_point_to_segment_2d(cursor_px, {s0.x, s0.y}, {s1.x, s1.y}, t_seg, closest_px);
+            min_edge_dist = std::min(min_edge_dist, d_px);
+        }
+        centroid = centroid * (1.0 / static_cast<double>(lam.vertices.size()));
+        avg_z /= static_cast<double>(lam.vertices.size());
+        const bool inside = point_in_polygon_2d(cursor_px, scr_poly);
+        if (inside || min_edge_dist <= tolerance_px) {
+            const double score_px = inside ? 0.0 : min_edge_dist;
+            if (!best || score_px < best->screen_distance_px ||
+                (std::abs(score_px - best->screen_distance_px) < 1e-3 && avg_z < best->depth_t)) {
+                best = PickHit{EntityKind::Lamina, lam.id, centroid, score_px, avg_z};
+            }
+        }
+    }
+    return best;
+}
+
+std::optional<PickHit> CadPicker::pick_panyo(
+    const model::Obra& obra,
+    double screen_x,
+    double screen_y,
+    const Camera3d& camera,
+    int viewport_w,
+    int viewport_h,
+    double tolerance_px,
+    const CadCategoryFilter& cat_filter
+) const {
+    const core::Vec2d cursor_px{screen_x, screen_y};
+    std::optional<PickHit> best;
+
+    for (const auto& pan : obra.estructura().panyos) {
+        if (!is_panyo_visible(obra, pan, cat_filter) || pan.vertices.size() < 3) continue;
+        std::vector<core::Vec2d> scr_poly;
+        scr_poly.reserve(pan.vertices.size());
+        core::Vec3d centroid{0.0, 0.0, 0.0};
+        double avg_z = 0.0;
+        double min_edge_dist = 1e9;
+        for (std::size_t i = 0; i < pan.vertices.size(); ++i) {
+            const auto& v0 = pan.vertices[i];
+            const auto& v1 = pan.vertices[(i + 1) % pan.vertices.size()];
+            centroid = centroid + v0;
+            const core::Vec3d s0 = camera.world_to_screen(v0, viewport_w, viewport_h);
+            const core::Vec3d s1 = camera.world_to_screen(v1, viewport_w, viewport_h);
+            scr_poly.push_back({s0.x, s0.y});
+            avg_z += s0.z;
+            double t_seg = 0.0;
+            core::Vec2d closest_px{};
+            const double d_px = distance_point_to_segment_2d(cursor_px, {s0.x, s0.y}, {s1.x, s1.y}, t_seg, closest_px);
+            min_edge_dist = std::min(min_edge_dist, d_px);
+        }
+        centroid = centroid * (1.0 / static_cast<double>(pan.vertices.size()));
+        avg_z /= static_cast<double>(pan.vertices.size());
+        const bool inside = point_in_polygon_2d(cursor_px, scr_poly);
+        if (inside || min_edge_dist <= tolerance_px) {
+            const double score_px = inside ? 0.0 : min_edge_dist;
+            if (!best || score_px < best->screen_distance_px ||
+                (std::abs(score_px - best->screen_distance_px) < 1e-3 && avg_z < best->depth_t)) {
+                best = PickHit{EntityKind::Panyo, pan.id, centroid, score_px, avg_z};
+            }
+        }
+    }
+    return best;
+}
+
 std::vector<PickHit> CadPicker::select_box(
     const model::Obra& obra,
     double x0_px,
@@ -1196,6 +1307,131 @@ SnapResult SnapEngine::find_snap(
     }
 
     return SnapResult{};
+}
+
+SnapResult SnapEngine::project_cursor_to_snap_or_work_plane(
+    const model::Obra& obra,
+    double screen_x,
+    double screen_y,
+    const Camera3d& camera,
+    int viewport_w,
+    int viewport_h,
+    double cota_trabajo_m,
+    const std::optional<core::Vec3d>& reference_pt,
+    const DxfTemplate* dxf_template,
+    const CadCategoryFilter& cat_filter
+) const {
+    const core::Plane3d work_plane = core::Plane3d::from_point_and_normal(
+        {0.0, 0.0, cota_trabajo_m}, {0.0, 0.0, 1.0});
+
+    // 1. Intentar captura a entidad (Extremo, Intersección, Punto Medio, Perpendicular, Más cercano, Polar, Rejilla cercana)
+    SnapResult snap = find_best_snap(
+        obra, screen_x, screen_y, camera, viewport_w, viewport_h,
+        work_plane, reference_pt, dxf_template, cat_filter);
+    if (snap.hit) {
+        return snap;
+    }
+
+    // 2. Si no hay captura directa a entidad, intersecar el rayo de cámara (`Camera3d::screen_to_ray`)
+    //    con el plano horizontal de trabajo `Z = cota_trabajo_m`
+    const Ray3d ray = camera.screen_to_ray(screen_x, screen_y, viewport_w, viewport_h);
+    core::Vec3d plane_pt{0.0, 0.0, cota_trabajo_m};
+    if (std::abs(ray.direction.z) > 1e-8) {
+        const double t = (cota_trabajo_m - ray.origin.z) / ray.direction.z;
+        plane_pt = ray.origin + ray.direction * t;
+        plane_pt.z = cota_trabajo_m;
+    } else if (auto opt_pt = camera.screen_to_plane(screen_x, screen_y, viewport_w, viewport_h, work_plane)) {
+        plane_pt = *opt_pt;
+    } else {
+        plane_pt = {camera.target().x, camera.target().y, cota_trabajo_m};
+    }
+
+    // Si la captura a rejilla está activa, redondear al paso de rejilla activo; si no, redondear a milímetros
+    if (config_.enabled && config_.snap_rejilla && config_.grid_step_m > 1e-6) {
+        const double step = config_.grid_step_m;
+        const core::Vec3d grid_pt{
+            std::round(plane_pt.x / step) * step,
+            std::round(plane_pt.y / step) * step,
+            cota_trabajo_m
+        };
+        const core::Vec3d scr = camera.world_to_screen(grid_pt, viewport_w, viewport_h);
+        const double d_px = (core::Vec2d{scr.x, scr.y} - core::Vec2d{screen_x, screen_y}).norm();
+        return SnapResult{true, SnapType::Rejilla, grid_pt, d_px, "Rejilla Z=" + std::to_string(core::round_decimals(cota_trabajo_m, 2)) + " m"};
+    }
+
+    plane_pt.x = core::round_decimals(plane_pt.x, 3);
+    plane_pt.y = core::round_decimals(plane_pt.y, 3);
+    plane_pt.z = core::round_decimals(cota_trabajo_m, 3);
+    return SnapResult{false, SnapType::None, plane_pt, 0.0, "Plano Z=" + std::to_string(core::round_decimals(cota_trabajo_m, 2)) + " m"};
+}
+
+std::optional<core::Vec3d> SnapEngine::parse_coordinate_expression(
+    std::string_view expr,
+    const core::Vec3d& reference_pt,
+    double default_z_m,
+    bool force_relative
+) noexcept {
+    std::string s(core::StringUtils::trim(expr));
+    if (s.empty()) {
+        return std::nullopt;
+    }
+
+    bool is_relative = force_relative;
+    if (s.starts_with("@")) {
+        is_relative = true;
+        s.erase(0, 1);
+    } else if (s.starts_with("d") || s.starts_with("D") || s.starts_with("r") || s.starts_with("R")) {
+        is_relative = true;
+        s.erase(0, 1);
+    }
+    s = std::string(core::StringUtils::trim(s));
+    if (!s.empty() && s.front() == '(' && s.back() == ')') {
+        s = s.substr(1, s.size() - 2);
+    }
+
+    // Separar por coma, punto y coma o espacio
+    std::vector<double> vals;
+    std::string token;
+    auto flush_token = [&]() -> bool {
+        const std::string t(core::StringUtils::trim(token));
+        token.clear();
+        if (t.empty()) return true;
+        try {
+            std::size_t pos = 0;
+            const double v = std::stod(t, &pos);
+            if (pos == 0) return false;
+            vals.push_back(v);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    };
+
+    for (char ch : s) {
+        if (ch == ',' || ch == ';' || ch == ' ' || ch == '\t') {
+            if (!flush_token()) return std::nullopt;
+        } else {
+            token.push_back(ch);
+        }
+    }
+    if (!flush_token()) return std::nullopt;
+
+    if (vals.size() < 2 || vals.size() > 3) {
+        return std::nullopt;
+    }
+
+    const double x_in = vals[0];
+    const double y_in = vals[1];
+    const double z_in = (vals.size() == 3) ? vals[2] : (is_relative ? 0.0 : default_z_m);
+
+    if (is_relative) {
+        return core::Vec3d{
+            reference_pt.x + x_in,
+            reference_pt.y + y_in,
+            reference_pt.z + z_in
+        };
+    }
+    return core::Vec3d{x_in, y_in, z_in};
 }
 
 // ============================================================================

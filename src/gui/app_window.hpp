@@ -30,7 +30,40 @@ enum class ActiveModalDialog : std::uint8_t {
     NuevaObraClave = 1,      ///< 02_dialog_nueva_obra.png (537x285)
     AsistenteNuevaObra = 2,  ///< 03_dialog_wizard_nueva_obra.png (682x457)
     DatosGenerales = 3,      ///< 04_dialog_step4.png / 14_dialog_datos_generales.png (848x774)
-    EstadosLimite = 4        ///< 05_dialog_step5.png (358x438)
+    EstadosLimite = 4,       ///< 05_dialog_step5.png (358x438)
+    CoordenadasExactas = 5   ///< Fase 14 (A-035): Cuadro interactivo / modal de entrada exacta (X,Y,Z) / (dX,dY,dZ)
+};
+
+/**
+ * @brief Estado de dibujo y edición interactiva en el lienzo 3D OpenGL (`CypeAreaDibujo` — Fase 14 / A-035).
+ */
+struct InteractiveDrawingState {
+    double cota_trabajo_actual_m{0.0};            ///< Plano horizontal de trabajo Z = cota_trabajo_actual_m (por defecto Z = 0.0 m)
+    std::string active_bar_profile{"IPE 200"};    ///< Perfil activo al introducir barras (`Barra_Nueva`)
+    std::string active_bar_material{"S275"};      ///< Material activo al introducir barras (`Barra_Nueva`)
+    double active_shell_thickness_m{0.20};        ///< Espesor activo al introducir láminas (`Lamina_Nueva` / `lamef_nueva_lamina`)
+    std::string active_shell_material{"C25/30"};  ///< Material activo al introducir láminas
+    core::Vec3d active_panyo_dir_reparto{1.0, 0.0, 0.0}; ///< Dirección de reparto por defecto en `Panyo_Nuevo` / `nuevo_panyo`
+
+    // Estado de captura (Snap) y coordenadas del cursor en vivo
+    cad::SnapResult current_snap{};
+    core::Vec3d current_cursor_world{0.0, 0.0, 0.0};
+
+    // Estado de 2 pasos para `Barra_Nueva` y `Nudo_Mover` y `nueva_viga_atado` / `nueva_viga_centradora`
+    bool has_step1_point{false};
+    std::uint32_t step1_nudo_id{0};
+    core::Vec3d step1_world_pos{0.0, 0.0, 0.0};
+    double rubber_band_length_m{0.0};
+
+    // Estado poligonal multiclic para `Lamina_Nueva` (`lamef_nueva_lamina`) y `Panyo_Nuevo` (`nuevo_panyo`)
+    std::vector<core::Vec3d> polygon_vertices;
+
+    // Estado del cuadro interactivo / modal de entrada exacta de coordenadas (X,Y,Z) o incrementos (dX,dY,dZ)
+    bool coord_input_relative{false};
+    double coord_input_x_m{0.0};
+    double coord_input_y_m{0.0};
+    double coord_input_z_m{0.0};
+    std::string coord_quick_expression{"0.0, 0.0, 0.0"};
 };
 
 /**
@@ -118,6 +151,21 @@ public:
     bool execute_command(std::string_view command_id);
     const std::string& active_receptor_id() const noexcept { return active_receptor_id_; }
     const std::string& status_bar_text() const noexcept { return status_bar_text_; }
+
+    // Fase 14 (A-035 / P-15.1 / T-020): Dibujo y edición interactiva en el lienzo 3D OpenGL (`CypeAreaDibujo`)
+    InteractiveDrawingState& drawing_state() noexcept { return drawing_state_; }
+    const InteractiveDrawingState& drawing_state() const noexcept { return drawing_state_; }
+    double cota_trabajo_actual_m() const noexcept { return drawing_state_.cota_trabajo_actual_m; }
+    void set_cota_trabajo_actual_m(double z_m) noexcept;
+
+    void cancel_interactive_tool_step() noexcept;
+    cad::SnapResult update_viewport_cursor(int screen_x, int screen_y, int viewport_w, int viewport_h);
+    bool handle_viewport_left_click(int screen_x, int screen_y, int viewport_w, int viewport_h);
+    bool handle_viewport_right_click();
+    bool apply_exact_coordinate_input(const core::Vec3d& coords_or_delta, bool is_relative = false);
+    bool apply_exact_coordinate_expression(std::string_view expr);
+    bool confirm_exact_coordinates_dialog();
+
     const solver::SolverSummary& last_solver_summary() const noexcept { return last_solver_summary_; }
     const codes::ResumenComprobacionObra& last_design_summary() const noexcept { return last_design_summary_; }
     const cad::EscenaDeformada3d& last_deformed_scene() const noexcept { return last_deformed_scene_; }
@@ -139,6 +187,11 @@ public:
 
 private:
     void sync_status_bar() noexcept;
+    std::uint32_t find_or_create_nudo_at(const core::Vec3d& pos, double tol_m = 1e-3);
+    bool apply_world_point_to_active_receptor(
+        const core::Vec3d& world_pt,
+        const std::optional<cad::PickHit>& picked_entity = std::nullopt);
+    bool close_active_polygon_receptor();
 
     model::Obra obra_{};
     solver::SolverSummary last_solver_summary_{};
@@ -172,6 +225,7 @@ private:
     ActiveModalDialog active_modal_{ActiveModalDialog::None};
     std::string active_receptor_id_;
     std::string status_bar_text_;
+    InteractiveDrawingState drawing_state_{};
 
     std::vector<RibbonTabSpec> estructura_tabs_;
     std::vector<std::string> cimentacion_groups_;
