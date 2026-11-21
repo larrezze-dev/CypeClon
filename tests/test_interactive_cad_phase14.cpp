@@ -197,4 +197,151 @@ void run_interactive_cad_phase14_tests() {
     TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 0.0"));
     TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 5.0, 0.0"));
     TEST_P14_ASSERT(app.last_foundation_model().vigas.size() == 2);
+
+    // 6. Fase 14 (A-036 / P-15.2 / T-021): Diálogos Modales Interactivos de Nudos y Propiedades de Barras
+    app.switch_solapa(model::SolapaActiva::Estructura);
+    TEST_P14_ASSERT(app.active_solapa() == model::SolapaActiva::Estructura);
+
+    // 6.1 Nudo_Describir_Vinc_Ext: clic sobre Nudo 1 en (0, 0, 0) abre el modal NudoVinculacionExterior
+    TEST_P14_ASSERT(app.execute_command("Nudo_Describir_Vinc_Ext"));
+    TEST_P14_ASSERT(app.active_receptor_id() == "Nudo_Describir_Vinc_Ext");
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 0.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::NudoVinculacionExterior);
+    TEST_P14_ASSERT(!app.dlg_vinc_ext_nudo().target_nudo_ids().empty());
+    TEST_P14_ASSERT(app.dlg_vinc_ext_nudo().target_nudo_ids().front() == 1);
+
+    // Probar selección de ApoyoElastico con constantes Kx, Ky, Kz, Ktx, Kty, Ktz y desplazamientos prescritos
+    app.dlg_vinc_ext_nudo().set_tipo(model::VinculacionExterior::ApoyoElastico);
+    app.dlg_vinc_ext_nudo().datos_mut().kx_kn_m = 25000.0;
+    app.dlg_vinc_ext_nudo().datos_mut().ky_kn_m = 25000.0;
+    app.dlg_vinc_ext_nudo().datos_mut().kz_kn_m = 50000.0;
+    app.dlg_vinc_ext_nudo().datos_mut().ktx_knm_rad = 12000.0;
+    app.dlg_vinc_ext_nudo().datos_mut().kty_knm_rad = 15000.0;
+    app.dlg_vinc_ext_nudo().datos_mut().ktz_knm_rad = 10000.0;
+    app.dlg_vinc_ext_nudo().datos_mut().desp_prescrito_m = {0.0, 0.0, -0.005};
+    TEST_P14_ASSERT(app.confirm_nudo_vinc_ext_dialog());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+    TEST_P14_ASSERT(app.obra().find_nudo(1)->vinc_ext == model::VinculacionExterior::ApoyoElastico);
+    TEST_P14_ASSERT(std::abs(app.obra().find_nudo(1)->vinc_ext_datos.kz_kn_m - 50000.0) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().find_nudo(1)->vinc_ext_datos.desp_prescrito_m.z + 0.005) < 1e-6);
+
+    // 6.2 Nudo_Describir_Vinc_Int: clic sobre el nudo superior (0, 0, 4) abre el modal NudoVinculacionInterior
+    TEST_P14_ASSERT(app.execute_command("Nudo_Describir_Vinc_Int"));
+    TEST_P14_ASSERT(app.active_receptor_id() == "Nudo_Describir_Vinc_Int");
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::NudoVinculacionInterior);
+    app.dlg_vinc_int_nudo().set_tipo(model::TipoVinculacionInterior::ParcialmenteEmpotrado);
+    app.dlg_vinc_int_nudo().set_grado_empotramiento(0.65);
+    app.dlg_vinc_int_nudo().set_radio_dimension_finita_m(0.18);
+    TEST_P14_ASSERT(app.confirm_nudo_vinc_int_dialog());
+    const std::uint32_t nudo_sup_id = app.dlg_vinc_int_nudo().target_nudo_ids().front();
+    TEST_P14_ASSERT(app.obra().find_nudo(nudo_sup_id)->tipo_vinc_int == model::TipoVinculacionInterior::ParcialmenteEmpotrado);
+    TEST_P14_ASSERT(std::abs(app.obra().find_nudo(nudo_sup_id)->grado_empotramiento_interior - 0.65) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().find_nudo(nudo_sup_id)->radio_dimension_finita_m - 0.18) < 1e-6);
+
+    // 6.3 Barra_Describir / Barra_DescribirMaterial: clic sobre la viga dintel en (3.0, 0.0, 4.0) abre BarraDescribirPerfil
+    TEST_P14_ASSERT(app.execute_command("Barra_Describir"));
+    TEST_P14_ASSERT(app.active_receptor_id() == "Barra_Describir");
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::BarraDescribirPerfil);
+    const std::uint32_t viga_id = app.dlg_describir_barra().target_barra_ids().front();
+
+    // Probar cambio de familia, serie, perfil, material, disposición compuesta y cartelas en extremos
+    app.dlg_describir_barra().seleccionar_familia(app.obra(), model::FamiliaMaterialPerfil::Madera);
+    TEST_P14_ASSERT(!app.dlg_describir_barra().list_available_series(app.obra()).empty());
+    app.dlg_describir_barra().seleccionar_familia(app.obra(), model::FamiliaMaterialPerfil::Aluminio);
+    TEST_P14_ASSERT(!app.dlg_describir_barra().list_available_series(app.obra()).empty());
+    app.dlg_describir_barra().seleccionar_familia(app.obra(), model::FamiliaMaterialPerfil::AceroConformado);
+    TEST_P14_ASSERT(!app.dlg_describir_barra().list_available_series(app.obra()).empty());
+    app.dlg_describir_barra().seleccionar_familia(app.obra(), model::FamiliaMaterialPerfil::AceroLaminado);
+    app.dlg_describir_barra().seleccionar_serie(app.obra(), "IPE");
+    app.dlg_describir_barra().seleccionar_perfil(app.obra(), "IPE 360");
+    app.dlg_describir_barra().seleccionar_material("S355");
+    app.dlg_describir_barra().set_disposicion_compuesta(model::DisposicionCompuestaPerfil::DobleEnCajonSoldado);
+    app.dlg_describir_barra().cartelas_mut().activa_ini = true;
+    app.dlg_describir_barra().cartelas_mut().activa_fin = true;
+    app.dlg_describir_barra().cartelas_mut().longitud_ini_m = 1.50;
+    app.dlg_describir_barra().cartelas_mut().canto_adicional_ini_mm = 250.0;
+    TEST_P14_ASSERT(app.confirm_barra_describir_dialog());
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->perfil == "IPE 360");
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->material == "S355");
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->disposicion.disposicion_compuesta ==
+                    model::DisposicionCompuestaPerfil::DobleEnCajonSoldado);
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->disposicion.cartelas.activa_ini);
+    TEST_P14_ASSERT(app.drawing_state().active_bar_profile == "IPE 360");
+    TEST_P14_ASSERT(app.drawing_state().active_bar_material == "S355");
+
+    // 6.4 Barra_DescribirEnrase (Disposición): giro theta, 9 puntos de ajuste + CDG y excentricidades (dy, dz)
+    TEST_P14_ASSERT(app.execute_command("Barra_DescribirEnrase"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::BarraDisposicion);
+    app.dlg_disposicion_barra().set_angulo_giro_deg(90.0);
+    app.dlg_disposicion_barra().set_punto_ajuste(model::PuntoAjusteSeccion::SuperiorCentro);
+    app.dlg_disposicion_barra().disposicion_mut().desp_y_ini_m = 0.025;
+    app.dlg_disposicion_barra().disposicion_mut().desp_z_ini_m = -0.050;
+    app.dlg_disposicion_barra().disposicion_mut().desp_y_fin_m = 0.025;
+    app.dlg_disposicion_barra().disposicion_mut().desp_z_fin_m = -0.050;
+    TEST_P14_ASSERT(app.confirm_barra_disposicion_dialog());
+    TEST_P14_ASSERT(std::abs(core::rad_to_deg(app.obra().find_barra(viga_id)->angulo_giro_rad) - 90.0) < 1e-6);
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->disposicion.punto_ajuste == model::PuntoAjusteSeccion::SuperiorCentro);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->disposicion.desp_z_ini_m + 0.050) < 1e-6);
+
+    // 6.5 Barra_Pandeo: edición de beta_xy, beta_xz / Lk y cálculo automático traslacional/intraslacional
+    TEST_P14_ASSERT(app.execute_command("Barra_Pandeo"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 2.0")); // Pilar izquierdo en (0,0,0)->(0,0,4)
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::BarraPandeo);
+    const std::uint32_t pilar_id = app.dlg_pandeo_barra().target_barra_ids().front();
+    app.dlg_pandeo_barra().calcular_automatico(app.obra_mut(), true, false);
+    TEST_P14_ASSERT(app.dlg_pandeo_barra().datos().beta_xy > 0.5);
+    app.dlg_pandeo_barra().datos_mut().modo_xy = model::ModoCalculoPandeo::CoeficienteBetaUsuario;
+    app.dlg_pandeo_barra().datos_mut().beta_xy = 0.85;
+    app.dlg_pandeo_barra().datos_mut().modo_xz = model::ModoCalculoPandeo::LongitudEfectivaLkUsuario;
+    app.dlg_pandeo_barra().datos_mut().lk_xz_m = 5.20;
+    TEST_P14_ASSERT(app.confirm_barra_pandeo_dialog());
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(pilar_id)->pandeo.beta_xy - 0.85) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(pilar_id)->pandeo.lk_xz_m - 5.20) < 1e-6);
+
+    // 6.6 Barra_Pandeo_Lateral: edición de beta_LT / Lc para ala superior e inferior y factor C1
+    TEST_P14_ASSERT(app.execute_command("Barra_Pandeo_Lateral"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::BarraPandeoLateral);
+    app.dlg_pandeo_lateral_barra().datos_mut().beta_lt_ala_sup = 0.50;
+    app.dlg_pandeo_lateral_barra().datos_mut().lc_ala_sup_m = 1.50;
+    app.dlg_pandeo_lateral_barra().datos_mut().beta_lt_ala_inf = 1.00;
+    app.dlg_pandeo_lateral_barra().datos_mut().calcular_c1_automatico = false;
+    app.dlg_pandeo_lateral_barra().datos_mut().coeficiente_c1 = 1.36;
+    TEST_P14_ASSERT(app.confirm_barra_pandeo_lateral_dialog());
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->pandeo_lateral.lc_ala_sup_m - 1.50) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->pandeo_lateral.coeficiente_c1 - 1.36) < 1e-6);
+
+    // 6.7 Barra_Flecha_Limite: límites relativos L/N, absolutos mm y medición secante/tangente
+    TEST_P14_ASSERT(app.execute_command("Barra_Flecha_Limite"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::BarraFlechaLimite);
+    app.dlg_flecha_barra().datos_mut().tipo_medicion = model::TipoMedicionFlecha::TangenteExtremoInicial;
+    app.dlg_flecha_barra().datos_mut().flecha_instantanea_sobrecarga.divisor_relativo_l_n = 400.0;
+    app.dlg_flecha_barra().datos_mut().flecha_activa.divisor_relativo_l_n = 500.0;
+    app.dlg_flecha_barra().datos_mut().flecha_activa.limite_absoluto_mm = 12.0;
+    app.dlg_flecha_barra().datos_mut().flecha_total_plazo_infinito.divisor_relativo_l_n = 300.0;
+    TEST_P14_ASSERT(app.confirm_barra_flecha_dialog());
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->flecha.tipo_medicion ==
+                    model::TipoMedicionFlecha::TangenteExtremoInicial);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->flecha.flecha_activa.divisor_relativo_l_n - 500.0) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->flecha.flecha_activa.limite_absoluto_mm - 12.0) < 1e-6);
+
+    // 6.8 Barra_Articular y Barra_Empotramiento_Extremos_Pieza: coeficientes 0 <= e <= 1 y rigideces rotacionales K_theta
+    TEST_P14_ASSERT(app.execute_command("Barra_Empotramiento_Extremos_Pieza"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::BarraEmpotramiento);
+    app.dlg_empotramiento_barra().datos_mut().emp_xy_ini = 0.50;
+    app.dlg_empotramiento_barra().datos_mut().emp_xz_ini = 0.75;
+    app.dlg_empotramiento_barra().datos_mut().emp_xy_fin = 0.00;
+    app.dlg_empotramiento_barra().datos_mut().emp_xz_fin = 0.00;
+    app.dlg_empotramiento_barra().datos_mut().usar_rigidez_rotacional_ini = true;
+    app.dlg_empotramiento_barra().datos_mut().k_rot_xz_ini_knm_rad = 18500.0;
+    TEST_P14_ASSERT(app.confirm_barra_empotramiento_dialog());
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->empotramiento.emp_xz_ini - 0.75) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->empotramiento.emp_xz_fin - 0.00) < 1e-6);
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->empotramiento.usar_rigidez_rotacional_ini);
+    TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->empotramiento.k_rot_xz_ini_knm_rad - 18500.0) < 1e-6);
 }

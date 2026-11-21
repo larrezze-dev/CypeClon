@@ -17,6 +17,8 @@ inline constexpr double kTwoPi       = 2.0 * kPi;
 inline constexpr double kHalfPi      = 0.5 * kPi;
 inline constexpr double kDegToRad    = kPi / 180.0;
 inline constexpr double kRadToDeg    = 180.0 / kPi;
+constexpr double deg_to_rad(double deg) noexcept { return deg * kDegToRad; }
+constexpr double rad_to_deg(double rad) noexcept { return rad * kRadToDeg; }
 inline constexpr double kDefaultEps  = 1.0e-7;
 inline constexpr double kGeomTol     = 1.0e-5; // Tolerancia geométrica estándar CAD (0.01 mm en metros)
 inline constexpr double kAngleTolRad = 1.0e-6;

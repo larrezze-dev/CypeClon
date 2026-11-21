@@ -317,5 +317,260 @@ private:
     std::vector<std::string> cat_clases_servicio_madera_;
 };
 
+// ============================================================================
+// Fase 14 (A-036 / P-15.2 / T-021): Diálogos Modales Interactivos de Nudos y
+// Propiedades de Barras (`ed3dlib.dll`, `barra3d.dll`, `elements.dll`, `compflecha.dll`)
+// ============================================================================
+
+/**
+ * @brief Diálogo modal de Vinculación Exterior de Nudo (`Nudo_Describir_Vinc_Ext` — 12 tipos de apoyo,
+ *        coacciones, constantes elásticas Kx..Ktz y desplazamientos/giros prescritos).
+ */
+class DialogoVinculacionExteriorNudo {
+public:
+    DialogoVinculacionExteriorNudo() = default;
+
+    void load_from_nudo(const model::Nudo3d& nudo, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_nudo_ids() const noexcept { return target_nudo_ids_; }
+    void set_target_nudo_ids(std::vector<std::uint32_t> ids) { target_nudo_ids_ = std::move(ids); }
+
+    model::VinculacionExterior tipo() const noexcept { return tipo_; }
+    void set_tipo(model::VinculacionExterior t) noexcept;
+
+    model::DatosVinculacionExteriorNudo& datos_mut() noexcept { return datos_; }
+    const model::DatosVinculacionExteriorNudo& datos() const noexcept { return datos_; }
+
+    static std::string_view nombre_tipo(model::VinculacionExterior t) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_nudo_ids_;
+    model::VinculacionExterior tipo_{model::VinculacionExterior::ArticuladoFijo};
+    model::DatosVinculacionExteriorNudo datos_{model::DatosVinculacionExteriorNudo::from_tipo(model::VinculacionExterior::ArticuladoFijo)};
+};
+
+/**
+ * @brief Diálogo modal de Vinculación Interior de Nudo (`Nudo_Describir_Vinc_Int` — Empotrado,
+ *        Articulado, Parcialmente empotrado 0 <= alpha <= 1 y radio de dimensión finita).
+ */
+class DialogoVinculacionInteriorNudo {
+public:
+    DialogoVinculacionInteriorNudo() = default;
+
+    void load_from_nudo(const model::Nudo3d& nudo, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_nudo_ids() const noexcept { return target_nudo_ids_; }
+    void set_target_nudo_ids(std::vector<std::uint32_t> ids) { target_nudo_ids_ = std::move(ids); }
+
+    model::TipoVinculacionInterior tipo() const noexcept { return tipo_; }
+    void set_tipo(model::TipoVinculacionInterior t) noexcept;
+
+    double grado_empotramiento() const noexcept { return grado_empotramiento_; }
+    void set_grado_empotramiento(double alpha) noexcept;
+
+    double radio_dimension_finita_m() const noexcept { return radio_dimension_finita_m_; }
+    void set_radio_dimension_finita_m(double r_m) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_nudo_ids_;
+    model::TipoVinculacionInterior tipo_{model::TipoVinculacionInterior::Empotrado};
+    double grado_empotramiento_{1.0};
+    double radio_dimension_finita_m_{0.0};
+};
+
+/**
+ * @brief Diálogo modal de Describir Perfil y Material de Barra (`Barra_Describir` / `Barra_DescribirMaterial`).
+ */
+class DialogoDescribirPerfilBarra {
+public:
+    DialogoDescribirPerfilBarra() = default;
+
+    void load_from_barra(const model::Obra& obra, const model::Barra3d& barra, std::vector<std::uint32_t> target_ids = {});
+    void load_defaults(const model::Obra& obra, std::string_view active_profile, std::string_view active_material);
+    bool apply_to_obra(model::Obra& obra, std::string& out_active_profile, std::string& out_active_material) const;
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    model::FamiliaMaterialPerfil familia() const noexcept { return familia_; }
+    void seleccionar_familia(const model::Obra& obra, model::FamiliaMaterialPerfil fam);
+
+    const std::string& serie() const noexcept { return serie_; }
+    void seleccionar_serie(const model::Obra& obra, std::string_view serie_name);
+
+    const std::string& perfil() const noexcept { return perfil_; }
+    void seleccionar_perfil(const model::Obra& obra, std::string_view perfil_ref);
+
+    const std::string& material() const noexcept { return material_; }
+    void seleccionar_material(std::string_view mat_ref) { if (!mat_ref.empty()) material_ = std::string(mat_ref); }
+
+    model::DisposicionCompuestaPerfil disposicion_compuesta() const noexcept { return disposicion_compuesta_; }
+    void set_disposicion_compuesta(model::DisposicionCompuestaPerfil disp) noexcept { disposicion_compuesta_ = disp; }
+
+    double separacion_perfiles_mm() const noexcept { return separacion_perfiles_mm_; }
+    void set_separacion_perfiles_mm(double s_mm) noexcept { separacion_perfiles_mm_ = std::max(0.0, s_mm); }
+
+    double separacion_presillas_m() const noexcept { return separacion_presillas_m_; }
+    void set_separacion_presillas_m(double s_m) noexcept { separacion_presillas_m_ = std::max(0.05, s_m); }
+
+    model::CartelaExtremoBarra& cartelas_mut() noexcept { return cartelas_; }
+    const model::CartelaExtremoBarra& cartelas() const noexcept { return cartelas_; }
+
+    bool es_tirante() const noexcept { return es_tirante_; }
+    void set_es_tirante(bool v) noexcept { es_tirante_ = v; if (v) solo_compresion_ = false; }
+
+    bool solo_compresion() const noexcept { return solo_compresion_; }
+    void set_solo_compresion(bool v) noexcept { solo_compresion_ = v; if (v) es_tirante_ = false; }
+
+    std::vector<std::string> list_available_series(const model::Obra& obra) const;
+    std::vector<std::string> list_available_profiles(const model::Obra& obra) const;
+    std::vector<std::string> list_available_materials() const;
+
+    static std::string_view nombre_familia(model::FamiliaMaterialPerfil fam) noexcept;
+    static std::string_view nombre_disposicion_compuesta(model::DisposicionCompuestaPerfil disp) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    model::FamiliaMaterialPerfil familia_{model::FamiliaMaterialPerfil::AceroLaminado};
+    std::string serie_{"IPE"};
+    std::string perfil_{"IPE 200"};
+    std::string material_{"S275"};
+    model::DisposicionCompuestaPerfil disposicion_compuesta_{model::DisposicionCompuestaPerfil::Simple};
+    double separacion_perfiles_mm_{0.0};
+    double separacion_presillas_m_{0.80};
+    model::CartelaExtremoBarra cartelas_{};
+    bool es_tirante_{false};
+    bool solo_compresion_{false};
+};
+
+/**
+ * @brief Diálogo modal de Disposición y Enrase de Barra (`Barra_DescribirEnrase` — ángulo de giro,
+ *        9 puntos de ajuste + CDG y desplazamientos excéntricos locales dy, dz).
+ */
+class DialogoDisposicionBarra {
+public:
+    DialogoDisposicionBarra() = default;
+
+    void load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    double angulo_giro_deg() const noexcept { return angulo_giro_deg_; }
+    void set_angulo_giro_deg(double deg) noexcept;
+
+    double angulo_giro_rad() const noexcept { return disposicion_.angulo_giro_rad; }
+    void set_angulo_giro_rad(double rad) noexcept;
+
+    model::PuntoAjusteSeccion punto_ajuste() const noexcept { return disposicion_.punto_ajuste; }
+    void set_punto_ajuste(model::PuntoAjusteSeccion p) noexcept { disposicion_.punto_ajuste = p; }
+
+    model::DisposicionSeccionBarra& disposicion_mut() noexcept { return disposicion_; }
+    const model::DisposicionSeccionBarra& disposicion() const noexcept { return disposicion_; }
+
+    static std::string_view nombre_punto_ajuste(model::PuntoAjusteSeccion p) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    double angulo_giro_deg_{0.0};
+    model::DisposicionSeccionBarra disposicion_{};
+};
+
+/**
+ * @brief Diálogo modal de Pandeo de Barra (`Barra_Pandeo` — coeficientes beta_xy, beta_xz o longitudes
+ *        efectivas Lk_xy, Lk_xz y botón de cálculo automático traslacional/intraslacional).
+ */
+class DialogoPandeoBarra {
+public:
+    DialogoPandeoBarra() = default;
+
+    void load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+    void calcular_automatico(model::Obra& obra, bool traslacional_xy, bool traslacional_xz);
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    model::DatosPandeoBarra& datos_mut() noexcept { return datos_; }
+    const model::DatosPandeoBarra& datos() const noexcept { return datos_; }
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    model::DatosPandeoBarra datos_{};
+};
+
+/**
+ * @brief Diálogo modal de Pandeo Lateral de Barra (`Barra_Pandeo_Lateral` — beta_LT / Lc para ala
+ *        superior e inferior y factor de momento crítico C1).
+ */
+class DialogoPandeoLateralBarra {
+public:
+    DialogoPandeoLateralBarra() = default;
+
+    void load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    model::DatosPandeoLateralBarra& datos_mut() noexcept { return datos_; }
+    const model::DatosPandeoLateralBarra& datos() const noexcept { return datos_; }
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    model::DatosPandeoLateralBarra datos_{};
+};
+
+/**
+ * @brief Diálogo modal de Flecha Límite de Barra (`Barra_Flecha_Limite` — límites relativos L/N
+ *        instantánea, activa y total a plazo infinito, límite absoluto en mm y medición secante/tangente).
+ */
+class DialogoFlechaLimiteBarra {
+public:
+    DialogoFlechaLimiteBarra() = default;
+
+    void load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    model::DatosFlechaBarra& datos_mut() noexcept { return datos_; }
+    const model::DatosFlechaBarra& datos() const noexcept { return datos_; }
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    model::DatosFlechaBarra datos_{};
+};
+
+/**
+ * @brief Diálogo modal de Empotramiento y Articulaciones en Extremos de Barra (`Barra_Articular` /
+ *        `Barra_Empotramiento_Extremos_Pieza` — coeficientes 0 <= e <= 1 y rigideces rotacionales K_theta_y, K_theta_z).
+ */
+class DialogoEmpotramientoBarra {
+public:
+    DialogoEmpotramientoBarra() = default;
+
+    void load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    model::EmpotramientoExtremosBarra& datos_mut() noexcept { return datos_; }
+    const model::EmpotramientoExtremosBarra& datos() const noexcept { return datos_; }
+
+    void articular_extremo_inicial() noexcept;
+    void articular_extremo_final() noexcept;
+    void empotrar_ambos_extremos() noexcept;
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    model::EmpotramientoExtremosBarra datos_{};
+};
+
 } // namespace cypeclon::gui
 

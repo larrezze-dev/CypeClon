@@ -469,5 +469,542 @@ void DialogoDatosGenerales::apply_to_obra(model::Obra& obra) const {
     dlg_estados_limite_.apply_to_obra(obra);
 }
 
+// ============================================================================
+// Fase 14 (A-036 / P-15.2 / T-021): Implementación de los Diálogos Modales de
+// Nudos y Propiedades de Barras
+// ============================================================================
+
+void DialogoVinculacionExteriorNudo::load_from_nudo(const model::Nudo3d& nudo, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_nudo_ids_ = {nudo.id};
+    } else {
+        target_nudo_ids_ = std::move(target_ids);
+    }
+    tipo_ = nudo.vinc_ext;
+    datos_ = nudo.vinc_ext_datos;
+}
+
+void DialogoVinculacionExteriorNudo::set_tipo(model::VinculacionExterior t) noexcept {
+    tipo_ = t;
+    const auto prev_kx = datos_.kx_kn_m;
+    const auto prev_ky = datos_.ky_kn_m;
+    const auto prev_kz = datos_.kz_kn_m;
+    const auto prev_ktx = datos_.ktx_knm_rad;
+    const auto prev_kty = datos_.kty_knm_rad;
+    const auto prev_ktz = datos_.ktz_knm_rad;
+    const auto prev_desp = datos_.desp_prescrito_m;
+    const auto prev_giro = datos_.giro_prescrito_rad;
+    datos_ = model::DatosVinculacionExteriorNudo::from_tipo(t, datos_.giros_coaccionados);
+    if (t == model::VinculacionExterior::ApoyoElastico) {
+        if (prev_kx > 0.0 || prev_ky > 0.0 || prev_kz > 0.0 ||
+            prev_ktx > 0.0 || prev_kty > 0.0 || prev_ktz > 0.0) {
+            datos_.kx_kn_m = prev_kx;
+            datos_.ky_kn_m = prev_ky;
+            datos_.kz_kn_m = prev_kz;
+            datos_.ktx_knm_rad = prev_ktx;
+            datos_.kty_knm_rad = prev_kty;
+            datos_.ktz_knm_rad = prev_ktz;
+        }
+    }
+    datos_.desp_prescrito_m = prev_desp;
+    datos_.giro_prescrito_rad = prev_giro;
+}
+
+bool DialogoVinculacionExteriorNudo::apply_to_obra(model::Obra& obra) const {
+    if (target_nudo_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t nid : target_nudo_ids_) {
+        if (obra.set_vinculacion_exterior_nudo(nid, tipo_, datos_)) {
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+std::string_view DialogoVinculacionExteriorNudo::nombre_tipo(model::VinculacionExterior t) noexcept {
+    switch (t) {
+        case model::VinculacionExterior::Libre:                      return "Sin vinculación exterior (Libre)";
+        case model::VinculacionExterior::ArticuladoFijo:             return "Apoyo articulado fijo (Ux, Uy, Uz)";
+        case model::VinculacionExterior::Empotrado:                  return "Empotramiento fijo (6 GDL)";
+        case model::VinculacionExterior::ApoyoElastico:              return "Apoyo elástico lineal (Muelles Kx..Ktz)";
+        case model::VinculacionExterior::DeslizaderaPlanoXY:         return "Deslizadera en plano horizontal XY (coacc. Uz)";
+        case model::VinculacionExterior::DeslizaderaPlanoXZ:         return "Deslizadera en plano vertical XZ (coacc. Uy)";
+        case model::VinculacionExterior::DeslizaderaPlanoYZ:         return "Deslizadera en plano vertical YZ (coacc. Ux)";
+        case model::VinculacionExterior::DeslizaderaPlanoInclinado:  return "Deslizadera en plano oblicuo / inclinado";
+        case model::VinculacionExterior::DeslizaderaRectaLibre:      return "Deslizadera según recta con vector director";
+        case model::VinculacionExterior::ApoyoNoLinealSoloCompresion:return "Apoyo con levantamiento (Solo compresión)";
+        case model::VinculacionExterior::ApoyoNoLinealSoloTraccion:  return "Anclaje con despegue (Solo tracción)";
+        case model::VinculacionExterior::CoaccionGenericaPorGDL:     return "Coacción genérica por GDL + Despl. prescritos";
+    }
+    return "Apoyo";
+}
+
+void DialogoVinculacionInteriorNudo::load_from_nudo(const model::Nudo3d& nudo, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_nudo_ids_ = {nudo.id};
+    } else {
+        target_nudo_ids_ = std::move(target_ids);
+    }
+    tipo_ = nudo.tipo_vinc_int;
+    grado_empotramiento_ = nudo.grado_empotramiento_interior;
+    radio_dimension_finita_m_ = nudo.radio_dimension_finita_m;
+}
+
+void DialogoVinculacionInteriorNudo::set_tipo(model::TipoVinculacionInterior t) noexcept {
+    tipo_ = t;
+    if (t == model::TipoVinculacionInterior::Empotrado) {
+        grado_empotramiento_ = 1.0;
+    } else if (t == model::TipoVinculacionInterior::Articulado) {
+        grado_empotramiento_ = 0.0;
+    } else if (grado_empotramiento_ <= 0.0 || grado_empotramiento_ >= 1.0) {
+        grado_empotramiento_ = 0.5;
+    }
+}
+
+void DialogoVinculacionInteriorNudo::set_grado_empotramiento(double alpha) noexcept {
+    grado_empotramiento_ = std::clamp(alpha, 0.0, 1.0);
+    if (grado_empotramiento_ >= 0.9999) {
+        tipo_ = model::TipoVinculacionInterior::Empotrado;
+        grado_empotramiento_ = 1.0;
+    } else if (grado_empotramiento_ <= 0.0001) {
+        tipo_ = model::TipoVinculacionInterior::Articulado;
+        grado_empotramiento_ = 0.0;
+    } else {
+        tipo_ = model::TipoVinculacionInterior::ParcialmenteEmpotrado;
+    }
+}
+
+void DialogoVinculacionInteriorNudo::set_radio_dimension_finita_m(double r_m) noexcept {
+    radio_dimension_finita_m_ = std::max(0.0, r_m);
+}
+
+bool DialogoVinculacionInteriorNudo::apply_to_obra(model::Obra& obra) const {
+    if (target_nudo_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t nid : target_nudo_ids_) {
+        if (obra.set_vinculacion_interior_nudo(nid, tipo_, grado_empotramiento_)) {
+            if (auto* n = obra.find_nudo_mut(nid)) {
+                n->radio_dimension_finita_m = radio_dimension_finita_m_;
+            }
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+void DialogoDescribirPerfilBarra::load_from_barra(
+    const model::Obra& obra,
+    const model::Barra3d& barra,
+    std::vector<std::uint32_t> target_ids
+) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra.id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    perfil_ = barra.perfil;
+    material_ = barra.material;
+    disposicion_compuesta_ = barra.disposicion.disposicion_compuesta;
+    separacion_perfiles_mm_ = barra.disposicion.separacion_perfiles_mm;
+    separacion_presillas_m_ = barra.disposicion.separacion_presillas_m;
+    cartelas_ = barra.disposicion.cartelas;
+    es_tirante_ = barra.es_tirante;
+    solo_compresion_ = barra.solo_compresion;
+
+    if (const auto* p = obra.estructura().biblioteca_perfiles.find_profile(barra.perfil)) {
+        familia_ = p->familia;
+        serie_ = p->serie;
+    } else {
+        familia_ = model::FamiliaMaterialPerfil::AceroLaminado;
+        serie_ = "IPE";
+    }
+}
+
+void DialogoDescribirPerfilBarra::load_defaults(
+    const model::Obra& obra,
+    std::string_view active_profile,
+    std::string_view active_material
+) {
+    target_barra_ids_.clear();
+    perfil_ = std::string(active_profile);
+    material_ = std::string(active_material);
+    if (const auto* p = obra.estructura().biblioteca_perfiles.find_profile(active_profile)) {
+        familia_ = p->familia;
+        serie_ = p->serie;
+    } else {
+        familia_ = model::FamiliaMaterialPerfil::AceroLaminado;
+        serie_ = "IPE";
+    }
+}
+
+void DialogoDescribirPerfilBarra::seleccionar_familia(
+    const model::Obra& obra,
+    model::FamiliaMaterialPerfil fam
+) {
+    familia_ = fam;
+    const auto series = list_available_series(obra);
+    if (!series.empty()) {
+        seleccionar_serie(obra, series.front());
+    }
+    const auto mats = list_available_materials();
+    if (!mats.empty()) {
+        material_ = mats.front();
+    }
+}
+
+void DialogoDescribirPerfilBarra::seleccionar_serie(
+    const model::Obra& obra,
+    std::string_view serie_name
+) {
+    if (serie_name.empty()) return;
+    serie_ = std::string(serie_name);
+    const auto profs = obra.estructura().biblioteca_perfiles.profiles_in_series(serie_);
+    if (!profs.empty()) {
+        perfil_ = profs.front().referencia;
+        familia_ = profs.front().familia;
+    }
+}
+
+void DialogoDescribirPerfilBarra::seleccionar_perfil(
+    const model::Obra& obra,
+    std::string_view perfil_ref
+) {
+    if (perfil_ref.empty()) return;
+    perfil_ = std::string(perfil_ref);
+    if (const auto* p = obra.estructura().biblioteca_perfiles.find_profile(perfil_ref)) {
+        serie_ = p->serie;
+        familia_ = p->familia;
+    }
+}
+
+std::vector<std::string> DialogoDescribirPerfilBarra::list_available_series(const model::Obra& obra) const {
+    auto s = obra.estructura().biblioteca_perfiles.list_series(familia_);
+    if (s.empty() && familia_ == model::FamiliaMaterialPerfil::Hormigon) {
+        // Para hormigón ofrecemos series macizas rectangulares y circulares
+        s = {"RECT", "CIRC"};
+    }
+    return s;
+}
+
+std::vector<std::string> DialogoDescribirPerfilBarra::list_available_profiles(const model::Obra& obra) const {
+    std::vector<std::string> out;
+    for (const auto& p : obra.estructura().biblioteca_perfiles.profiles_in_series(serie_)) {
+        out.push_back(p.referencia);
+    }
+    if (out.empty()) {
+        for (const auto& p : obra.estructura().biblioteca_perfiles.catalog()) {
+            if (p.familia == familia_) {
+                out.push_back(p.referencia);
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> DialogoDescribirPerfilBarra::list_available_materials() const {
+    std::vector<std::string> out;
+    switch (familia_) {
+        case model::FamiliaMaterialPerfil::AceroLaminado:
+        case model::FamiliaMaterialPerfil::AceroArmado:
+            for (const auto& m : codes::NormativaEngine::catalogo_aceros_laminados()) {
+                out.push_back(m.referencia);
+            }
+            break;
+        case model::FamiliaMaterialPerfil::AceroConformado:
+            for (const auto& m : codes::NormativaEngine::catalogo_aceros_conformados()) {
+                out.push_back(m.referencia);
+            }
+            break;
+        case model::FamiliaMaterialPerfil::Madera:
+            for (const auto& m : codes::NormativaEngine::catalogo_maderas()) {
+                out.push_back(m.referencia);
+            }
+            break;
+        case model::FamiliaMaterialPerfil::Aluminio:
+            for (const auto& m : codes::NormativaEngine::catalogo_aluminios()) {
+                out.push_back(m.referencia);
+            }
+            break;
+        case model::FamiliaMaterialPerfil::Hormigon:
+        case model::FamiliaMaterialPerfil::Generico:
+            for (const auto& m : codes::NormativaEngine::catalogo_hormigones()) {
+                out.push_back(m.referencia);
+            }
+            break;
+    }
+    return out;
+}
+
+bool DialogoDescribirPerfilBarra::apply_to_obra(
+    model::Obra& obra,
+    std::string& out_active_profile,
+    std::string& out_active_material
+) const {
+    out_active_profile = perfil_;
+    out_active_material = material_;
+    if (target_barra_ids_.empty()) {
+        return true;
+    }
+    bool any_ok = false;
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->perfil = perfil_;
+            b->material = material_;
+            b->disposicion.disposicion_compuesta = disposicion_compuesta_;
+            b->disposicion.separacion_perfiles_mm = separacion_perfiles_mm_;
+            b->disposicion.separacion_presillas_m = separacion_presillas_m_;
+            b->disposicion.cartelas = cartelas_;
+            b->es_tirante = es_tirante_;
+            b->solo_compresion = solo_compresion_;
+            if (es_tirante_) {
+                b->tipo_estructural = model::TipoBarraEstructural::Tirante;
+            }
+            // Sincronizar agrupación si la barra pertenece a una agrupación
+            if (b->agrupacion_id != 0) {
+                for (auto& ag : obra.estructura_mut().agrupaciones) {
+                    if (ag.id == b->agrupacion_id) {
+                        ag.perfil_comun = perfil_;
+                        ag.material_comun = material_;
+                        for (std::uint32_t other_id : ag.barra_ids) {
+                            if (auto* ob = obra.find_barra_mut(other_id)) {
+                                ob->perfil = perfil_;
+                                ob->material = material_;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+std::string_view DialogoDescribirPerfilBarra::nombre_familia(model::FamiliaMaterialPerfil fam) noexcept {
+    switch (fam) {
+        case model::FamiliaMaterialPerfil::AceroLaminado:   return "Acero laminado";
+        case model::FamiliaMaterialPerfil::AceroConformado: return "Acero conformado";
+        case model::FamiliaMaterialPerfil::AceroArmado:     return "Acero armado";
+        case model::FamiliaMaterialPerfil::Madera:          return "Madera";
+        case model::FamiliaMaterialPerfil::Aluminio:        return "Aluminio extruido";
+        case model::FamiliaMaterialPerfil::Hormigon:        return "Hormigón";
+        case model::FamiliaMaterialPerfil::Generico:        return "Genérico";
+    }
+    return "Acero laminado";
+}
+
+std::string_view DialogoDescribirPerfilBarra::nombre_disposicion_compuesta(model::DisposicionCompuestaPerfil disp) noexcept {
+    switch (disp) {
+        case model::DisposicionCompuestaPerfil::Simple:                  return "Perfil simple";
+        case model::DisposicionCompuestaPerfil::DobleEnCajonSoldado:     return "Doble en cajón cerrado soldado";
+        case model::DisposicionCompuestaPerfil::DobleEnCajonPresillas:   return "Doble en cajón con presillas";
+        case model::DisposicionCompuestaPerfil::DobleEnIConUnionContinua:return "Doble en I con unión continua";
+        case model::DisposicionCompuestaPerfil::DobleEnIConPresillas:    return "Doble en I con presillas";
+        case model::DisposicionCompuestaPerfil::DobleAngularEnT:         return "Doble angular de espaldas en T";
+        case model::DisposicionCompuestaPerfil::DobleAngularEnCruz:      return "Doble angular en estrella / cruz";
+        case model::DisposicionCompuestaPerfil::VigaAlveolarCastelada:   return "Viga alveolar / Boyd aligerada";
+        case model::DisposicionCompuestaPerfil::ConPlatabandasLaterales: return "Reforzado con platabandas laterales";
+    }
+    return "Perfil simple";
+}
+
+void DialogoDisposicionBarra::load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra.id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    disposicion_ = barra.disposicion;
+    if (std::abs(disposicion_.angulo_giro_rad) < 1e-12 && std::abs(barra.angulo_giro_rad) > 1e-12) {
+        disposicion_.angulo_giro_rad = barra.angulo_giro_rad;
+    }
+    if (std::abs(disposicion_.desp_y_ini_m) < 1e-12 && std::abs(barra.desp_y_m) > 1e-12) {
+        disposicion_.desp_y_ini_m = barra.desp_y_m;
+        disposicion_.desp_y_fin_m = barra.desp_y_m;
+    }
+    if (std::abs(disposicion_.desp_z_ini_m) < 1e-12 && std::abs(barra.desp_z_m) > 1e-12) {
+        disposicion_.desp_z_ini_m = barra.desp_z_m;
+        disposicion_.desp_z_fin_m = barra.desp_z_m;
+    }
+    angulo_giro_deg_ = core::rad_to_deg(disposicion_.angulo_giro_rad);
+}
+
+void DialogoDisposicionBarra::set_angulo_giro_deg(double deg) noexcept {
+    angulo_giro_deg_ = deg;
+    disposicion_.angulo_giro_rad = core::deg_to_rad(deg);
+}
+
+void DialogoDisposicionBarra::set_angulo_giro_rad(double rad) noexcept {
+    disposicion_.angulo_giro_rad = rad;
+    angulo_giro_deg_ = core::rad_to_deg(rad);
+}
+
+bool DialogoDisposicionBarra::apply_to_obra(model::Obra& obra) const {
+    if (target_barra_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->angulo_giro_rad = disposicion_.angulo_giro_rad;
+            b->desp_y_m = disposicion_.desp_y_ini_m;
+            b->desp_z_m = disposicion_.desp_z_ini_m;
+            b->disposicion.angulo_giro_rad = disposicion_.angulo_giro_rad;
+            b->disposicion.punto_ajuste = disposicion_.punto_ajuste;
+            b->disposicion.desp_y_ini_m = disposicion_.desp_y_ini_m;
+            b->disposicion.desp_z_ini_m = disposicion_.desp_z_ini_m;
+            b->disposicion.desp_y_fin_m = disposicion_.desp_y_fin_m;
+            b->disposicion.desp_z_fin_m = disposicion_.desp_z_fin_m;
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+std::string_view DialogoDisposicionBarra::nombre_punto_ajuste(model::PuntoAjusteSeccion p) noexcept {
+    switch (p) {
+        case model::PuntoAjusteSeccion::CentroGravedad:    return "Centro de gravedad (CDG)";
+        case model::PuntoAjusteSeccion::SuperiorIzquierda: return "Superior izquierda";
+        case model::PuntoAjusteSeccion::SuperiorCentro:    return "Superior centro (Enrase superior)";
+        case model::PuntoAjusteSeccion::SuperiorDerecha:   return "Superior derecha";
+        case model::PuntoAjusteSeccion::MedioIzquierda:    return "Medio izquierda";
+        case model::PuntoAjusteSeccion::MedioCentro:       return "Centro geométrico";
+        case model::PuntoAjusteSeccion::MedioDerecha:      return "Medio derecha";
+        case model::PuntoAjusteSeccion::InferiorIzquierda: return "Inferior izquierda";
+        case model::PuntoAjusteSeccion::InferiorCentro:    return "Inferior centro (Enrase inferior)";
+        case model::PuntoAjusteSeccion::InferiorDerecha:   return "Inferior derecha";
+    }
+    return "Centro de gravedad (CDG)";
+}
+
+void DialogoPandeoBarra::load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra.id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    datos_ = barra.pandeo;
+}
+
+void DialogoPandeoBarra::calcular_automatico(model::Obra& obra, bool traslacional_xy, bool traslacional_xz) {
+    obra.calcular_pandeo_automatico_estructura(traslacional_xy, traslacional_xz);
+    if (!target_barra_ids_.empty()) {
+        if (const auto* b = obra.find_barra(target_barra_ids_.front())) {
+            datos_ = b->pandeo;
+        }
+    }
+}
+
+bool DialogoPandeoBarra::apply_to_obra(model::Obra& obra) const {
+    if (target_barra_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->pandeo = datos_;
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+void DialogoPandeoLateralBarra::load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra.id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    datos_ = barra.pandeo_lateral;
+}
+
+bool DialogoPandeoLateralBarra::apply_to_obra(model::Obra& obra) const {
+    if (target_barra_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->pandeo_lateral = datos_;
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+void DialogoFlechaLimiteBarra::load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra.id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    datos_ = barra.flecha;
+}
+
+bool DialogoFlechaLimiteBarra::apply_to_obra(model::Obra& obra) const {
+    if (target_barra_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->flecha = datos_;
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+void DialogoEmpotramientoBarra::load_from_barra(const model::Barra3d& barra, std::vector<std::uint32_t> target_ids) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra.id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    datos_ = barra.empotramiento;
+}
+
+void DialogoEmpotramientoBarra::articular_extremo_inicial() noexcept {
+    datos_.emp_xy_ini = 0.0;
+    datos_.emp_xz_ini = 0.0;
+    datos_.usar_rigidez_rotacional_ini = false;
+}
+
+void DialogoEmpotramientoBarra::articular_extremo_final() noexcept {
+    datos_.emp_xy_fin = 0.0;
+    datos_.emp_xz_fin = 0.0;
+    datos_.usar_rigidez_rotacional_fin = false;
+}
+
+void DialogoEmpotramientoBarra::empotrar_ambos_extremos() noexcept {
+    datos_.emp_xy_ini = 1.0;
+    datos_.emp_xy_fin = 1.0;
+    datos_.emp_xz_ini = 1.0;
+    datos_.emp_xz_fin = 1.0;
+    datos_.emp_torsion_ini = 1.0;
+    datos_.emp_torsion_fin = 1.0;
+    datos_.usar_rigidez_rotacional_ini = false;
+    datos_.usar_rigidez_rotacional_fin = false;
+}
+
+bool DialogoEmpotramientoBarra::apply_to_obra(model::Obra& obra) const {
+    if (target_barra_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->empotramiento = datos_;
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
 } // namespace cypeclon::gui
 
