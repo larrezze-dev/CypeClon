@@ -41,7 +41,11 @@ enum class ActiveModalDialog : std::uint8_t {
   BarraPandeo = 10,            ///< Fase 14 (A-036): `Barra_Pandeo`
   BarraPandeoLateral = 11,     ///< Fase 14 (A-036): `Barra_Pandeo_Lateral`
   BarraFlechaLimite = 12,      ///< Fase 14 (A-036): `Barra_Flecha_Limite`
-  BarraEmpotramiento = 13      ///< Fase 14 (A-036): `Barra_Articular` / `Barra_Empotramiento_Extremos_Pieza`
+  BarraEmpotramiento = 13,     ///< Fase 14 (A-036): `Barra_Articular` / `Barra_Empotramiento_Extremos_Pieza`
+  CargaNudo = 14,              ///< Fase 14 (A-037): `Carga_nudo_nueva_carga` / `Carga_nudo_editar_carga` / `Carga_nudo_desp_y_giros_prescritos`
+  CargaBarra = 15,             ///< Fase 14 (A-037): `Carga_barra_nueva_carga` / `Carga_barra_editar_carga` / `Editar_hipotesis_cargas_barras`
+  CargaSuperficialPanyo = 16,  ///< Fase 14 (A-037): `nueva_superficie_carga` / `editar_superficie_carga` / `Editar_hipotesis_superficie_carga`
+  CargaLamina = 17             ///< Fase 14 (A-037): `nueva_carga_lamina` / `editar_carga_lamina` / `editar_hipotesis_cargas_laminas`
 };
 
 /**
@@ -188,6 +192,36 @@ public:
     return dlg_empotramiento_barra_;
   }
 
+  // Fase 14 (A-037 / P-15.3 / T-022): Diálogos modales interactivos de Cargas
+  DialogoCargaNudo &dlg_carga_nudo() noexcept { return dlg_carga_nudo_; }
+  const DialogoCargaNudo &dlg_carga_nudo() const noexcept {
+    return dlg_carga_nudo_;
+  }
+
+  DialogoCargaBarra &dlg_carga_barra() noexcept { return dlg_carga_barra_; }
+  const DialogoCargaBarra &dlg_carga_barra() const noexcept {
+    return dlg_carga_barra_;
+  }
+
+  DialogoCargaSuperficialPanyo &dlg_carga_superficial_panyo() noexcept {
+    return dlg_carga_panyo_;
+  }
+  const DialogoCargaSuperficialPanyo &
+  dlg_carga_superficial_panyo() const noexcept {
+    return dlg_carga_panyo_;
+  }
+  DialogoCargaSuperficialPanyo &dlg_carga_panyo() noexcept {
+    return dlg_carga_panyo_;
+  }
+  const DialogoCargaSuperficialPanyo &dlg_carga_panyo() const noexcept {
+    return dlg_carga_panyo_;
+  }
+
+  DialogoCargaLamina &dlg_carga_lamina() noexcept { return dlg_carga_lamina_; }
+  const DialogoCargaLamina &dlg_carga_lamina() const noexcept {
+    return dlg_carga_lamina_;
+  }
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -303,6 +337,16 @@ public:
   bool confirm_barra_empotramiento_dialog();
   bool confirm_active_node_or_bar_modal_dialog();
 
+  // Fase 14 (A-037 / P-15.3 / T-022): Apertura y confirmación de diálogos modales de Cargas
+  bool open_panyo_dialog_for_active_receptor(std::uint32_t panyo_id);
+  bool open_lamina_dialog_for_active_receptor(std::uint32_t lamina_id);
+  bool confirm_carga_nudo_dialog();
+  bool confirm_carga_barra_dialog();
+  bool confirm_carga_superficial_panyo_dialog();
+  bool confirm_carga_panyo_dialog() { return confirm_carga_superficial_panyo_dialog(); }
+  bool confirm_carga_lamina_dialog();
+  bool confirm_active_load_modal_dialog();
+
   const solver::SolverSummary &last_solver_summary() const noexcept {
     return last_solver_summary_;
   }
@@ -394,6 +438,12 @@ private:
   DialogoPandeoLateralBarra dlg_pandeo_lateral_barra_{};
   DialogoFlechaLimiteBarra dlg_flecha_barra_{};
   DialogoEmpotramientoBarra dlg_empotramiento_barra_{};
+
+  // Fase 14 (A-037): Instancias de diálogos modales interactivos de Cargas
+  DialogoCargaNudo dlg_carga_nudo_{};
+  DialogoCargaBarra dlg_carga_barra_{};
+  DialogoCargaSuperficialPanyo dlg_carga_panyo_{};
+  DialogoCargaLamina dlg_carga_lamina_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

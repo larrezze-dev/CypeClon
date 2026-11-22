@@ -572,5 +572,279 @@ private:
     model::EmpotramientoExtremosBarra datos_{};
 };
 
+// ============================================================================
+// Fase 14 (A-037 / P-15.3 / T-022): Diálogos Modales Interactivos de Cargas
+// (`ed3dlib.dll`, `calcesf.dll`, `panyos3d.dll`, `ghipocal.dll`)
+// ============================================================================
+
+enum class ModoDialogoCarga : std::uint8_t {
+    NuevaCarga = 0,
+    EditarCarga = 1,
+    CambiarHipotesis = 2,
+    DesplazamientosPrescritos = 3
+};
+
+/**
+ * @brief Diálogo modal de Cargas en Nudos (`Carga_nudo_nueva_carga`, `Carga_nudo_editar_carga`,
+ *        `Carga_nudo_desp_y_giros_prescritos`, `Editar_hipotesis_carga_nudo`).
+ */
+class DialogoCargaNudo {
+public:
+    DialogoCargaNudo() = default;
+
+    void load_for_nudo(
+        const model::Obra& obra,
+        std::uint32_t nudo_id,
+        ModoDialogoCarga modo = ModoDialogoCarga::NuevaCarga,
+        std::vector<std::uint32_t> target_ids = {}
+    );
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_nudo_ids() const noexcept { return target_nudo_ids_; }
+    void set_target_nudo_ids(std::vector<std::uint32_t> ids) { target_nudo_ids_ = std::move(ids); }
+
+    ModoDialogoCarga modo() const noexcept { return modo_; }
+    void set_modo(ModoDialogoCarga m) noexcept;
+
+    std::uint32_t editing_carga_id() const noexcept { return editing_carga_id_; }
+    void set_editing_carga_id(std::uint32_t cid) noexcept { editing_carga_id_ = cid; }
+
+    std::uint32_t hipotesis_id() const noexcept { return carga_.hipotesis_id; }
+    void set_hipotesis_id(std::uint32_t hid) noexcept { carga_.hipotesis_id = hid; }
+    void seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto);
+
+    model::CargaPuntualNudo& carga_mut() noexcept { return carga_; }
+    const model::CargaPuntualNudo& carga() const noexcept { return carga_; }
+
+    const core::Vec3d& fuerzas_kn() const noexcept { return carga_.fuerzas_kn; }
+    void set_fuerzas_kn(const core::Vec3d& f) noexcept { carga_.fuerzas_kn = f; }
+
+    const core::Vec3d& momentos_knm() const noexcept { return carga_.momentos_knm; }
+    void set_momentos_knm(const core::Vec3d& m) noexcept { carga_.momentos_knm = m; }
+
+    bool tiene_desplazamiento_prescrito() const noexcept { return carga_.tiene_desplazamiento_prescrito; }
+    void set_tiene_desplazamiento_prescrito(bool v) noexcept { carga_.tiene_desplazamiento_prescrito = v; }
+
+    const core::Vec3d& desp_prescrito_m() const noexcept { return carga_.desp_prescrito_m; }
+    void set_desp_prescrito_m(const core::Vec3d& d) noexcept {
+        carga_.desp_prescrito_m = d;
+        carga_.tiene_desplazamiento_prescrito = true;
+    }
+
+    const core::Vec3d& giro_prescrito_rad() const noexcept { return carga_.giro_prescrito_rad; }
+    void set_giro_prescrito_rad(const core::Vec3d& g) noexcept {
+        carga_.giro_prescrito_rad = g;
+        carga_.tiene_desplazamiento_prescrito = true;
+    }
+
+    static std::vector<std::string> list_hipotesis_labels(const model::Obra& obra);
+    std::string current_hipotesis_label(const model::Obra& obra) const;
+
+private:
+    std::vector<std::uint32_t> target_nudo_ids_;
+    ModoDialogoCarga modo_{ModoDialogoCarga::NuevaCarga};
+    std::uint32_t editing_carga_id_{0};
+    model::CargaPuntualNudo carga_{};
+};
+
+/**
+ * @brief Diálogo modal de Cargas en Barras (`Carga_barra_nueva_carga`, `Carga_barra_editar_carga`,
+ *        `Editar_hipotesis_cargas_barras`).
+ */
+class DialogoCargaBarra {
+public:
+    DialogoCargaBarra() = default;
+
+    void load_for_barra(
+        const model::Obra& obra,
+        std::uint32_t barra_id,
+        ModoDialogoCarga modo = ModoDialogoCarga::NuevaCarga,
+        std::vector<std::uint32_t> target_ids = {}
+    );
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    ModoDialogoCarga modo() const noexcept { return modo_; }
+    void set_modo(ModoDialogoCarga m) noexcept { modo_ = m; }
+
+    std::uint32_t editing_carga_id() const noexcept { return editing_carga_id_; }
+    void set_editing_carga_id(std::uint32_t cid) noexcept { editing_carga_id_ = cid; }
+
+    std::uint32_t hipotesis_id() const noexcept { return carga_.hipotesis_id; }
+    void set_hipotesis_id(std::uint32_t hid) noexcept { carga_.hipotesis_id = hid; }
+    void seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto);
+
+    model::TipoCargaBarra tipo() const noexcept { return carga_.tipo; }
+    void set_tipo(model::TipoCargaBarra t) noexcept;
+
+    model::SistemaEjesCarga sistema_ejes() const noexcept { return carga_.sistema_ejes; }
+    void set_sistema_ejes(model::SistemaEjesCarga s) noexcept;
+
+    double q_ini_kn_m() const noexcept { return carga_.q_ini_kn_m; }
+    void set_q_ini_kn_m(double q) noexcept;
+
+    double q_fin_kn_m() const noexcept { return carga_.q_fin_kn_m; }
+    void set_q_fin_kn_m(double q) noexcept { carga_.q_fin_kn_m = q; }
+
+    double x_ini_rel() const noexcept { return carga_.x_ini_rel; }
+    void set_x_ini_rel(double x) noexcept;
+
+    double x_fin_rel() const noexcept { return carga_.x_fin_rel; }
+    void set_x_fin_rel(double x) noexcept;
+
+    const core::Vec3d& direccion() const noexcept { return carga_.direccion; }
+    void set_direccion(const core::Vec3d& dir) noexcept;
+
+    double delta_temp_uniforme_c() const noexcept { return carga_.delta_temp_uniforme_c; }
+    void set_delta_temp_uniforme_c(double dt) noexcept { carga_.delta_temp_uniforme_c = dt; }
+
+    double delta_temp_gradiente_c() const noexcept { return carga_.delta_temp_gradiente_c; }
+    void set_delta_temp_gradiente_c(double dt) noexcept { carga_.delta_temp_gradiente_c = dt; }
+
+    double axil_pretensado_kn() const noexcept { return carga_.axil_pretensado_kn; }
+    void set_axil_pretensado_kn(double np) noexcept { carga_.axil_pretensado_kn = np; }
+
+    double excentricidad_pretensado_m() const noexcept { return carga_.excentricidad_pretensado_m; }
+    void set_excentricidad_pretensado_m(double ep) noexcept { carga_.excentricidad_pretensado_m = ep; }
+
+    model::CargaLinealBarra& carga_mut() noexcept { return carga_; }
+    const model::CargaLinealBarra& carga() const noexcept { return carga_; }
+
+    std::string current_hipotesis_label(const model::Obra& obra) const;
+    static std::string_view nombre_tipo(model::TipoCargaBarra t) noexcept;
+    static std::string_view nombre_sistema_ejes(model::SistemaEjesCarga s) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_barra_ids_;
+    ModoDialogoCarga modo_{ModoDialogoCarga::NuevaCarga};
+    std::uint32_t editing_carga_id_{0};
+    model::CargaLinealBarra carga_{};
+};
+
+/**
+ * @brief Diálogo modal de Cargas Superficiales en Paños (`nueva_superficie_carga`,
+ *        `editar_superficie_carga`, `Editar_hipotesis_superficie_carga`).
+ */
+class DialogoCargaSuperficialPanyo {
+public:
+    DialogoCargaSuperficialPanyo() = default;
+
+    void load_for_panyo(
+        const model::Obra& obra,
+        std::uint32_t panyo_id,
+        ModoDialogoCarga modo = ModoDialogoCarga::NuevaCarga,
+        std::vector<std::uint32_t> target_ids = {}
+    );
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_panyo_ids() const noexcept { return target_panyo_ids_; }
+    void set_target_panyo_ids(std::vector<std::uint32_t> ids) { target_panyo_ids_ = std::move(ids); }
+
+    ModoDialogoCarga modo() const noexcept { return modo_; }
+    void set_modo(ModoDialogoCarga m) noexcept { modo_ = m; }
+
+    std::uint32_t editing_carga_id() const noexcept { return editing_carga_id_; }
+    void set_editing_carga_id(std::uint32_t cid) noexcept { editing_carga_id_ = cid; }
+
+    std::uint32_t hipotesis_id() const noexcept { return carga_.hipotesis_id; }
+    void set_hipotesis_id(std::uint32_t hid) noexcept { carga_.hipotesis_id = hid; }
+    void seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto);
+
+    double valor_kn_m2() const noexcept { return carga_.valor_kn_m2; }
+    void set_valor_kn_m2(double q) noexcept { carga_.valor_kn_m2 = q; }
+
+    bool en_ejes_locales_panyo() const noexcept { return carga_.en_ejes_locales_panyo; }
+    void set_en_ejes_locales_panyo(bool loc) noexcept { carga_.en_ejes_locales_panyo = loc; }
+
+    const core::Vec3d& direccion() const noexcept { return carga_.direccion; }
+    void set_direccion(const core::Vec3d& dir) noexcept;
+
+    model::AmbitoCargaSuperficial ambito() const noexcept { return carga_.ambito; }
+    void set_ambito(model::AmbitoCargaSuperficial amb) noexcept { carga_.ambito = amb; }
+
+    bool es_variable() const noexcept { return carga_.es_variable; }
+    void set_es_variable(bool var) noexcept { carga_.es_variable = var; }
+
+    double valor_q2_kn_m2() const noexcept { return carga_.valor_q2_kn_m2; }
+    void set_valor_q2_kn_m2(double q2) noexcept { carga_.valor_q2_kn_m2 = q2; }
+
+    double valor_q3_kn_m2() const noexcept { return carga_.valor_q3_kn_m2; }
+    void set_valor_q3_kn_m2(double q3) noexcept { carga_.valor_q3_kn_m2 = q3; }
+
+    model::CargaSuperficialPanyo& carga_mut() noexcept { return carga_; }
+    const model::CargaSuperficialPanyo& carga() const noexcept { return carga_; }
+
+    std::string current_hipotesis_label(const model::Obra& obra) const;
+    static std::string_view nombre_ambito(model::AmbitoCargaSuperficial amb) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_panyo_ids_;
+    ModoDialogoCarga modo_{ModoDialogoCarga::NuevaCarga};
+    std::uint32_t editing_carga_id_{0};
+    model::CargaSuperficialPanyo carga_{};
+};
+
+/**
+ * @brief Diálogo modal de Cargas en Láminas (`nueva_carga_lamina`, `editar_carga_lamina`,
+ *        `editar_hipotesis_cargas_laminas`).
+ */
+class DialogoCargaLamina {
+public:
+    DialogoCargaLamina() = default;
+
+    void load_for_lamina(
+        const model::Obra& obra,
+        std::uint32_t lamina_id,
+        ModoDialogoCarga modo = ModoDialogoCarga::NuevaCarga,
+        std::vector<std::uint32_t> target_ids = {}
+    );
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::vector<std::uint32_t>& target_lamina_ids() const noexcept { return target_lamina_ids_; }
+    void set_target_lamina_ids(std::vector<std::uint32_t> ids) { target_lamina_ids_ = std::move(ids); }
+
+    ModoDialogoCarga modo() const noexcept { return modo_; }
+    void set_modo(ModoDialogoCarga m) noexcept { modo_ = m; }
+
+    std::uint32_t editing_carga_id() const noexcept { return editing_carga_id_; }
+    void set_editing_carga_id(std::uint32_t cid) noexcept { editing_carga_id_ = cid; }
+
+    std::uint32_t hipotesis_id() const noexcept { return carga_.hipotesis_id; }
+    void set_hipotesis_id(std::uint32_t hid) noexcept { carga_.hipotesis_id = hid; }
+    void seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto);
+
+    model::TipoCargaLamina tipo() const noexcept { return carga_.tipo; }
+    void set_tipo(model::TipoCargaLamina t) noexcept { carga_.tipo = t; }
+
+    model::SistemaEjesCarga sistema_ejes() const noexcept { return carga_.sistema_ejes; }
+    void set_sistema_ejes(model::SistemaEjesCarga s) noexcept { carga_.sistema_ejes = s; }
+
+    double valor_kn_m2_o_kn() const noexcept { return carga_.valor_kn_m2_o_kn; }
+    void set_valor_kn_m2_o_kn(double q) noexcept { carga_.valor_kn_m2_o_kn = q; }
+
+    const core::Vec3d& direccion() const noexcept { return carga_.direccion; }
+    void set_direccion(const core::Vec3d& dir) noexcept;
+
+    double delta_temp_uniforme_c() const noexcept { return carga_.delta_temp_uniforme_c; }
+    void set_delta_temp_uniforme_c(double dt) noexcept { carga_.delta_temp_uniforme_c = dt; }
+
+    double delta_temp_gradiente_c() const noexcept { return carga_.delta_temp_gradiente_c; }
+    void set_delta_temp_gradiente_c(double dt) noexcept { carga_.delta_temp_gradiente_c = dt; }
+
+    model::CargaLamina3d& carga_mut() noexcept { return carga_; }
+    const model::CargaLamina3d& carga() const noexcept { return carga_; }
+
+    std::string current_hipotesis_label(const model::Obra& obra) const;
+    static std::string_view nombre_tipo(model::TipoCargaLamina t) noexcept;
+
+private:
+    std::vector<std::uint32_t> target_lamina_ids_;
+    ModoDialogoCarga modo_{ModoDialogoCarga::NuevaCarga};
+    std::uint32_t editing_carga_id_{0};
+    model::CargaLamina3d carga_{};
+};
+
 } // namespace cypeclon::gui
 

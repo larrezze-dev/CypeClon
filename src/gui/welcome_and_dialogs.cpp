@@ -1006,5 +1006,670 @@ bool DialogoEmpotramientoBarra::apply_to_obra(model::Obra& obra) const {
     return any_ok;
 }
 
+// ============================================================================
+// Fase 14 (A-037 / P-15.3 / T-022): Implementación de los Diálogos Modales de
+// Cargas (`DialogoCargaNudo`, `DialogoCargaBarra`, `DialogoCargaSuperficialPanyo`,
+// `DialogoCargaLamina`)
+// ============================================================================
+
+namespace {
+
+std::uint32_t resolve_default_hipotesis_id(const model::Obra& obra) noexcept {
+    const auto vis_id = obra.estructura().config_vis_cargas.hipotesis_activa_vista_id;
+    for (const auto& h : obra.estructura().hipotesis) {
+        if (h.id == vis_id) {
+            return h.id;
+        }
+    }
+    if (!obra.estructura().hipotesis.empty()) {
+        return obra.estructura().hipotesis.front().id;
+    }
+    return 1;
+}
+
+std::string format_hipotesis_label(const model::HipotesisCargaObra& h) {
+    return h.codigo + " - " + h.descripcion;
+}
+
+std::string find_hipotesis_label_by_id(const model::Obra& obra, std::uint32_t hid) {
+    for (const auto& h : obra.estructura().hipotesis) {
+        if (h.id == hid) {
+            return format_hipotesis_label(h);
+        }
+    }
+    if (!obra.estructura().hipotesis.empty()) {
+        return format_hipotesis_label(obra.estructura().hipotesis.front());
+    }
+    return "PP - Peso propio";
+}
+
+std::uint32_t match_hipotesis_by_code_or_text(
+    const model::Obra& obra,
+    std::string_view codigo_o_texto,
+    std::uint32_t current_fallback
+) noexcept {
+    if (codigo_o_texto.empty()) {
+        return current_fallback;
+    }
+    for (auto it = obra.estructura().hipotesis.rbegin(); it != obra.estructura().hipotesis.rend(); ++it) {
+        if (it->codigo == codigo_o_texto ||
+            it->descripcion == codigo_o_texto ||
+            format_hipotesis_label(*it) == codigo_o_texto) {
+            return it->id;
+        }
+    }
+    for (auto it = obra.estructura().hipotesis.rbegin(); it != obra.estructura().hipotesis.rend(); ++it) {
+        if (codigo_o_texto.find(it->codigo) != std::string_view::npos) {
+            return it->id;
+        }
+    }
+    return current_fallback;
+}
+
+} // namespace
+
+std::vector<std::string> DialogoCargaNudo::list_hipotesis_labels(const model::Obra& obra) {
+    std::vector<std::string> out;
+    for (const auto& h : obra.estructura().hipotesis) {
+        out.push_back(format_hipotesis_label(h));
+    }
+    if (out.empty()) {
+        out = {
+            "PP - Peso propio",
+            "CM - Cargas muertas",
+            "Q1 - Sobrecarga de uso",
+            "V1 - Viento",
+            "N1 - Nieve",
+            "S1 - Sismo",
+            "T1 - Temperatura"
+        };
+    }
+    return out;
+}
+
+std::string DialogoCargaNudo::current_hipotesis_label(const model::Obra& obra) const {
+    return find_hipotesis_label_by_id(obra, carga_.hipotesis_id);
+}
+
+void DialogoCargaNudo::set_modo(ModoDialogoCarga m) noexcept {
+    modo_ = m;
+    if (m == ModoDialogoCarga::DesplazamientosPrescritos) {
+        carga_.tiene_desplazamiento_prescrito = true;
+    }
+}
+
+void DialogoCargaNudo::seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto) {
+    carga_.hipotesis_id = match_hipotesis_by_code_or_text(obra, codigo_o_texto, carga_.hipotesis_id);
+}
+
+void DialogoCargaNudo::load_for_nudo(
+    const model::Obra& obra,
+    std::uint32_t nudo_id,
+    ModoDialogoCarga modo,
+    std::vector<std::uint32_t> target_ids
+) {
+    if (target_ids.empty()) {
+        target_nudo_ids_ = {nudo_id};
+    } else {
+        target_nudo_ids_ = std::move(target_ids);
+    }
+    modo_ = modo;
+    editing_carga_id_ = 0;
+
+    // Buscar si ya existe alguna carga en el nudo para cargar sus valores en Editar / CambiarHipotesis / Desplazamientos
+    const model::CargaPuntualNudo* found = nullptr;
+    for (auto it = obra.estructura().cargas_nudos.rbegin(); it != obra.estructura().cargas_nudos.rend(); ++it) {
+        if (it->nudo_id == nudo_id) {
+            found = &(*it);
+            break;
+        }
+    }
+
+    if (found && (modo != ModoDialogoCarga::NuevaCarga)) {
+        editing_carga_id_ = found->id;
+        carga_ = *found;
+    } else {
+        carga_ = model::CargaPuntualNudo{};
+        carga_.nudo_id = nudo_id;
+        carga_.hipotesis_id = resolve_default_hipotesis_id(obra);
+        carga_.fuerzas_kn = {0.0, 0.0, -10.0};
+        carga_.momentos_knm = {0.0, 0.0, 0.0};
+    }
+
+    if (modo == ModoDialogoCarga::DesplazamientosPrescritos) {
+        carga_.tiene_desplazamiento_prescrito = true;
+        if (found) {
+            editing_carga_id_ = found->id;
+        }
+    }
+}
+
+bool DialogoCargaNudo::apply_to_obra(model::Obra& obra) const {
+    if (target_nudo_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+
+    for (std::uint32_t nid : target_nudo_ids_) {
+        if (!obra.find_nudo(nid)) {
+            continue;
+        }
+        if (modo_ == ModoDialogoCarga::CambiarHipotesis) {
+            bool updated_existing = false;
+            if (editing_carga_id_ != 0 && obra.cambiar_hipotesis_carga_nudo(editing_carga_id_, carga_.hipotesis_id)) {
+                updated_existing = true;
+            } else {
+                for (const auto& cn : obra.estructura().cargas_nudos) {
+                    if (cn.nudo_id == nid) {
+                        if (obra.cambiar_hipotesis_carga_nudo(cn.id, carga_.hipotesis_id)) {
+                            updated_existing = true;
+                        }
+                    }
+                }
+            }
+            if (updated_existing) {
+                any_ok = true;
+            }
+            continue;
+        }
+
+        if ((modo_ == ModoDialogoCarga::EditarCarga ||
+             (modo_ == ModoDialogoCarga::DesplazamientosPrescritos && editing_carga_id_ != 0)) &&
+            editing_carga_id_ != 0) {
+            if (obra.editar_carga_nudo(editing_carga_id_, carga_.fuerzas_kn, carga_.momentos_knm)) {
+                obra.cambiar_hipotesis_carga_nudo(editing_carga_id_, carga_.hipotesis_id);
+                for (auto& cn : obra.estructura_mut().cargas_nudos) {
+                    if (cn.id == editing_carga_id_) {
+                        cn.tiene_desplazamiento_prescrito = carga_.tiene_desplazamiento_prescrito;
+                        cn.desp_prescrito_m = carga_.desp_prescrito_m;
+                        cn.giro_prescrito_rad = carga_.giro_prescrito_rad;
+                        break;
+                    }
+                }
+                any_ok = true;
+                continue;
+            }
+        }
+
+        const std::uint32_t new_id = obra.add_carga_puntual_nudo(
+            nid,
+            carga_.hipotesis_id,
+            carga_.fuerzas_kn,
+            carga_.momentos_knm);
+        if (new_id != 0) {
+            for (auto& cn : obra.estructura_mut().cargas_nudos) {
+                if (cn.id == new_id) {
+                    cn.tiene_desplazamiento_prescrito =
+                        carga_.tiene_desplazamiento_prescrito ||
+                        (modo_ == ModoDialogoCarga::DesplazamientosPrescritos);
+                    cn.desp_prescrito_m = carga_.desp_prescrito_m;
+                    cn.giro_prescrito_rad = carga_.giro_prescrito_rad;
+                    break;
+                }
+            }
+            if (carga_.tiene_desplazamiento_prescrito ||
+                modo_ == ModoDialogoCarga::DesplazamientosPrescritos) {
+                if (auto* n_mut = obra.find_nudo_mut(nid)) {
+                    n_mut->vinc_ext_datos.desp_prescrito_m = carga_.desp_prescrito_m;
+                    n_mut->vinc_ext_datos.giro_prescrito_rad = carga_.giro_prescrito_rad;
+                }
+            }
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+std::string DialogoCargaBarra::current_hipotesis_label(const model::Obra& obra) const {
+    return find_hipotesis_label_by_id(obra, carga_.hipotesis_id);
+}
+
+void DialogoCargaBarra::seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto) {
+    carga_.hipotesis_id = match_hipotesis_by_code_or_text(obra, codigo_o_texto, carga_.hipotesis_id);
+}
+
+void DialogoCargaBarra::set_tipo(model::TipoCargaBarra t) noexcept {
+    carga_.tipo = t;
+    if (t == model::TipoCargaBarra::Uniforme) {
+        carga_.x_ini_rel = 0.0;
+        carga_.x_fin_rel = 1.0;
+        carga_.q_fin_kn_m = carga_.q_ini_kn_m;
+    } else if (t == model::TipoCargaBarra::Puntual || t == model::TipoCargaBarra::MomentoPuntual) {
+        if (carga_.x_ini_rel <= 0.0 || carga_.x_ini_rel >= 1.0) {
+            carga_.x_ini_rel = 0.5;
+        }
+        carga_.x_fin_rel = carga_.x_ini_rel;
+    } else if (t == model::TipoCargaBarra::Triangular) {
+        carga_.q_ini_kn_m = 0.0;
+        if (std::abs(carga_.q_fin_kn_m) < 1e-9) {
+            carga_.q_fin_kn_m = 10.0;
+        }
+    }
+}
+
+void DialogoCargaBarra::set_sistema_ejes(model::SistemaEjesCarga s) noexcept {
+    carga_.sistema_ejes = s;
+    carga_.en_ejes_locales = (s == model::SistemaEjesCarga::LocalesElemento);
+}
+
+void DialogoCargaBarra::set_q_ini_kn_m(double q) noexcept {
+    carga_.q_ini_kn_m = q;
+    if (carga_.tipo == model::TipoCargaBarra::Uniforme) {
+        carga_.q_fin_kn_m = q;
+    }
+}
+
+void DialogoCargaBarra::set_x_ini_rel(double x) noexcept {
+    carga_.x_ini_rel = std::clamp(x, 0.0, 1.0);
+    if (carga_.tipo == model::TipoCargaBarra::Puntual ||
+        carga_.tipo == model::TipoCargaBarra::MomentoPuntual) {
+        carga_.x_fin_rel = carga_.x_ini_rel;
+    } else if (carga_.x_fin_rel < carga_.x_ini_rel) {
+        carga_.x_fin_rel = carga_.x_ini_rel;
+    }
+}
+
+void DialogoCargaBarra::set_x_fin_rel(double x) noexcept {
+    carga_.x_fin_rel = std::clamp(x, carga_.x_ini_rel, 1.0);
+}
+
+void DialogoCargaBarra::set_direccion(const core::Vec3d& dir) noexcept {
+    if (dir.norm_sq() > 1e-12) {
+        carga_.direccion = dir;
+    }
+}
+
+void DialogoCargaBarra::load_for_barra(
+    const model::Obra& obra,
+    std::uint32_t barra_id,
+    ModoDialogoCarga modo,
+    std::vector<std::uint32_t> target_ids
+) {
+    if (target_ids.empty()) {
+        target_barra_ids_ = {barra_id};
+    } else {
+        target_barra_ids_ = std::move(target_ids);
+    }
+    modo_ = modo;
+    editing_carga_id_ = 0;
+
+    const model::CargaLinealBarra* found = nullptr;
+    for (auto it = obra.estructura().cargas_lineales.rbegin(); it != obra.estructura().cargas_lineales.rend(); ++it) {
+        if (it->barra_id == barra_id && !it->generada_por_panyo) {
+            found = &(*it);
+            break;
+        }
+    }
+
+    if (found && (modo != ModoDialogoCarga::NuevaCarga)) {
+        editing_carga_id_ = found->id;
+        carga_ = *found;
+    } else {
+        carga_ = model::CargaLinealBarra{};
+        carga_.barra_id = barra_id;
+        carga_.hipotesis_id = resolve_default_hipotesis_id(obra);
+        carga_.tipo = model::TipoCargaBarra::Uniforme;
+        carga_.sistema_ejes = model::SistemaEjesCarga::Generales;
+        carga_.en_ejes_locales = false;
+        carga_.q_ini_kn_m = 10.0;
+        carga_.q_fin_kn_m = 10.0;
+        carga_.x_ini_rel = 0.0;
+        carga_.x_fin_rel = 1.0;
+        carga_.direccion = {0.0, 0.0, -1.0};
+    }
+}
+
+bool DialogoCargaBarra::apply_to_obra(model::Obra& obra) const {
+    if (target_barra_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+
+    for (std::uint32_t bid : target_barra_ids_) {
+        if (!obra.find_barra(bid)) {
+            continue;
+        }
+        if (modo_ == ModoDialogoCarga::CambiarHipotesis) {
+            bool updated_existing = false;
+            if (editing_carga_id_ != 0 && obra.cambiar_hipotesis_carga_barra(editing_carga_id_, carga_.hipotesis_id)) {
+                updated_existing = true;
+            } else {
+                for (const auto& cb : obra.estructura().cargas_lineales) {
+                    if (cb.barra_id == bid && !cb.generada_por_panyo) {
+                        if (obra.cambiar_hipotesis_carga_barra(cb.id, carga_.hipotesis_id)) {
+                            updated_existing = true;
+                        }
+                    }
+                }
+            }
+            if (updated_existing) {
+                any_ok = true;
+            }
+            continue;
+        }
+
+        model::CargaLinealBarra copy = carga_;
+        copy.barra_id = bid;
+        copy.en_ejes_locales = (copy.sistema_ejes == model::SistemaEjesCarga::LocalesElemento);
+        if (copy.tipo == model::TipoCargaBarra::Uniforme) {
+            copy.q_fin_kn_m = copy.q_ini_kn_m;
+            copy.x_ini_rel = 0.0;
+            copy.x_fin_rel = 1.0;
+        } else if (copy.tipo == model::TipoCargaBarra::Puntual ||
+                   copy.tipo == model::TipoCargaBarra::MomentoPuntual) {
+            copy.x_fin_rel = copy.x_ini_rel;
+        }
+
+        if (modo_ == ModoDialogoCarga::EditarCarga && editing_carga_id_ != 0) {
+            bool found_existing = false;
+            for (auto& cb : obra.estructura_mut().cargas_lineales) {
+                if (cb.id == editing_carga_id_) {
+                    copy.id = editing_carga_id_;
+                    cb = copy;
+                    found_existing = true;
+                    break;
+                }
+            }
+            if (found_existing) {
+                any_ok = true;
+                continue;
+            }
+        }
+
+        if (obra.add_carga_especial_barra(copy) != 0) {
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+std::string_view DialogoCargaBarra::nombre_tipo(model::TipoCargaBarra t) noexcept {
+    switch (t) {
+        case model::TipoCargaBarra::Uniforme:              return "Uniforme continua (q)";
+        case model::TipoCargaBarra::Puntual:               return "Puntual (P en x_rel)";
+        case model::TipoCargaBarra::Trapezoidal:           return "Trapezoidal (q_ini -> q_fin)";
+        case model::TipoCargaBarra::Triangular:            return "Triangular (0 -> q_fin)";
+        case model::TipoCargaBarra::MomentoPuntual:        return "Momento puntual (M en x_rel)";
+        case model::TipoCargaBarra::IncrementoTemperatura: return "Incremento de temperatura (dT)";
+        case model::TipoCargaBarra::Pretensado:            return "Pretensado (Np, ep)";
+    }
+    return "Uniforme continua (q)";
+}
+
+std::string_view DialogoCargaBarra::nombre_sistema_ejes(model::SistemaEjesCarga s) noexcept {
+    switch (s) {
+        case model::SistemaEjesCarga::Generales:        return "Ejes generales (X, Y, Z)";
+        case model::SistemaEjesCarga::LocalesElemento:  return "Ejes locales del elemento (x, y, z)";
+        case model::SistemaEjesCarga::ProyeccionPlanta: return "Proyección horizontal / planta";
+    }
+    return "Ejes generales (X, Y, Z)";
+}
+
+std::string DialogoCargaSuperficialPanyo::current_hipotesis_label(const model::Obra& obra) const {
+    return find_hipotesis_label_by_id(obra, carga_.hipotesis_id);
+}
+
+void DialogoCargaSuperficialPanyo::seleccionar_hipotesis_por_codigo(
+    const model::Obra& obra,
+    std::string_view codigo_o_texto
+) {
+    carga_.hipotesis_id = match_hipotesis_by_code_or_text(obra, codigo_o_texto, carga_.hipotesis_id);
+}
+
+void DialogoCargaSuperficialPanyo::set_direccion(const core::Vec3d& dir) noexcept {
+    if (dir.norm_sq() > 1e-12) {
+        carga_.direccion = dir;
+    }
+}
+
+void DialogoCargaSuperficialPanyo::load_for_panyo(
+    const model::Obra& obra,
+    std::uint32_t panyo_id,
+    ModoDialogoCarga modo,
+    std::vector<std::uint32_t> target_ids
+) {
+    if (target_ids.empty()) {
+        target_panyo_ids_ = {panyo_id};
+    } else {
+        target_panyo_ids_ = std::move(target_ids);
+    }
+    modo_ = modo;
+    editing_carga_id_ = 0;
+
+    const model::CargaSuperficialPanyo* found = nullptr;
+    for (auto it = obra.estructura().cargas_superficiales.rbegin();
+         it != obra.estructura().cargas_superficiales.rend();
+         ++it) {
+        if (it->panyo_id == panyo_id) {
+            found = &(*it);
+            break;
+        }
+    }
+
+    if (found && (modo != ModoDialogoCarga::NuevaCarga)) {
+        editing_carga_id_ = found->id;
+        carga_ = *found;
+    } else {
+        carga_ = model::CargaSuperficialPanyo{};
+        carga_.panyo_id = panyo_id;
+        carga_.hipotesis_id = resolve_default_hipotesis_id(obra);
+        carga_.valor_kn_m2 = 2.0;
+        carga_.direccion = {0.0, 0.0, -1.0};
+        carga_.en_ejes_locales_panyo = false;
+        carga_.ambito = model::AmbitoCargaSuperficial::TodoElPanyo;
+        carga_.es_variable = false;
+        carga_.valor_q2_kn_m2 = 2.0;
+        carga_.valor_q3_kn_m2 = 2.0;
+    }
+}
+
+bool DialogoCargaSuperficialPanyo::apply_to_obra(model::Obra& obra) const {
+    if (target_panyo_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+
+    for (std::uint32_t pid : target_panyo_ids_) {
+        if (!obra.find_panyo(pid)) {
+            continue;
+        }
+        if (modo_ == ModoDialogoCarga::CambiarHipotesis) {
+            bool updated_existing = false;
+            if (editing_carga_id_ != 0 &&
+                obra.cambiar_hipotesis_carga_superficial_panyo(editing_carga_id_, carga_.hipotesis_id)) {
+                updated_existing = true;
+            } else {
+                for (const auto& cs : obra.estructura().cargas_superficiales) {
+                    if (cs.panyo_id == pid) {
+                        if (obra.cambiar_hipotesis_carga_superficial_panyo(cs.id, carga_.hipotesis_id)) {
+                            updated_existing = true;
+                        }
+                    }
+                }
+            }
+            if (updated_existing) {
+                any_ok = true;
+            }
+            continue;
+        }
+
+        if (modo_ == ModoDialogoCarga::EditarCarga && editing_carga_id_ != 0) {
+            bool found_existing = false;
+            for (auto& cs : obra.estructura_mut().cargas_superficiales) {
+                if (cs.id == editing_carga_id_) {
+                    model::CargaSuperficialPanyo copy = carga_;
+                    copy.id = editing_carga_id_;
+                    copy.panyo_id = pid;
+                    cs = copy;
+                    found_existing = true;
+                    break;
+                }
+            }
+            if (found_existing) {
+                any_ok = true;
+                continue;
+            }
+        }
+
+        const std::uint32_t new_id = obra.add_carga_superficial_panyo(
+            pid,
+            carga_.hipotesis_id,
+            carga_.valor_kn_m2,
+            carga_.direccion,
+            carga_.en_ejes_locales_panyo,
+            carga_.descripcion_zona);
+        if (new_id != 0) {
+            for (auto& cs : obra.estructura_mut().cargas_superficiales) {
+                if (cs.id == new_id) {
+                    cs.ambito = carga_.ambito;
+                    cs.es_variable = carga_.es_variable;
+                    cs.valor_q2_kn_m2 = carga_.valor_q2_kn_m2;
+                    cs.valor_q3_kn_m2 = carga_.valor_q3_kn_m2;
+                    cs.poligono_zona = carga_.poligono_zona;
+                    break;
+                }
+            }
+            any_ok = true;
+        }
+    }
+
+    if (any_ok) {
+        obra.actualizar_reparto_cargas_panyos_a_barras();
+    }
+    return any_ok;
+}
+
+std::string_view DialogoCargaSuperficialPanyo::nombre_ambito(model::AmbitoCargaSuperficial amb) noexcept {
+    switch (amb) {
+        case model::AmbitoCargaSuperficial::TodoElPanyo:     return "Todo el paño";
+        case model::AmbitoCargaSuperficial::FranjaTodoX:     return "Banda rectangular (Franja X)";
+        case model::AmbitoCargaSuperficial::FranjaTodoY:     return "Banda rectangular (Franja Y)";
+        case model::AmbitoCargaSuperficial::PoligonalEnZona: return "Sub-polígono interior";
+    }
+    return "Todo el paño";
+}
+
+std::string DialogoCargaLamina::current_hipotesis_label(const model::Obra& obra) const {
+    return find_hipotesis_label_by_id(obra, carga_.hipotesis_id);
+}
+
+void DialogoCargaLamina::seleccionar_hipotesis_por_codigo(
+    const model::Obra& obra,
+    std::string_view codigo_o_texto
+) {
+    carga_.hipotesis_id = match_hipotesis_by_code_or_text(obra, codigo_o_texto, carga_.hipotesis_id);
+}
+
+void DialogoCargaLamina::set_direccion(const core::Vec3d& dir) noexcept {
+    if (dir.norm_sq() > 1e-12) {
+        carga_.direccion = dir;
+    }
+}
+
+void DialogoCargaLamina::load_for_lamina(
+    const model::Obra& obra,
+    std::uint32_t lamina_id,
+    ModoDialogoCarga modo,
+    std::vector<std::uint32_t> target_ids
+) {
+    if (target_ids.empty()) {
+        target_lamina_ids_ = {lamina_id};
+    } else {
+        target_lamina_ids_ = std::move(target_ids);
+    }
+    modo_ = modo;
+    editing_carga_id_ = 0;
+
+    const model::CargaLamina3d* found = nullptr;
+    for (auto it = obra.estructura().cargas_laminas.rbegin();
+         it != obra.estructura().cargas_laminas.rend();
+         ++it) {
+        if (it->lamina_id == lamina_id) {
+            found = &(*it);
+            break;
+        }
+    }
+
+    if (found && (modo != ModoDialogoCarga::NuevaCarga)) {
+        editing_carga_id_ = found->id;
+        carga_ = *found;
+    } else {
+        carga_ = model::CargaLamina3d{};
+        carga_.lamina_id = lamina_id;
+        carga_.hipotesis_id = resolve_default_hipotesis_id(obra);
+        carga_.tipo = model::TipoCargaLamina::SuperficialUniforme;
+        carga_.sistema_ejes = model::SistemaEjesCarga::Generales;
+        carga_.valor_kn_m2_o_kn = 3.0;
+        carga_.direccion = {0.0, 0.0, -1.0};
+    }
+}
+
+bool DialogoCargaLamina::apply_to_obra(model::Obra& obra) const {
+    if (target_lamina_ids_.empty()) {
+        return false;
+    }
+    bool any_ok = false;
+
+    for (std::uint32_t lid : target_lamina_ids_) {
+        if (!obra.find_lamina(lid)) {
+            continue;
+        }
+        if (modo_ == ModoDialogoCarga::CambiarHipotesis) {
+            bool updated_existing = false;
+            if (editing_carga_id_ != 0 &&
+                obra.cambiar_hipotesis_carga_lamina(editing_carga_id_, carga_.hipotesis_id)) {
+                updated_existing = true;
+            } else {
+                for (const auto& cl : obra.estructura().cargas_laminas) {
+                    if (cl.lamina_id == lid) {
+                        if (obra.cambiar_hipotesis_carga_lamina(cl.id, carga_.hipotesis_id)) {
+                            updated_existing = true;
+                        }
+                    }
+                }
+            }
+            if (updated_existing) {
+                any_ok = true;
+            }
+            continue;
+        }
+
+        model::CargaLamina3d copy = carga_;
+        copy.lamina_id = lid;
+
+        if (modo_ == ModoDialogoCarga::EditarCarga && editing_carga_id_ != 0) {
+            bool found_existing = false;
+            for (auto& cl : obra.estructura_mut().cargas_laminas) {
+                if (cl.id == editing_carga_id_) {
+                    copy.id = editing_carga_id_;
+                    cl = copy;
+                    found_existing = true;
+                    break;
+                }
+            }
+            if (found_existing) {
+                any_ok = true;
+                continue;
+            }
+        }
+
+        if (obra.add_carga_lamina(copy) != 0) {
+            any_ok = true;
+        }
+    }
+    return any_ok;
+}
+
+std::string_view DialogoCargaLamina::nombre_tipo(model::TipoCargaLamina t) noexcept {
+    switch (t) {
+        case model::TipoCargaLamina::SuperficialUniforme:    return "Superficial uniforme (kN/m²)";
+        case model::TipoCargaLamina::SuperficialSubpoligono: return "Superficial en sub-polígono (kN/m²)";
+        case model::TipoCargaLamina::PuntualEnLamina:        return "Carga puntual en lámina (kN)";
+        case model::TipoCargaLamina::LinealEnArista:         return "Carga lineal en arista (kN/m)";
+        case model::TipoCargaLamina::TermicaLamina:          return "Térmica uniforme y gradiente (°C)";
+    }
+    return "Superficial uniforme (kN/m²)";
+}
+
 } // namespace cypeclon::gui
 

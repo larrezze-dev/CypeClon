@@ -222,7 +222,9 @@ enum class AmbitoCargaSuperficial : std::uint8_t {
     TodoElPanyo = 0,      ///< `p3dcarsup_append_uniforme_en_todo_el_panyo`
     FranjaTodoX = 1,      ///< `p3dcarsup_append_uniforme_en_todo_x_de_panyo`
     FranjaTodoY = 2,      ///< `p3dcarsup_append_uniforme_en_todo_y_de_panyo`
-    PoligonalEnZona = 3   ///< `p3dcarsup_append_poligonal_uniforme` / `p3dcarsup_append_poligonal_variable`
+    PoligonalEnZona = 3,  ///< `p3dcarsup_append_poligonal_uniforme` / `p3dcarsup_append_poligonal_variable`
+    BandaRectangular = FranjaTodoX,
+    SubPoligonoInterior = PoligonalEnZona
 };
 
 /**
@@ -256,7 +258,9 @@ enum class TipoCargaBarra : std::uint8_t {
 enum class SistemaEjesCarga : std::uint8_t {
     Generales = 0,
     LocalesElemento = 1,
-    ProyeccionPlanta = 2
+    ProyeccionPlanta = 2,
+    Locales = LocalesElemento,
+    ProyeccionHorizontal = ProyeccionPlanta
 };
 
 enum class TipoCargaLamina : std::uint8_t {
@@ -264,7 +268,9 @@ enum class TipoCargaLamina : std::uint8_t {
     SuperficialSubpoligono = 1, ///< Carga superficial acotada a un sub-polígono interior
     PuntualEnLamina = 2,        ///< `cm3dmalla_append_carga_puntual_a_lamina`
     LinealEnArista = 3,         ///< Carga lineal sobre una arista de la lámina
-    TermicaLamina = 4           ///< Incremento uniforme y gradiente térmico en el espesor de la lámina
+    TermicaLamina = 4,          ///< Incremento uniforme y gradiente térmico en el espesor de la lámina
+    SuperficialSubPoligono = SuperficialSubpoligono,
+    TermicaUniformeYGradiente = TermicaLamina
 };
 
 /**

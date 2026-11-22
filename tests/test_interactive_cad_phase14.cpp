@@ -344,4 +344,212 @@ void run_interactive_cad_phase14_tests() {
     TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->empotramiento.emp_xz_fin - 0.00) < 1e-6);
     TEST_P14_ASSERT(app.obra().find_barra(viga_id)->empotramiento.usar_rigidez_rotacional_ini);
     TEST_P14_ASSERT(std::abs(app.obra().find_barra(viga_id)->empotramiento.k_rot_xz_ini_knm_rad - 18500.0) < 1e-6);
+
+    // 7. Fase 14 (A-037 / P-15.3 / T-022): Diálogos Modales Interactivos de Cargas en Nudos, Barras, Paños y Láminas
+    // Asegurar hipótesis adicionales Q1, V1, N1, T1 además de PP en la obra
+    const std::uint32_t hip_q_id = app.obra_mut().add_hipotesis_carga("Q1", "Sobrecarga de uso", 2);
+    const std::uint32_t hip_v_id = app.obra_mut().add_hipotesis_carga("V1", "Viento", 3);
+    const std::uint32_t hip_t_id = app.obra_mut().add_hipotesis_carga("T1", "Temperatura", 6);
+    TEST_P14_ASSERT(!gui::DialogoCargaNudo::list_hipotesis_labels(app.obra()).empty());
+
+    // 7.1 Cargas en Nudos: Carga_nudo_nueva_carga, Carga_nudo_editar_carga, Carga_nudo_desp_y_giros_prescritos,
+    //     Editar_hipotesis_carga_nudo y Carga_nudo_borrar_carga
+    TEST_P14_ASSERT(app.execute_command("Carga_nudo_nueva_carga"));
+    TEST_P14_ASSERT(app.active_receptor_id() == "Carga_nudo_nueva_carga");
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0")); // Nudo superior izquierdo
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaNudo);
+    app.dlg_carga_nudo().seleccionar_hipotesis_por_codigo(app.obra(), "Q1");
+    app.dlg_carga_nudo().set_fuerzas_kn({12.5, -4.0, -35.0});
+    app.dlg_carga_nudo().set_momentos_knm({0.0, 18.0, 0.0});
+    TEST_P14_ASSERT(app.confirm_carga_nudo_dialog());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+    TEST_P14_ASSERT(app.obra().estructura().cargas_nudos.size() == 1);
+    TEST_P14_ASSERT(app.obra().estructura().cargas_nudos.front().hipotesis_id == hip_q_id);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_nudos.front().fuerzas_kn.z + 35.0) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_nudos.front().momentos_knm.y - 18.0) < 1e-6);
+
+    // Editar carga en nudo (Carga_nudo_editar_carga)
+    TEST_P14_ASSERT(app.execute_command("Carga_nudo_editar_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaNudo);
+    app.dlg_carga_nudo().set_fuerzas_kn({15.0, -4.0, -48.0});
+    TEST_P14_ASSERT(app.confirm_carga_nudo_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_nudos.size() == 1);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_nudos.front().fuerzas_kn.z + 48.0) < 1e-6);
+
+    // Desplazamientos y giros prescritos por hipótesis (Carga_nudo_desp_y_giros_prescritos)
+    TEST_P14_ASSERT(app.execute_command("Carga_nudo_desp_y_giros_prescritos"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaNudo);
+    TEST_P14_ASSERT(app.dlg_carga_nudo().tiene_desplazamiento_prescrito());
+    app.dlg_carga_nudo().set_desp_prescrito_m({0.012, 0.0, -0.008});
+    app.dlg_carga_nudo().set_giro_prescrito_rad({0.0, 0.0025, 0.0});
+    TEST_P14_ASSERT(app.confirm_carga_nudo_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_nudos.front().tiene_desplazamiento_prescrito);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_nudos.front().desp_prescrito_m.x - 0.012) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_nudos.front().giro_prescrito_rad.y - 0.0025) < 1e-6);
+
+    // Cambiar hipótesis de carga en nudo (Editar_hipotesis_carga_nudo)
+    TEST_P14_ASSERT(app.execute_command("Editar_hipotesis_carga_nudo"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaNudo);
+    app.dlg_carga_nudo().set_hipotesis_id(hip_v_id);
+    TEST_P14_ASSERT(app.confirm_carga_nudo_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_nudos.front().hipotesis_id == hip_v_id);
+
+    // Borrar carga en nudo (Carga_nudo_borrar_carga)
+    TEST_P14_ASSERT(app.execute_command("Carga_nudo_borrar_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.obra().estructura().cargas_nudos.empty());
+
+    // 7.2 Cargas en Barras: Carga_barra_nueva_carga, Carga_barra_editar_carga, Editar_hipotesis_cargas_barras,
+    //     Carga_barra_activar_desactiva_pp y Carga_barra_borrar_carga
+    TEST_P14_ASSERT(app.execute_command("Carga_barra_nueva_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0")); // Viga dintel
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaBarra);
+    app.dlg_carga_barra().set_hipotesis_id(hip_q_id);
+    app.dlg_carga_barra().set_tipo(model::TipoCargaBarra::Trapezoidal);
+    app.dlg_carga_barra().set_q_ini_kn_m(12.0);
+    app.dlg_carga_barra().set_q_fin_kn_m(24.0);
+    app.dlg_carga_barra().set_x_ini_rel(0.10);
+    app.dlg_carga_barra().set_x_fin_rel(0.90);
+    app.dlg_carga_barra().set_sistema_ejes(model::SistemaEjesCarga::ProyeccionHorizontal);
+    app.dlg_carga_barra().set_direccion({0.0, 0.0, -1.0});
+    app.dlg_carga_barra().set_delta_temp_uniforme_c(25.0);
+    app.dlg_carga_barra().set_delta_temp_gradiente_c(10.0);
+    app.dlg_carga_barra().set_axil_pretensado_kn(150.0);
+    app.dlg_carga_barra().set_excentricidad_pretensado_m(0.08);
+    TEST_P14_ASSERT(app.confirm_carga_barra_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.size() == 1);
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.front().tipo == model::TipoCargaBarra::Trapezoidal);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_lineales.front().q_fin_kn_m - 24.0) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_lineales.front().axil_pretensado_kn - 150.0) < 1e-6);
+
+    // Editar carga en barra (Carga_barra_editar_carga) y cambiar hipótesis (Editar_hipotesis_cargas_barras)
+    TEST_P14_ASSERT(app.execute_command("Carga_barra_editar_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaBarra);
+    app.dlg_carga_barra().set_tipo(model::TipoCargaBarra::Puntual);
+    app.dlg_carga_barra().set_q_ini_kn_m(40.0);
+    app.dlg_carga_barra().set_x_ini_rel(0.50);
+    TEST_P14_ASSERT(app.confirm_carga_barra_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.size() == 1);
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.front().tipo == model::TipoCargaBarra::Puntual);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_lineales.front().q_ini_kn_m - 40.0) < 1e-6);
+
+    TEST_P14_ASSERT(app.execute_command("Editar_hipotesis_cargas_barras"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaBarra);
+    app.dlg_carga_barra().set_hipotesis_id(hip_t_id);
+    TEST_P14_ASSERT(app.confirm_carga_barra_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.front().hipotesis_id == hip_t_id);
+
+    // Conmutar peso propio de la barra (Carga_barra_activar_desactiva_pp) y borrar carga (Carga_barra_borrar_carga)
+    TEST_P14_ASSERT(app.obra().find_barra(viga_id)->incluir_peso_propio);
+    TEST_P14_ASSERT(app.execute_command("Carga_barra_activar_desactiva_pp"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(!app.obra().find_barra(viga_id)->incluir_peso_propio);
+
+    TEST_P14_ASSERT(app.execute_command("Carga_barra_borrar_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.empty());
+
+    // 7.3 Cargas Superficiales en Paños: crear paño + segunda viga portante para verificar reparto automático a barras
+    TEST_P14_ASSERT(app.execute_command("Barra_Nueva"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 5.0, 4.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("6.0, 5.0, 4.0"));
+    TEST_P14_ASSERT(app.handle_viewport_right_click());
+
+    TEST_P14_ASSERT(app.execute_command("Panyo_Nuevo"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("6.0, 0.0, 4.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("6.0, 5.0, 4.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 5.0, 4.0"));
+    TEST_P14_ASSERT(app.handle_viewport_right_click());
+    TEST_P14_ASSERT(app.obra().estructura().panyos.size() == 1);
+    const std::uint32_t panyo_id = app.obra().estructura().panyos.front().id;
+    app.obra_mut().set_direccion_reparto_panyo(panyo_id, {0.0, 1.0, 0.0});
+
+    // Introducir carga superficial en paño (nueva_superficie_carga) -> recalcula reparto a barras portantes
+    TEST_P14_ASSERT(app.execute_command("nueva_superficie_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaSuperficialPanyo);
+    app.dlg_carga_superficial_panyo().set_hipotesis_id(hip_q_id);
+    app.dlg_carga_superficial_panyo().set_valor_kn_m2(3.50);
+    app.dlg_carga_superficial_panyo().set_ambito(model::AmbitoCargaSuperficial::SubPoligonoInterior);
+    app.dlg_carga_superficial_panyo().set_es_variable(true);
+    app.dlg_carga_superficial_panyo().set_valor_q2_kn_m2(4.00);
+    app.dlg_carga_superficial_panyo().set_valor_q3_kn_m2(4.50);
+    TEST_P14_ASSERT(app.confirm_carga_superficial_panyo_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_superficiales.size() == 1);
+    TEST_P14_ASSERT(!app.obra().estructura().cargas_lineales.empty()); // Cargas lineales repartidas a las barras del paño
+
+    // Editar carga superficial (editar_superficie_carga) y cambiar hipótesis (Editar_hipotesis_superficie_carga)
+    TEST_P14_ASSERT(app.execute_command("editar_superficie_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 4.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaSuperficialPanyo);
+    app.dlg_carga_superficial_panyo().set_valor_kn_m2(5.00);
+    app.dlg_carga_superficial_panyo().set_ambito(model::AmbitoCargaSuperficial::BandaRectangular);
+    TEST_P14_ASSERT(app.confirm_carga_superficial_panyo_dialog());
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_superficiales.front().valor_kn_m2 - 5.00) < 1e-6);
+
+    TEST_P14_ASSERT(app.execute_command("Editar_hipotesis_superficie_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 4.0"));
+    app.dlg_carga_superficial_panyo().set_hipotesis_id(hip_v_id);
+    TEST_P14_ASSERT(app.confirm_carga_superficial_panyo_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_superficiales.front().hipotesis_id == hip_v_id);
+
+    // Borrar carga superficial del paño (borrar_superficie_carga) -> limpia también las cargas repartidas
+    TEST_P14_ASSERT(app.execute_command("borrar_superficie_carga"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 4.0"));
+    TEST_P14_ASSERT(app.obra().estructura().cargas_superficiales.empty());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_lineales.empty());
+
+    // 7.4 Cargas en Láminas: nueva_carga_lamina, editar_carga_lamina, editar_hipotesis_cargas_laminas,
+    //     activar_desactiva_pp_lamina y borrar_cargas_laminas
+    TEST_P14_ASSERT(app.execute_command("Lamina_Nueva"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 0.0, 0.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("6.0, 0.0, 0.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("6.0, 5.0, 0.0"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("0.0, 5.0, 0.0"));
+    TEST_P14_ASSERT(app.handle_viewport_right_click());
+    TEST_P14_ASSERT(app.obra().estructura().laminas.size() == 1);
+    const std::uint32_t lamina_id = app.obra().estructura().laminas.front().id;
+
+    TEST_P14_ASSERT(app.execute_command("nueva_carga_lamina"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 0.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaLamina);
+    app.dlg_carga_lamina().set_hipotesis_id(hip_q_id);
+    app.dlg_carga_lamina().set_tipo(model::TipoCargaLamina::SuperficialSubPoligono);
+    app.dlg_carga_lamina().set_valor_kn_m2_o_kn(6.25);
+    app.dlg_carga_lamina().set_sistema_ejes(model::SistemaEjesCarga::Locales);
+    app.dlg_carga_lamina().set_delta_temp_uniforme_c(18.0);
+    app.dlg_carga_lamina().set_delta_temp_gradiente_c(8.0);
+    TEST_P14_ASSERT(app.confirm_carga_lamina_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_laminas.size() == 1);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_laminas.front().valor_kn_m2_o_kn - 6.25) < 1e-6);
+
+    TEST_P14_ASSERT(app.execute_command("editar_carga_lamina"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 0.0"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaLamina);
+    app.dlg_carga_lamina().set_tipo(model::TipoCargaLamina::TermicaUniformeYGradiente);
+    app.dlg_carga_lamina().set_delta_temp_uniforme_c(32.0);
+    TEST_P14_ASSERT(app.confirm_carga_lamina_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_laminas.size() == 1);
+    TEST_P14_ASSERT(std::abs(app.obra().estructura().cargas_laminas.front().delta_temp_uniforme_c - 32.0) < 1e-6);
+
+    TEST_P14_ASSERT(app.execute_command("editar_hipotesis_cargas_laminas"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 0.0"));
+    app.dlg_carga_lamina().set_hipotesis_id(hip_t_id);
+    TEST_P14_ASSERT(app.confirm_carga_lamina_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().cargas_laminas.front().hipotesis_id == hip_t_id);
+
+    TEST_P14_ASSERT(app.obra().find_lamina(lamina_id)->incluir_peso_propio);
+    TEST_P14_ASSERT(app.execute_command("activar_desactiva_pp_lamina"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 0.0"));
+    TEST_P14_ASSERT(!app.obra().find_lamina(lamina_id)->incluir_peso_propio);
+
+    TEST_P14_ASSERT(app.execute_command("borrar_cargas_laminas"));
+    TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 0.0"));
+    TEST_P14_ASSERT(app.obra().estructura().cargas_laminas.empty());
 }
