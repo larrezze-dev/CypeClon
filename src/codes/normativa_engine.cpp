@@ -888,7 +888,8 @@ double PorticoGeneratorEngine::calcular_carga_nieve_faldon_kn_m2(
 ) noexcept {
     if (!cfg.con_sobrecarga_nieve) return 0.0;
     const double mu1 = coeficiente_forma_nieve_mu1(angulo_faldon_deg);
-    return mu1 * cfg.carga_nieve_horizontal_sk_kn_m2;
+    const double ce = std::max(0.1, cfg.coef_exposicion_nieve_ce);
+    return mu1 * ce * cfg.carga_nieve_horizontal_sk_kn_m2;
 }
 
 ResultadoDimensionamientoCorreas PorticoGeneratorEngine::dimensionar_correas_cubierta(
@@ -914,8 +915,15 @@ ResultadoDimensionamientoCorreas PorticoGeneratorEngine::dimensionar_correas_cub
     const double q_uso = cfg.sobrecarga_cubierta_kn_m2 * res.separacion_m;
     const double q_var = std::max(q_nieve, q_uso);
 
-    const double q_elu = 1.35 * q_perm + 1.50 * q_var; // kN/m
-    const double q_els = q_perm + q_var;               // kN/m
+    double factor_fijacion = 1.0;
+    if (cfg.correas.tipo_fijacion == TipoFijacionCorrea::FijacionGancho) {
+        factor_fijacion = 1.15;
+    } else if (cfg.correas.tipo_fijacion == TipoFijacionCorrea::SinFijacion) {
+        factor_fijacion = 1.30;
+    }
+
+    const double q_elu = (1.35 * q_perm + 1.50 * q_var) * factor_fijacion; // kN/m
+    const double q_els = q_perm + q_var;                                   // kN/m
 
     // Coeficientes de momento y flecha según número de vanos continuos
     double coef_m = 1.0 / 8.0;
@@ -936,29 +944,48 @@ ResultadoDimensionamientoCorreas PorticoGeneratorEngine::dimensionar_correas_cub
     const double e_mpa = acero ? acero->e_mpa : 210000.0;
 
     struct SerieCorreaCandidata {
+        const char* familia;
         const char* nombre;
         double wy_cm3;
         double iy_cm4;
         double peso_kg_m;
     };
 
-    static constexpr SerieCorreaCandidata kCandidatasZF[] = {
-        {"ZF-140x2.0", 21.8, 152.6, 4.45},
-        {"ZF-160x2.0", 27.5, 220.0, 4.95},
-        {"ZF-180x2.0", 33.8, 304.2, 5.45},
-        {"ZF-200x2.0", 40.8, 408.0, 5.96},
-        {"ZF-200x2.5", 50.2, 502.0, 7.42},
-        {"ZF-225x2.5", 62.1, 698.6, 8.15},
-        {"ZF-250x2.5", 75.4, 942.5, 8.95},
-        {"ZF-250x3.0", 89.6, 1120.0, 10.70},
-        {"ZF-300x3.0", 124.5, 1867.5, 12.60},
-        {"IPE 140", 77.3, 541.2, 12.90},
-        {"IPE 160", 109.0, 869.3, 15.80},
-        {"IPE 180", 146.0, 1317.0, 18.80}
+    static constexpr SerieCorreaCandidata kCandidatas[] = {
+        {"ZF", "ZF-140x2.0", 21.8, 152.6, 4.45},
+        {"ZF", "ZF-160x2.0", 27.5, 220.0, 4.95},
+        {"ZF", "ZF-180x2.0", 33.8, 304.2, 5.45},
+        {"ZF", "ZF-200x2.0", 40.8, 408.0, 5.96},
+        {"ZF", "ZF-200x2.5", 50.2, 502.0, 7.42},
+        {"ZF", "ZF-225x2.5", 62.1, 698.6, 8.15},
+        {"ZF", "ZF-250x2.5", 75.4, 942.5, 8.95},
+        {"ZF", "ZF-250x3.0", 89.6, 1120.0, 10.70},
+        {"ZF", "ZF-300x3.0", 124.5, 1867.5, 12.60},
+        {"CF", "CF-140x2.0", 21.0, 147.0, 4.40},
+        {"CF", "CF-160x2.0", 26.8, 214.4, 4.90},
+        {"CF", "CF-180x2.0", 33.0, 297.0, 5.40},
+        {"CF", "CF-200x2.0", 39.8, 398.0, 5.90},
+        {"CF", "CF-200x2.5", 49.0, 490.0, 7.35},
+        {"CF", "CF-225x2.5", 60.8, 684.0, 8.10},
+        {"CF", "CF-250x2.5", 73.8, 922.5, 8.90},
+        {"CF", "CF-250x3.0", 87.5, 1093.8, 10.60},
+        {"CF", "CF-300x3.0", 121.0, 1815.0, 12.50},
+        {"IPE", "IPE 100", 34.2, 171.0, 8.10},
+        {"IPE", "IPE 120", 53.0, 317.8, 10.40},
+        {"IPE", "IPE 140", 77.3, 541.2, 12.90},
+        {"IPE", "IPE 160", 109.0, 869.3, 15.80},
+        {"IPE", "IPE 180", 146.0, 1317.0, 18.80},
+        {"IPE", "IPE 200", 194.0, 1943.0, 22.40},
+        {"IPE", "IPE 220", 252.0, 2772.0, 26.20}
     };
 
-    const SerieCorreaCandidata* elegida = &kCandidatasZF[4];
-    for (const auto& cand : kCandidatasZF) {
+    const std::string fam = (cfg.correas.familia_perfil == "CF" || cfg.correas.familia_perfil == "IPE")
+                                ? cfg.correas.familia_perfil
+                                : std::string("ZF");
+
+    const SerieCorreaCandidata* elegida = &kCandidatas[4];
+    for (const auto& cand : kCandidatas) {
+        if (fam != cand.familia) continue;
         const double m_rd_knm = (cand.wy_cm3 * 1e-3 * fy_mpa) / 1.05;
         const double ratio_m = (m_rd_knm > 1e-9) ? (m_ed_knm / m_rd_knm) * 100.0 : 100.0;
 

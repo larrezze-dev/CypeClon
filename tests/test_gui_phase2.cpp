@@ -174,6 +174,8 @@ void run_gui_phase2_tests() {
     TEST_ASSERT(!app.wizard_nueva_obra().preview_wireframe_3d().empty());
     app.wizard_nueva_obra().set_modo_seleccionado(ModoCreacionNuevaObra::GeneradorPorticos);
     TEST_ASSERT(app.confirm_asistente_nueva_obra());
+    TEST_ASSERT(app.active_modal_dialog() == ActiveModalDialog::GeneradorPorticos);
+    TEST_ASSERT(app.confirm_generador_porticos_dialog());
     TEST_ASSERT(app.obra().estructura().nudos.size() >= 5);
     TEST_ASSERT(app.obra().estructura().barras.size() >= 4);
 

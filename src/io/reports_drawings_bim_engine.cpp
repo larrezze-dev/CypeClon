@@ -998,6 +998,139 @@ ResultadoImportacionCad ReportsDrawingsBimEngine::import_geometry_from_text(
     return res;
 }
 
+ResultadoImportacionCad ReportsDrawingsBimEngine::import_geometry_from_ifc(
+    model::Obra& obra,
+    std::string_view ifc_content,
+    std::string_view default_profile,
+    std::string_view default_material,
+    double merge_tolerance_m) {
+    // Equivalente a bimifc.dll / bimcenter.dll: parser STEP ISO-10303-21 de IFCCARTESIANPOINT, IFCCOLUMN, IFCBEAM e IFCMEMBER
+    ResultadoImportacionCad res;
+    std::map<std::uint32_t, core::Vec3d> cartesian_points;
+    const auto lines = core::StringUtils::split(ifc_content, '\n', true);
+
+    for (const auto& raw : lines) {
+        const std::string line = core::StringUtils::trim(raw);
+        if (line.empty() || line[0] != '#') continue;
+        const auto eq_pos = line.find('=');
+        if (eq_pos == std::string::npos || eq_pos <= 1) continue;
+
+        std::uint32_t step_id = 0;
+        try {
+            step_id = static_cast<std::uint32_t>(std::stoul(line.substr(1, eq_pos - 1)));
+        } catch (...) {
+            continue;
+        }
+        const std::string rhs = core::StringUtils::to_upper(line.substr(eq_pos + 1));
+        if (rhs.find("IFCCARTESIANPOINT") == 0) {
+            const auto lp = line.find("((");
+            const auto rp = line.find("))", lp == std::string::npos ? 0 : lp);
+            if (lp != std::string::npos && rp != std::string::npos && rp > lp + 2) {
+                const auto coords = core::StringUtils::split(line.substr(lp + 2, rp - (lp + 2)), ',', true);
+                if (coords.size() >= 2) {
+                    core::Vec3d pt{0.0, 0.0, 0.0};
+                    try {
+                        pt.x = std::stod(core::StringUtils::trim(coords[0]));
+                        pt.y = std::stod(core::StringUtils::trim(coords[1]));
+                        if (coords.size() >= 3) {
+                            pt.z = std::stod(core::StringUtils::trim(coords[2]));
+                        }
+                        cartesian_points[step_id] = pt;
+                    } catch (...) {}
+                }
+            }
+        }
+    }
+
+    for (const auto& raw : lines) {
+        const std::string line = core::StringUtils::trim(raw);
+        if (line.empty() || line[0] != '#') continue;
+        const auto eq_pos = line.find('=');
+        if (eq_pos == std::string::npos) continue;
+
+        const std::string rhs_raw = core::StringUtils::trim(line.substr(eq_pos + 1));
+        const std::string rhs_up = core::StringUtils::to_upper(rhs_raw);
+        const bool is_column = (rhs_up.find("IFCCOLUMN") == 0);
+        const bool is_beam = (rhs_up.find("IFCBEAM") == 0);
+        const bool is_member = (rhs_up.find("IFCMEMBER") == 0);
+        if (!is_column && !is_beam && !is_member) continue;
+
+        const auto lp = rhs_raw.find('(');
+        const auto rp = rhs_raw.rfind(')');
+        if (lp == std::string::npos || rp == std::string::npos || rp <= lp + 1) continue;
+        const std::string args_str = rhs_raw.substr(lp + 1, rp - lp - 1);
+        const auto args = core::StringUtils::split(args_str, ',', false);
+
+        std::vector<std::uint32_t> pt_refs;
+        std::vector<std::string> quoted_strings;
+        for (const auto& a : args) {
+            const std::string ta = core::StringUtils::trim(a);
+            if (ta.size() >= 2 && ta.front() == '#') {
+                try {
+                    const auto ref_id = static_cast<std::uint32_t>(std::stoul(ta.substr(1)));
+                    if (cartesian_points.find(ref_id) != cartesian_points.end()) {
+                        pt_refs.push_back(ref_id);
+                    }
+                } catch (...) {}
+            } else if (ta.size() >= 2 && ta.front() == '\'' && ta.back() == '\'') {
+                quoted_strings.push_back(ta.substr(1, ta.size() - 2));
+            }
+        }
+
+        if (pt_refs.size() >= 2) {
+            const core::Vec3d p1 = cartesian_points[pt_refs[0]];
+            const core::Vec3d p2 = cartesian_points[pt_refs[1]];
+            if ((p2 - p1).norm() > merge_tolerance_m) {
+                std::string prof = std::string(default_profile);
+                std::string mat = std::string(default_material);
+                if (quoted_strings.size() >= 3 && !quoted_strings[2].empty()) {
+                    prof = quoted_strings[2];
+                }
+                if (quoted_strings.size() >= 4 && !quoted_strings[3].empty()) {
+                    mat = quoted_strings[3];
+                }
+                const auto n1 = find_or_create_node_3d(obra, p1, merge_tolerance_m, res.nudos_importados);
+                const auto n2 = find_or_create_node_3d(obra, p2, merge_tolerance_m, res.nudos_importados);
+                if (n1 != n2) {
+                    const auto bid = obra.add_barra(n1, n2, prof, mat);
+                    if (auto* b = obra.find_barra_mut(bid)) {
+                        b->tipo_estructural = is_column
+                            ? model::TipoBarraEstructural::ColumnaPilar
+                            : model::TipoBarraEstructural::Viga;
+                    }
+                    ++res.barras_importadas;
+                }
+            }
+        }
+    }
+
+    // Si el fichero IFC tenía IFCCARTESIANPOINT pero no referencias directas en IFCCOLUMN/IFCBEAM, conectar pares consecutivos
+    if (res.barras_importadas == 0 && cartesian_points.size() >= 2) {
+        std::vector<core::Vec3d> pts;
+        for (const auto& [k, v] : cartesian_points) {
+            pts.push_back(v);
+        }
+        for (std::size_t i = 0; i + 1 < pts.size(); i += 2) {
+            if ((pts[i + 1] - pts[i]).norm() > merge_tolerance_m) {
+                const auto n1 = find_or_create_node_3d(obra, pts[i], merge_tolerance_m, res.nudos_importados);
+                const auto n2 = find_or_create_node_3d(obra, pts[i + 1], merge_tolerance_m, res.nudos_importados);
+                if (n1 != n2) {
+                    obra.add_barra(n1, n2, default_profile, default_material);
+                    ++res.barras_importadas;
+                }
+            }
+        }
+    }
+
+    if (res.barras_importadas > 0) {
+        res.capas_detectadas = {"IFCCOLUMN", "IFCBEAM"};
+    }
+    res.exito = (res.barras_importadas > 0);
+    res.resumen = "Importación BIM IFC completada: " + std::to_string(res.nudos_importados) + " nudos y " +
+                  std::to_string(res.barras_importadas) + " barras.";
+    return res;
+}
+
 std::string ReportsDrawingsBimEngine::export_to_ifc(
     const model::Obra& obra,
     VersionEsquemaIfc version,

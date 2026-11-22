@@ -162,6 +162,18 @@ bool AppWindow::confirm_asistente_nueva_obra() {
         return false;
     }
     clear_calculated_results();
+    if (wizard_nueva_obra_.modo_seleccionado() == ModoCreacionNuevaObra::GeneradorPorticos) {
+        // Fase 14 (A-038): Al confirmar AsistenteNuevaObra con GeneradorPorticos, abrir el diálogo modal interactivo
+        // ActiveModalDialog::GeneradorPorticos (y pre-exportar la geometría base a obra_ para que esté disponible de inmediato).
+        dlg_generador_porticos_.load_from_config(wizard_nueva_obra_.config_generador_porticos());
+        dlg_generador_porticos_.apply_to_obra(obra_);
+        dlg_datos_generales_.set_modo_asistente_inicial(true);
+        dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+        dlg_datos_generales_.load_from_obra(obra_);
+        active_modal_ = ActiveModalDialog::GeneradorPorticos;
+        status_bar_text_ = "Generador de Pórticos (ed3genport): configure pórticos, vanos, correas, nieve y viento.";
+        return true;
+    }
     if (!wizard_nueva_obra_.apply_creation_mode(obra_)) {
         return false;
     }
@@ -175,8 +187,12 @@ bool AppWindow::confirm_asistente_nueva_obra() {
 
 bool AppWindow::confirm_dialogo_datos_generales() {
     if (active_modal_ != ActiveModalDialog::DatosGenerales &&
-        active_modal_ != ActiveModalDialog::EstadosLimite) {
+        active_modal_ != ActiveModalDialog::EstadosLimite &&
+        active_modal_ != ActiveModalDialog::GeneradorPorticos) {
         return false;
+    }
+    if (active_modal_ == ActiveModalDialog::GeneradorPorticos) {
+        confirm_generador_porticos_dialog();
     }
     dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
     dlg_datos_generales_.apply_to_obra(obra_);
@@ -192,6 +208,13 @@ void AppWindow::step_back_modal_dialog() noexcept {
         active_modal_ = ActiveModalDialog::DatosGenerales;
     } else if (active_modal_ == ActiveModalDialog::DatosGenerales && dlg_datos_generales_.modo_asistente_inicial()) {
         dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+        if (wizard_nueva_obra_.modo_seleccionado() == ModoCreacionNuevaObra::GeneradorPorticos) {
+            active_modal_ = ActiveModalDialog::GeneradorPorticos;
+        } else {
+            active_modal_ = ActiveModalDialog::AsistenteNuevaObra;
+        }
+    } else if (active_modal_ == ActiveModalDialog::GeneradorPorticos ||
+               active_modal_ == ActiveModalDialog::ImportacionDxfIfc) {
         active_modal_ = ActiveModalDialog::AsistenteNuevaObra;
     } else if (active_modal_ == ActiveModalDialog::AsistenteNuevaObra) {
         active_modal_ = ActiveModalDialog::NuevaObraClave;
@@ -207,8 +230,11 @@ void AppWindow::cancel_modal_dialog() noexcept {
     }
     if (active_modal_ == ActiveModalDialog::EstadosLimite) {
         active_modal_ = ActiveModalDialog::DatosGenerales;
+    } else if (active_modal_ == ActiveModalDialog::ImportacionDxfIfc) {
+        active_modal_ = ActiveModalDialog::AsistenteNuevaObra;
     } else {
         if (active_modal_ == ActiveModalDialog::AsistenteNuevaObra ||
+            active_modal_ == ActiveModalDialog::GeneradorPorticos ||
             (active_modal_ == ActiveModalDialog::DatosGenerales && dlg_datos_generales_.modo_asistente_inicial())) {
             if (obra_.estructura().nudos.empty() && obra_.estructura().barras.empty()) {
                 obra_.set_abierta(false);
@@ -264,6 +290,17 @@ bool AppWindow::execute_command(std::string_view command_id) {
         active_modal_ = ActiveModalDialog::EstadosLimite;
         status_bar_text_ = "Estados límite (combinaciones E.L.U. / E.L.S.)";
         return true;
+    }
+    if (command_id == "Obra_GeneradorPorticos" || command_id == "ed3genport" ||
+        command_id == "Generador_Porticos") {
+        return open_generador_porticos_dialog();
+    }
+    if (command_id == "Archivo_ImportarDXF" || command_id == "Obra_ImportarDXF" ||
+        command_id == "Obra_ImportarDxfTxt") {
+        return open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra::ImportacionDxfDwgTxt);
+    }
+    if (command_id == "Archivo_ImportarIFC" || command_id == "Obra_ImportarIFC") {
+        return open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra::IntroduccionAutomaticaIFC);
     }
     if (command_id == "Ayuda_MemoriaCalculo" || command_id == "Archivo_Listados") {
         last_report_doc_ = io::ReportsDrawingsBimEngine::generate_project_report(
@@ -2060,6 +2097,64 @@ bool AppWindow::confirm_active_load_modal_dialog() {
     }
 }
 
+bool AppWindow::open_generador_porticos_dialog() {
+    dlg_generador_porticos_.load_from_config(wizard_nueva_obra_.config_generador_porticos());
+    active_modal_ = ActiveModalDialog::GeneradorPorticos;
+    status_bar_text_ = "Generador de Pórticos (ed3genport): configure pórticos, vanos, correas, nieve y viento.";
+    return true;
+}
+
+bool AppWindow::confirm_generador_porticos_dialog() {
+    if (active_modal_ != ActiveModalDialog::GeneradorPorticos) {
+        return false;
+    }
+    clear_calculated_results();
+    const auto res = dlg_generador_porticos_.apply_to_obra(obra_);
+    wizard_nueva_obra_.config_generador_porticos_mut() = dlg_generador_porticos_.config();
+    wizard_nueva_obra_.rebuild_preview_wireframe();
+
+    dlg_datos_generales_.set_modo_asistente_inicial(true);
+    dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+    dlg_datos_generales_.load_from_obra(obra_);
+    active_modal_ = ActiveModalDialog::DatosGenerales;
+    status_bar_text_ = "Generador de Pórticos exportado a la obra: " +
+                       std::to_string(res.nudos_creados) + " nudos, " +
+                       std::to_string(res.barras_creadas) + " barras, " +
+                       std::to_string(res.panyos_creados) + " paños, " +
+                       std::to_string(res.hipotesis_creadas) + " hipótesis (Correa óptima: " +
+                       res.dimensionamiento_correas.perfil_optimo + ").";
+    return true;
+}
+
+bool AppWindow::open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra modo) {
+    if (modo != ModoCreacionNuevaObra::ImportacionDxfDwgTxt &&
+        modo != ModoCreacionNuevaObra::IntroduccionAutomaticaIFC) {
+        modo = ModoCreacionNuevaObra::ImportacionDxfDwgTxt;
+    }
+    wizard_nueva_obra_.set_modo_seleccionado(modo);
+    active_modal_ = ActiveModalDialog::ImportacionDxfIfc;
+    status_bar_text_ = (modo == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC)
+        ? "Asistente de introducción automática BIM IFC: seleccione el fichero .ifc a importar."
+        : "Asistente de importación DXF / DWG / TXT: seleccione el fichero .dxf o .txt a importar.";
+    return true;
+}
+
+bool AppWindow::confirm_importacion_dxf_ifc_dialog() {
+    if (active_modal_ != ActiveModalDialog::ImportacionDxfIfc) {
+        return false;
+    }
+    clear_calculated_results();
+    if (!wizard_nueva_obra_.apply_creation_mode(obra_)) {
+        return false;
+    }
+    dlg_datos_generales_.set_modo_asistente_inicial(true);
+    dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
+    dlg_datos_generales_.load_from_obra(obra_);
+    active_modal_ = ActiveModalDialog::DatosGenerales;
+    status_bar_text_ = wizard_nueva_obra_.ultimo_resultado_importacion().resumen;
+    return true;
+}
+
 std::string AppWindow::window_title() const {
     if (!obra_.abierta()) {
         return "CYPE 3D v2027.a (CypeClon C++20)";
@@ -2307,7 +2402,23 @@ enum class GuiEditField {
     CargaLaminaDirY,
     CargaLaminaDirZ,
     CargaLaminaDTUnif,
-    CargaLaminaDTGrad
+    CargaLaminaDTGrad,
+    // Fase 14 (A-038 / P-15.4 / T-023): Campos del Generador de Pórticos e Importación DXF/TXT/IFC
+    WizardImportPath,
+    WizardImportPerfil,
+    WizardImportMaterial,
+    GenPortNumPorticos,
+    GenPortSeparacionM,
+    GenPortVanoLuzM,
+    GenPortVanoH1M,
+    GenPortVanoH2M,
+    GenPortVanoHcM,
+    GenPortPesoCubierta,
+    GenPortPesoFachada,
+    GenPortSobrecargaCubierta,
+    GenPortSeparacionCorreasM,
+    GenPortAltitudNieveM,
+    GenPortCoefExposicionNieveCe
 };
 
 enum class GuiDropdownId {
@@ -2344,7 +2455,15 @@ enum class GuiDropdownId {
     CargaPanyoHipotesis,
     CargaPanyoAmbito,
     CargaLaminaHipotesis,
-    CargaLaminaTipo
+    CargaLaminaTipo,
+    // Fase 14 (A-038 / P-15.4 / T-023): Desplegables del Generador de Pórticos
+    GenPortTipologiaVano,
+    GenPortSerieCorreas,
+    GenPortAceroCorreas,
+    GenPortFijacionCorreas,
+    GenPortZonaNieve,
+    GenPortZonaViento,
+    GenPortAsperezaViento
 };
 
 struct ClickableRegion {
@@ -3261,6 +3380,7 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         {"Archivo_Nuevo",               "Nuevo...",          68},
         {"QAT_Welcome",                 "Bienvenida",        80},
         {"QAT_DemoNave",                "Demo Nave 3D",      94},
+        {"Obra_GeneradorPorticos",      "Gen. Pórticos",     96},
         {"Obra_DatosGenerales",         "Datos Generales",  108},
         {"Acciones_EstadosLimite",      "Estados Límite",   100},
         {"Calculo_calcular",            "Calcular (F5)",     92},
@@ -3271,7 +3391,7 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         {"Exportacion_A_Tekla",         "Exportar Tekla",    98},
         {"QAT_ToggleTheme",             ctx->app->is_dark_mode() ? "Tema: Oscuro" : "Tema: Claro", 92}
     };
-    int qx = std::max(440, win_w - 1140);
+    int qx = std::max(400, win_w - 1240);
     for (const auto& qb : qbtns) {
         if (qx + qb.w > win_w - 6) break;
         RectPx br{qx, 3, qb.w, 20};
@@ -3895,16 +4015,52 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                         "Al pulsar Aceptar se abrirá automáticamente el diálogo modal de Datos generales "
                         "(Normas, Acero laminado y conformado, Hormigón, Madera, Aluminio, Acciones sísmicas, "
                         "Resistencia al fuego, Estados límite y Terreno de cimentación).";
-        } else if (modo == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC) {
-            mode_desc = "Permite generar automáticamente la estructura a partir de un modelo arquitectónico o estructural en formato IFC.";
-        } else if (modo == ModoCreacionNuevaObra::ImportacionDxfDwgTxt) {
-            mode_desc = "Genera una estructura espacial de nudos y barras a partir de las líneas de ficheros DXF, DWG o de texto.";
+            DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 154, left_rc.width - 28, left_rc.height - 164},
+                         mode_desc, {35, 40, 48}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
+        } else if (modo == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC ||
+                   modo == ModoCreacionNuevaObra::ImportacionDxfDwgTxt) {
+            const bool is_ifc = (modo == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC);
+            mode_desc = is_ifc
+                ? "Genera automáticamente la estructura a partir de un modelo BIM en formato IFC (IFCCOLUMN, IFCBEAM, IFCCARTESIANPOINT)."
+                : "Genera una estructura espacial de nudos y barras a partir de las líneas de ficheros DXF, DWG o de texto (.txt).";
+            DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 148, left_rc.width - 28, 42},
+                         mode_desc, {35, 40, 48}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+
+            // Fase 14 (A-038): Controles interactivos de selección de fichero DXF/TXT o IFC + Examinar...
+            DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 194, 240, 20},
+                         is_ifc ? "Fichero BIM IFC (*.ifc):" : "Fichero CAD / Texto (*.dxf;*.txt):",
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            draw_cype_edit_box({left_rc.x + 14, left_rc.y + 216, left_rc.width - 118, 22},
+                               GuiEditField::WizardImportPath, wiz.ruta_fichero_importacion(), "EDIT_WIZ_IMP_PATH");
+            draw_cype_button({left_rc.right() - 98, left_rc.y + 215, 84, 24}, "Examinar...", "BTN_WIZ_BROWSE_IMPORT");
+
+            DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 248, 110, 20}, "Perfil por defecto:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({left_rc.x + 126, left_rc.y + 248, 96, 20},
+                               GuiEditField::WizardImportPerfil, wiz.perfil_importacion_defecto(), "EDIT_WIZ_IMP_PERFIL");
+            DrawTextUtf8(hdc, {left_rc.x + 232, left_rc.y + 248, 60, 20}, "Material:", {20, 22, 26},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({left_rc.x + 294, left_rc.y + 248, 86, 20},
+                               GuiEditField::WizardImportMaterial, wiz.material_importacion_defecto(), "EDIT_WIZ_IMP_MAT");
+
+            draw_cype_button({left_rc.x + 14, left_rc.y + 278, 205, 24},
+                             is_ifc ? "Asistente de importación IFC..." : "Asistente de importación DXF/TXT...",
+                             "WIZ_OPEN_IMPORT_DIALOG");
+
+            const std::string hint = wiz.ruta_fichero_importacion().empty()
+                ? "(Si deja la ruta vacía se cargará la estructura de demostración por defecto)"
+                : ("Fichero seleccionado: " + wiz.ruta_fichero_importacion());
+            DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 308, left_rc.width - 28, 36},
+                         hint, {80, 88, 100}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
         } else {
-            mode_desc = "Crea la geometría y las cargas de viento y nieve de una nave industrial de pórticos "
-                        "y la exporta directamente a CYPE 3D, abriendo a continuación los Datos generales de la obra.";
+            mode_desc = "Crea la geometría, correas y cargas climáticas de nieve y viento de una nave industrial de pórticos "
+                        "y la exporta directamente a CYPE 3D.\r\n\r\n"
+                        "Al pulsar Aceptar (o el botón inferior) se abrirá el diálogo interactivo del Generador de Pórticos.";
+            DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 150, left_rc.width - 28, 110},
+                         mode_desc, {35, 40, 48}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
+            draw_cype_button({left_rc.x + 14, left_rc.y + 270, 240, 26},
+                             "Configurar Generador de Pórticos...", "WIZ_OPEN_GENPORT_DIALOG", true);
         }
-        DrawTextUtf8(hdc, {left_rc.x + 14, left_rc.y + 154, left_rc.width - 28, left_rc.height - 164},
-                     mode_desc, {35, 40, 48}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
 
         // Panel derecho con previsualización alámbrica 3D (CypeAreaDibujo)
         RectPx prev_rc{mx + 423, my + 36, 216, 165};
@@ -5184,6 +5340,265 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
 
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::GeneradorPorticos) {
+        // DIÁLOGO 18 (Fase 14 / A-038): Generador de Pórticos integrado (`ed3genport` / `DialogoGeneradorPorticos`) — 860 x 590
+        const int mw = 860;
+        const int mh = std::min(590, win_h - 36);
+        const int mx = std::max(20, (win_w - mw) / 2);
+        const int my = std::max(20, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        auto& dlg_gp = ctx->app->dlg_generador_porticos();
+        auto& v_act = dlg_gp.vano_activo_mut();
+        const auto& res_cor = dlg_gp.resultado_correas();
+        draw_cype_title_bar(mrc, "Generador de Pórticos integrado (ed3genport) — Geometría, Correas, Nieve y Viento");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const int left_x = mx + 12;
+        const int left_w = 510;
+        const int right_x = mx + 530;
+        const int right_w = mw - 542;
+
+        // 1. Grupo Geometría de Pórticos y Vanos Adosados
+        RectPx grp_geo{left_x, my + 36, left_w, 198};
+        draw_cype_group_box(grp_geo, "1. Geometría de Pórticos y Vanos Adosados");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 22, 130, 20}, "Número de pórticos:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 146, grp_geo.y + 22, 64, 20}, GuiEditField::GenPortNumPorticos,
+                           std::to_string(dlg_gp.numero_porticos()), "EDIT_GP_NUM_PORT");
+        DrawTextUtf8(hdc, {left_x + 224, grp_geo.y + 22, 165, 20}, "Separación pórticos d (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 394, grp_geo.y + 22, 74, 20}, GuiEditField::GenPortSeparacionM,
+                           FormatDoubleCompact(dlg_gp.separacion_porticos_m(), 2), "EDIT_GP_SEP_M");
+
+        // Selector de vano activo + botones Añadir / Eliminar vano adosado
+        const std::string vano_lbl = "Vano " + std::to_string(dlg_gp.vano_activo_index() + 1) +
+                                     " de " + std::to_string(dlg_gp.num_vanos());
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 50, 110, 22}, vano_lbl, {15, 55, 120}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        draw_cype_button({left_x + 124, grp_geo.y + 50, 32, 22}, "<", "GP_VANO_PREV");
+        draw_cype_button({left_x + 160, grp_geo.y + 50, 32, 22}, ">", "GP_VANO_NEXT");
+        draw_cype_button({left_x + 202, grp_geo.y + 50, 146, 22}, "+ Añadir vano adosado", "GP_VANO_ADD");
+        draw_cype_button({left_x + 356, grp_geo.y + 50, 140, 22}, "- Eliminar vano", "GP_VANO_DEL");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 80, 130, 20}, "Tipología del vano:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 146, grp_geo.y + 80, 200, 20}, GuiDropdownId::GenPortTipologiaVano,
+                        DialogoGeneradorPorticos::nombre_tipologia_vano(v_act.tipologia), "DD_OPEN_GP_TIP");
+        DrawTextUtf8(hdc, {left_x + 356, grp_geo.y + 80, 74, 20}, "Luz L (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 432, grp_geo.y + 80, 64, 20}, GuiEditField::GenPortVanoLuzM,
+                           FormatDoubleCompact(v_act.luz_m, 2), "EDIT_GP_LUZ");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 108, 108, 20}, "Pilar izq. H1 (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 122, grp_geo.y + 108, 56, 20}, GuiEditField::GenPortVanoH1M,
+                           FormatDoubleCompact(v_act.altura_pilar_izq_m, 2), "EDIT_GP_H1");
+        DrawTextUtf8(hdc, {left_x + 188, grp_geo.y + 108, 108, 20}, "Pilar der. H2 (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 298, grp_geo.y + 108, 56, 20}, GuiEditField::GenPortVanoH2M,
+                           FormatDoubleCompact(v_act.altura_pilar_der_m, 2), "EDIT_GP_H2");
+        DrawTextUtf8(hdc, {left_x + 362, grp_geo.y + 108, 70, 20}, "Cumbr. Hc:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 432, grp_geo.y + 108, 64, 20}, GuiEditField::GenPortVanoHcM,
+                           FormatDoubleCompact(v_act.altura_cumbrera_m, 2), "EDIT_GP_HC");
+
+        draw_cype_checkbox({left_x + 12, grp_geo.y + 136, 175, 20}, dlg_gp.cerramiento_cubierta(),
+                           "Cerramiento cubierta (kN/m²):", "GP_TOGGLE_CERR_CUB");
+        draw_cype_edit_box({left_x + 190, grp_geo.y + 136, 56, 20}, GuiEditField::GenPortPesoCubierta,
+                           FormatDoubleCompact(dlg_gp.peso_cerramiento_cubierta_kn_m2(), 2), "EDIT_GP_PESO_CUB");
+        draw_cype_checkbox({left_x + 258, grp_geo.y + 136, 174, 20}, dlg_gp.cerramiento_lateral(),
+                           "Cerramiento fachada (kN/m²):", "GP_TOGGLE_CERR_LAT");
+        draw_cype_edit_box({left_x + 436, grp_geo.y + 136, 60, 20}, GuiEditField::GenPortPesoFachada,
+                           FormatDoubleCompact(dlg_gp.peso_cerramiento_fachada_kn_m2(), 2), "EDIT_GP_PESO_FACH");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 164, 230, 20}, "Sobrecarga uso cubierta G1 (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 244, grp_geo.y + 164, 60, 20}, GuiEditField::GenPortSobrecargaCubierta,
+                           FormatDoubleCompact(dlg_gp.sobrecarga_uso_cubierta_kn_m2(), 2), "EDIT_GP_SC_CUB");
+        draw_cype_checkbox({left_x + 318, grp_geo.y + 164, 180, 20}, dlg_gp.config().apoyos_empotrados,
+                           "Apoyos empotrados en base", "GP_TOGGLE_APOYOS_EMP");
+
+        // 2. Grupo Correas de Cubierta y Fachada + Predimensionamiento en vivo
+        RectPx grp_cor{left_x, my + 242, left_w, 148};
+        draw_cype_group_box(grp_cor, "2. Correas de Cubierta y Fachada (Dimensionamiento en vivo)");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_cor.y + 22, 95, 20}, "Serie correas:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 110, grp_cor.y + 22, 86, 20}, GuiDropdownId::GenPortSerieCorreas,
+                        dlg_gp.serie_correas(), "DD_OPEN_GP_SERIE_COR");
+        DrawTextUtf8(hdc, {left_x + 206, grp_cor.y + 22, 52, 20}, "Acero:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 260, grp_cor.y + 22, 86, 20}, GuiDropdownId::GenPortAceroCorreas,
+                        dlg_gp.acero_correas(), "DD_OPEN_GP_ACERO_COR");
+        DrawTextUtf8(hdc, {left_x + 356, grp_cor.y + 22, 76, 20}, "Separ. (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 434, grp_cor.y + 22, 62, 20}, GuiEditField::GenPortSeparacionCorreasM,
+                           FormatDoubleCompact(dlg_gp.separacion_correas_m(), 2), "EDIT_GP_SEP_COR");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_cor.y + 52, 95, 20}, "Tipo fijación:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 110, grp_cor.y + 52, 160, 20}, GuiDropdownId::GenPortFijacionCorreas,
+                        DialogoGeneradorPorticos::nombre_fijacion_correa(dlg_gp.fijacion_correas()), "DD_OPEN_GP_FIJ_COR");
+
+        DrawTextUtf8(hdc, {left_x + 280, grp_cor.y + 52, 60, 20}, "Vanos:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_radio({left_x + 332, grp_cor.y + 52, 48, 20}, dlg_gp.num_vanos_continuos_correa() == 1, "1", "GP_COR_VANOS_1");
+        draw_cype_radio({left_x + 386, grp_cor.y + 52, 48, 20}, dlg_gp.num_vanos_continuos_correa() == 2, "2", "GP_COR_VANOS_2");
+        draw_cype_radio({left_x + 440, grp_cor.y + 52, 48, 20}, dlg_gp.num_vanos_continuos_correa() == 3, "3", "GP_COR_VANOS_3");
+
+        draw_cype_button({left_x + 12, grp_cor.y + 82, 170, 24}, "Predimensionar correas", "GP_BTN_DIM_CORREAS", true);
+        std::ostringstream cor_oss;
+        cor_oss << std::fixed << std::setprecision(1)
+                << "Perfil óptimo: " << res_cor.perfil_optimo
+                << " | Tensión: " << res_cor.aprovechamiento_tension_pct << "% | Flecha: "
+                << res_cor.aprovechamiento_flecha_pct << "% (" << (res_cor.cumple ? "CUMPLE" : "NO CUMPLE") << ")";
+        DrawTextUtf8(hdc, {left_x + 190, grp_cor.y + 82, left_w - 200, 24}, cor_oss.str(),
+                     res_cor.cumple ? RgbColor{22, 101, 52} : RgbColor{185, 28, 28},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {left_x + 12, grp_cor.y + 114, left_w - 24, 20},
+                     "Correas por faldón: " + std::to_string(res_cor.num_correas_por_faldon) +
+                     " uds | Peso total correas nave: " + FormatDoubleCompact(res_cor.peso_total_correas_kg, 0) + " kg",
+                     {60, 68, 80}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        // 3. Grupo Sobrecarga de Nieve y Acción de Viento (CTE DB SE-AE / EC1)
+        RectPx grp_env{left_x, my + 398, left_w, 144};
+        draw_cype_group_box(grp_env, "3. Sobrecarga de Nieve y Acción de Viento (CTE DB SE-AE / EC1)");
+
+        draw_cype_checkbox({left_x + 12, grp_env.y + 22, 90, 20}, dlg_gp.con_sobrecarga_nieve(),
+                           "Nieve — Zona:", "GP_TOGGLE_NIEVE");
+        draw_cype_combo({left_x + 116, grp_env.y + 22, 86, 20}, GuiDropdownId::GenPortZonaNieve,
+                        "Zona " + std::to_string(dlg_gp.zona_nieve()), "DD_OPEN_GP_ZONA_NIEVE");
+        DrawTextUtf8(hdc, {left_x + 210, grp_env.y + 22, 76, 20}, "Altitud (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 286, grp_env.y + 22, 62, 20}, GuiEditField::GenPortAltitudNieveM,
+                           FormatDoubleCompact(dlg_gp.altitud_nieve_m(), 0), "EDIT_GP_ALT_NIEVE");
+        DrawTextUtf8(hdc, {left_x + 356, grp_env.y + 22, 70, 20}, "Coef. Ce:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({left_x + 426, grp_env.y + 22, 68, 20}, GuiEditField::GenPortCoefExposicionNieveCe,
+                           FormatDoubleCompact(dlg_gp.coef_exposicion_nieve_ce(), 2), "EDIT_GP_CE_NIEVE");
+
+        draw_cype_checkbox({left_x + 12, grp_env.y + 54, 96, 20}, dlg_gp.con_viento(),
+                           "Viento — Zona:", "GP_TOGGLE_VIENTO");
+        draw_cype_combo({left_x + 116, grp_env.y + 54, 170, 20}, GuiDropdownId::GenPortZonaViento,
+                        DialogoGeneradorPorticos::nombre_zona_viento(dlg_gp.zona_viento()), "DD_OPEN_GP_ZONA_VIENTO");
+        DrawTextUtf8(hdc, {left_x + 294, grp_env.y + 54, 58, 20}, "Aspereza:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_combo({left_x + 354, grp_env.y + 54, 142, 20}, GuiDropdownId::GenPortAsperezaViento,
+                        DialogoGeneradorPorticos::nombre_grado_aspereza(dlg_gp.grado_aspereza_viento()), "DD_OPEN_GP_ASP_VIENTO");
+
+        draw_cype_checkbox({left_x + 12, grp_env.y + 84, left_w - 24, 20}, dlg_gp.con_huecos_presion_interior(),
+                           "Edificio con huecos / presión y succión interior (+cpi / -cpi -> 8 hipótesis V1..V8)",
+                           "GP_TOGGLE_HUECOS_CPI");
+
+        std::ostringstream clim_oss;
+        clim_oss << std::fixed << std::setprecision(2)
+                 << "Carga nieve horizontal sk = " << dlg_gp.config().carga_nieve_horizontal_sk_kn_m2
+                 << " kN/m² | Presión dinámica viento qb = "
+                 << dlg_gp.config().viento.presion_dinamica_basica_kn_m2() << " kN/m²";
+        DrawTextUtf8(hdc, {left_x + 12, grp_env.y + 112, left_w - 24, 20}, clim_oss.str(),
+                     {20, 65, 130}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        // 4. Panel derecho: Previsualización Alámbrica 3D actualizada dinámicamente + Resumen de Nave
+        RectPx grp_prev{right_x, my + 36, right_w, 506};
+        draw_cype_group_box(grp_prev, "Previsualización 3D de la Nave");
+
+        RectPx canvas_rc{right_x + 10, my + 60, right_w - 20, 310};
+        FillRectColor(hdc, canvas_rc, {30, 41, 59});
+        DrawBorderRect(hdc, canvas_rc, {100, 116, 139});
+
+        // Calcular bounding box del wireframe 3D para auto-escalar la vista isométrica
+        const auto& segs = dlg_gp.preview_wireframe_3d();
+        double min_ix = -10.0, max_ix = 20.0, min_iy = -10.0, max_iy = 15.0;
+        if (!segs.empty()) {
+            min_ix = 1e9; max_ix = -1e9; min_iy = 1e9; max_iy = -1e9;
+            auto iso_xy = [](const core::Vec3d& p, double& ox, double& oy) {
+                ox = p.x - p.y * 0.52;
+                oy = p.x * 0.26 + p.y * 0.34 - p.z * 1.15;
+            };
+            for (const auto& s : segs) {
+                double x0, y0, x1, y1;
+                iso_xy(s.a, x0, y0);
+                iso_xy(s.b, x1, y1);
+                min_ix = std::min({min_ix, x0, x1});
+                max_ix = std::max({max_ix, x0, x1});
+                min_iy = std::min({min_iy, y0, y1});
+                max_iy = std::max({max_iy, y0, y1});
+            }
+        }
+        const double span_ix = std::max(1.0, max_ix - min_ix);
+        const double span_iy = std::max(1.0, max_iy - min_iy);
+        const double scale_px = std::min((canvas_rc.width - 36.0) / span_ix,
+                                         (canvas_rc.height - 36.0) / span_iy);
+        const double cx_mid = 0.5 * (min_ix + max_ix);
+        const double cy_mid = 0.5 * (min_iy + max_iy);
+
+        HPEN pen_gp = CreatePen(PS_SOLID, 2, RGB(56, 189, 248));
+        HGDIOBJ old_gp_pen = SelectObject(hdc, pen_gp);
+        for (const auto& s : segs) {
+            const double ix0 = s.a.x - s.a.y * 0.52;
+            const double iy0 = s.a.x * 0.26 + s.a.y * 0.34 - s.a.z * 1.15;
+            const double ix1 = s.b.x - s.b.y * 0.52;
+            const double iy1 = s.b.x * 0.26 + s.b.y * 0.34 - s.b.z * 1.15;
+            const int px0 = static_cast<int>(canvas_rc.x + canvas_rc.width * 0.5 + (ix0 - cx_mid) * scale_px);
+            const int py0 = static_cast<int>(canvas_rc.y + canvas_rc.height * 0.5 + (iy0 - cy_mid) * scale_px);
+            const int px1 = static_cast<int>(canvas_rc.x + canvas_rc.width * 0.5 + (ix1 - cx_mid) * scale_px);
+            const int py1 = static_cast<int>(canvas_rc.y + canvas_rc.height * 0.5 + (iy1 - cy_mid) * scale_px);
+            MoveToEx(hdc, px0, py0, nullptr);
+            LineTo(hdc, px1, py1);
+        }
+        SelectObject(hdc, old_gp_pen);
+        DeleteObject(pen_gp);
+
+        double ancho_total_m = 0.0;
+        for (const auto& v : dlg_gp.config().vanos) ancho_total_m += v.luz_m;
+        const double largo_total_m = static_cast<double>(dlg_gp.config().num_modulos_longitudinales) *
+                                     dlg_gp.separacion_porticos_m();
+
+        std::ostringstream info_oss;
+        info_oss << std::fixed << std::setprecision(1)
+                 << "• Pórticos transversales: " << dlg_gp.numero_porticos()
+                 << " (Largo Y = " << largo_total_m << " m)\r\n"
+                 << "• Vanos adosados: " << dlg_gp.num_vanos()
+                 << " (Ancho total X = " << ancho_total_m << " m)\r\n"
+                 << "• Pilares: " << v_act.perfil_pilares << " | Dinteles: " << v_act.perfil_dinteles << "\r\n"
+                 << "• Correa óptima: " << res_cor.perfil_optimo << " (" << dlg_gp.acero_correas() << ")\r\n"
+                 << "• Al pulsar Aceptar se exportarán los nudos, barras, paños, cargas e hipótesis a la Obra y se abrirán los Datos generales.";
+        DrawTextUtf8(hdc, {right_x + 12, my + 380, right_w - 24, 152}, info_oss.str(),
+                     {30, 41, 59}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+
+        draw_cype_button({mx + mw - 310, my + mh - 36, 106, 24}, "Aceptar",    "GP_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88,  24}, "< Anterior", "MODAL_BACK");
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88,  24}, "Cancelar",   "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::ImportacionDxfIfc) {
+        // DIÁLOGO 19 (Fase 14 / A-038): Asistente de Importación DXF/TXT e IFC con Selector de Archivo (`GetOpenFileNameW`) — 600 x 340
+        const int mw = 600;
+        const int mh = 340;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(60, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        const auto& wiz = ctx->app->wizard_nueva_obra();
+        const bool is_ifc = (wiz.modo_seleccionado() == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC);
+        draw_cype_title_bar(mrc, is_ifc
+            ? "Asistente de introducción automática BIM IFC (bimifc.dll / bimcenter.dll)"
+            : "Asistente de importación de ficheros DXF, DWG y Texto (imporstr.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        RectPx grp_file{mx + 12, my + 36, mw - 24, 118};
+        draw_cype_group_box(grp_file, is_ifc ? "Selección de fichero BIM IFC (*.ifc)" : "Selección de fichero CAD / Texto (*.dxf; *.txt)");
+        DrawTextUtf8(hdc, {grp_file.x + 14, grp_file.y + 24, grp_file.width - 28, 20},
+                     "Ruta del fichero a importar (o pulse Examinar... para abrir el selector de Windows):",
+                     {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_file.x + 14, grp_file.y + 50, grp_file.width - 124, 24},
+                           GuiEditField::WizardImportPath, wiz.ruta_fichero_importacion(), "EDIT_WIZ_IMP_PATH");
+        draw_cype_button({grp_file.right() - 102, grp_file.y + 49, 88, 26}, "Examinar...", "BTN_WIZ_BROWSE_IMPORT", true);
+
+        DrawTextUtf8(hdc, {grp_file.x + 14, grp_file.y + 84, grp_file.width - 28, 22},
+                     is_ifc ? "Filtro activo: Modelos BIM IFC (*.ifc)" : "Filtro activo: Ficheros DXF y Texto (*.dxf;*.txt)",
+                     {70, 80, 95}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        RectPx grp_opt{mx + 12, my + 162, mw - 24, 126};
+        draw_cype_group_box(grp_opt, "Opciones de generación de nudos y barras 3D");
+        DrawTextUtf8(hdc, {grp_opt.x + 14, grp_opt.y + 26, 170, 22}, "Perfil asignado por defecto:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_opt.x + 190, grp_opt.y + 26, 110, 22},
+                           GuiEditField::WizardImportPerfil, wiz.perfil_importacion_defecto(), "EDIT_WIZ_IMP_PERFIL");
+        DrawTextUtf8(hdc, {grp_opt.x + 320, grp_opt.y + 26, 120, 22}, "Material por defecto:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_opt.x + 444, grp_opt.y + 26, 110, 22},
+                           GuiEditField::WizardImportMaterial, wiz.material_importacion_defecto(), "EDIT_WIZ_IMP_MAT");
+
+        DrawTextUtf8(hdc, {grp_opt.x + 14, grp_opt.y + 62, grp_opt.width - 28, 52},
+                     "• Si el fichero existe en disco se importarán sus líneas/entidades (LINE en DXF, coordenadas X1 Y1 Z1 X2 Y2 Z2 en TXT, o IFCCOLUMN/IFCBEAM/IFCCARTESIANPOINT en IFC).\r\n"
+                     "• Si la ruta se deja en blanco se generará la geometría estructural por defecto.",
+                     {60, 68, 80}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+
+        draw_cype_button({mx + mw - 294, my + mh - 36, 88, 24}, "Aceptar",    "IMP_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "< Anterior", "MODAL_BACK");
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar",   "MODAL_CANCEL");
     }
 
     // 8.9 Si hay un desplegable (ComboBox) abierto, dibujarlo encima de cualquier control modal
@@ -5283,6 +5698,36 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                     items.push_back(std::string(DialogoCargaLamina::nombre_tipo(
                         static_cast<model::TipoCargaLamina>(t))));
                 }
+                break;
+            case GuiDropdownId::GenPortTipologiaVano:
+                items = {"Pórtico a dos aguas", "Pórtico a un agua", "Cercha / Celosía"};
+                break;
+            case GuiDropdownId::GenPortSerieCorreas:
+                items = {"ZF", "CF", "IPE"};
+                break;
+            case GuiDropdownId::GenPortAceroCorreas:
+                items = {"S235", "S275", "S355"};
+                break;
+            case GuiDropdownId::GenPortFijacionCorreas:
+                items = {"Cubierta rígida", "Fijación por gancho", "Sin fijación"};
+                break;
+            case GuiDropdownId::GenPortZonaNieve:
+                items = {"Zona 1", "Zona 2", "Zona 3", "Zona 4", "Zona 5", "Zona 6"};
+                break;
+            case GuiDropdownId::GenPortZonaViento:
+                items = {
+                    "Zona A (26 m/s - 0.42 kN/m²)",
+                    "Zona B (27 m/s - 0.45 kN/m²)",
+                    "Zona C (29 m/s - 0.52 kN/m²)"
+                };
+                break;
+            case GuiDropdownId::GenPortAsperezaViento:
+                items = {
+                    "Grado I (Borde del mar)",
+                    "Grado II (Rural llano)",
+                    "Grado III (Rural accidentado)",
+                    "Grado IV (Urbana / Industrial)"
+                };
                 break;
             default:
                 break;
@@ -5721,6 +6166,52 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
         case GuiEditField::CargaLaminaDTGrad:
             try { app.dlg_carga_lamina().set_delta_temp_gradiente_c(std::stod(val)); } catch (...) {}
             break;
+        // Fase 14 (A-038): Campos del Generador de Pórticos e Importación DXF/TXT/IFC
+        case GuiEditField::WizardImportPath:
+            app.wizard_nueva_obra().set_ruta_fichero_importacion(core::StringUtils::trim(val));
+            break;
+        case GuiEditField::WizardImportPerfil:
+            app.wizard_nueva_obra().set_perfil_importacion_defecto(core::StringUtils::trim(val));
+            break;
+        case GuiEditField::WizardImportMaterial:
+            app.wizard_nueva_obra().set_material_importacion_defecto(core::StringUtils::trim(val));
+            break;
+        case GuiEditField::GenPortNumPorticos:
+            try { app.dlg_generador_porticos().set_numero_porticos(static_cast<std::uint32_t>(std::stoul(val))); } catch (...) {}
+            break;
+        case GuiEditField::GenPortSeparacionM:
+            app.dlg_generador_porticos().set_separacion_porticos_m(parse_pos_double(val, app.dlg_generador_porticos().separacion_porticos_m()));
+            break;
+        case GuiEditField::GenPortVanoLuzM:
+            app.dlg_generador_porticos().set_luz_vano_activo_m(parse_pos_double(val, app.dlg_generador_porticos().vano_activo().luz_m));
+            break;
+        case GuiEditField::GenPortVanoH1M:
+            app.dlg_generador_porticos().set_altura_pilar_izq_vano_activo_m(parse_pos_double(val, app.dlg_generador_porticos().vano_activo().altura_pilar_izq_m));
+            break;
+        case GuiEditField::GenPortVanoH2M:
+            app.dlg_generador_porticos().set_altura_pilar_der_vano_activo_m(parse_pos_double(val, app.dlg_generador_porticos().vano_activo().altura_pilar_der_m));
+            break;
+        case GuiEditField::GenPortVanoHcM:
+            app.dlg_generador_porticos().set_altura_cumbrera_vano_activo_m(parse_pos_double(val, app.dlg_generador_porticos().vano_activo().altura_cumbrera_m));
+            break;
+        case GuiEditField::GenPortPesoCubierta:
+            app.dlg_generador_porticos().set_peso_cerramiento_cubierta_kn_m2(parse_pos_double(val, app.dlg_generador_porticos().peso_cerramiento_cubierta_kn_m2()));
+            break;
+        case GuiEditField::GenPortPesoFachada:
+            app.dlg_generador_porticos().set_peso_cerramiento_fachada_kn_m2(parse_pos_double(val, app.dlg_generador_porticos().peso_cerramiento_fachada_kn_m2()));
+            break;
+        case GuiEditField::GenPortSobrecargaCubierta:
+            app.dlg_generador_porticos().set_sobrecarga_uso_cubierta_kn_m2(parse_pos_double(val, app.dlg_generador_porticos().sobrecarga_uso_cubierta_kn_m2()));
+            break;
+        case GuiEditField::GenPortSeparacionCorreasM:
+            app.dlg_generador_porticos().set_separacion_correas_m(parse_pos_double(val, app.dlg_generador_porticos().separacion_correas_m()));
+            break;
+        case GuiEditField::GenPortAltitudNieveM:
+            app.dlg_generador_porticos().set_altitud_nieve_m(parse_pos_double(val, app.dlg_generador_porticos().altitud_nieve_m()));
+            break;
+        case GuiEditField::GenPortCoefExposicionNieveCe:
+            app.dlg_generador_porticos().set_coef_exposicion_nieve_ce(parse_pos_double(val, app.dlg_generador_porticos().coef_exposicion_nieve_ce()));
+            break;
         default:
             break;
     }
@@ -5923,6 +6414,50 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
                 }
                 break;
             }
+            case GuiDropdownId::GenPortTipologiaVano: {
+                if (idx <= 2) {
+                    app.dlg_generador_porticos().set_tipologia_vano_activo(
+                        static_cast<codes::TipologiaVanoPortico>(idx));
+                }
+                break;
+            }
+            case GuiDropdownId::GenPortSerieCorreas: {
+                const char* series[] = {"ZF", "CF", "IPE"};
+                if (idx < 3) app.dlg_generador_porticos().set_serie_correas(series[idx]);
+                break;
+            }
+            case GuiDropdownId::GenPortAceroCorreas: {
+                const char* aceros[] = {"S235", "S275", "S355"};
+                if (idx < 3) app.dlg_generador_porticos().set_acero_correas(aceros[idx]);
+                break;
+            }
+            case GuiDropdownId::GenPortFijacionCorreas: {
+                if (idx <= 2) {
+                    app.dlg_generador_porticos().set_fijacion_correas(
+                        static_cast<codes::TipoFijacionCorrea>(idx));
+                }
+                break;
+            }
+            case GuiDropdownId::GenPortZonaNieve: {
+                if (idx < 6) {
+                    app.dlg_generador_porticos().set_zona_nieve(static_cast<std::uint8_t>(idx + 1));
+                }
+                break;
+            }
+            case GuiDropdownId::GenPortZonaViento: {
+                if (idx < 3) {
+                    app.dlg_generador_porticos().set_zona_viento(
+                        static_cast<codes::ZonaEolicaCte>(idx));
+                }
+                break;
+            }
+            case GuiDropdownId::GenPortAsperezaViento: {
+                if (idx < 4) {
+                    app.dlg_generador_porticos().set_grado_aspereza_viento(
+                        static_cast<codes::GradoAsperezaEntorno>(idx));
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -5973,6 +6508,13 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "DD_OPEN_CP_AMB")        { toggle_dropdown(GuiDropdownId::CargaPanyoAmbito); return; }
     if (action == "DD_OPEN_CL_HIP")        { toggle_dropdown(GuiDropdownId::CargaLaminaHipotesis); return; }
     if (action == "DD_OPEN_CL_TIPO")       { toggle_dropdown(GuiDropdownId::CargaLaminaTipo); return; }
+    if (action == "DD_OPEN_GP_TIP")        { toggle_dropdown(GuiDropdownId::GenPortTipologiaVano); return; }
+    if (action == "DD_OPEN_GP_SERIE_COR")  { toggle_dropdown(GuiDropdownId::GenPortSerieCorreas); return; }
+    if (action == "DD_OPEN_GP_ACERO_COR")  { toggle_dropdown(GuiDropdownId::GenPortAceroCorreas); return; }
+    if (action == "DD_OPEN_GP_FIJ_COR")    { toggle_dropdown(GuiDropdownId::GenPortFijacionCorreas); return; }
+    if (action == "DD_OPEN_GP_ZONA_NIEVE") { toggle_dropdown(GuiDropdownId::GenPortZonaNieve); return; }
+    if (action == "DD_OPEN_GP_ZONA_VIENTO"){ toggle_dropdown(GuiDropdownId::GenPortZonaViento); return; }
+    if (action == "DD_OPEN_GP_ASP_VIENTO") { toggle_dropdown(GuiDropdownId::GenPortAsperezaViento); return; }
 
     ctx->open_dropdown = GuiDropdownId::None;
 
@@ -6198,6 +6740,79 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "CL_DIR_NEG_Z") { app.dlg_carga_lamina().set_direccion({0.0, 0.0, -1.0}); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CL_DTU")  { BeginEditField(ctx, GuiEditField::CargaLaminaDTUnif, FormatDoubleCompact(app.dlg_carga_lamina().delta_temp_uniforme_c(), 1)); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CL_DTG")  { BeginEditField(ctx, GuiEditField::CargaLaminaDTGrad, FormatDoubleCompact(app.dlg_carga_lamina().delta_temp_gradiente_c(), 1)); RefreshAllWindows(ctx); return; }
+
+    // Fase 14 (A-038): Acciones y campos del Generador de Pórticos e Importación DXF/TXT/IFC
+    if (action == "EDIT_WIZ_IMP_PATH")   { BeginEditField(ctx, GuiEditField::WizardImportPath, app.wizard_nueva_obra().ruta_fichero_importacion()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_WIZ_IMP_PERFIL") { BeginEditField(ctx, GuiEditField::WizardImportPerfil, app.wizard_nueva_obra().perfil_importacion_defecto()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_WIZ_IMP_MAT")    { BeginEditField(ctx, GuiEditField::WizardImportMaterial, app.wizard_nueva_obra().material_importacion_defecto()); RefreshAllWindows(ctx); return; }
+    if (action == "WIZ_OPEN_GENPORT_DIALOG") {
+        app.open_generador_porticos_dialog();
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "WIZ_OPEN_IMPORT_DIALOG") {
+        app.open_importacion_dxf_ifc_dialog(app.wizard_nueva_obra().modo_seleccionado());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "BTN_WIZ_BROWSE_IMPORT") {
+        wchar_t file_buf[MAX_PATH] = L"";
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = ctx->hwnd_main;
+        const bool is_ifc = (app.wizard_nueva_obra().modo_seleccionado() == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC);
+        ofn.lpstrFilter = is_ifc
+            ? L"Modelos BIM IFC (*.ifc)\0*.ifc\0Todos los ficheros (*.*)\0*.*\0"
+            : L"Ficheros DXF y Texto (*.dxf;*.txt)\0*.dxf;*.txt\0Ficheros AutoCAD DXF (*.dxf)\0*.dxf\0Ficheros de Texto (*.txt)\0*.txt\0Todos los ficheros (*.*)\0*.*\0";
+        ofn.lpstrFile = file_buf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = is_ifc ? L"ifc" : L"dxf";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        if (GetOpenFileNameW(&ofn)) {
+            const std::filesystem::path p(file_buf);
+            app.wizard_nueva_obra().set_ruta_fichero_importacion(p.string());
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EDIT_GP_NUM_PORT") { BeginEditField(ctx, GuiEditField::GenPortNumPorticos, std::to_string(app.dlg_generador_porticos().numero_porticos())); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_SEP_M")    { BeginEditField(ctx, GuiEditField::GenPortSeparacionM, FormatDoubleCompact(app.dlg_generador_porticos().separacion_porticos_m(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_LUZ")      { BeginEditField(ctx, GuiEditField::GenPortVanoLuzM, FormatDoubleCompact(app.dlg_generador_porticos().vano_activo().luz_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_H1")       { BeginEditField(ctx, GuiEditField::GenPortVanoH1M, FormatDoubleCompact(app.dlg_generador_porticos().vano_activo().altura_pilar_izq_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_H2")       { BeginEditField(ctx, GuiEditField::GenPortVanoH2M, FormatDoubleCompact(app.dlg_generador_porticos().vano_activo().altura_pilar_der_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_HC")       { BeginEditField(ctx, GuiEditField::GenPortVanoHcM, FormatDoubleCompact(app.dlg_generador_porticos().vano_activo().altura_cumbrera_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_PESO_CUB") { BeginEditField(ctx, GuiEditField::GenPortPesoCubierta, FormatDoubleCompact(app.dlg_generador_porticos().peso_cerramiento_cubierta_kn_m2(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_PESO_FACH"){ BeginEditField(ctx, GuiEditField::GenPortPesoFachada, FormatDoubleCompact(app.dlg_generador_porticos().peso_cerramiento_fachada_kn_m2(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_SC_CUB")   { BeginEditField(ctx, GuiEditField::GenPortSobrecargaCubierta, FormatDoubleCompact(app.dlg_generador_porticos().sobrecarga_uso_cubierta_kn_m2(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_SEP_COR")  { BeginEditField(ctx, GuiEditField::GenPortSeparacionCorreasM, FormatDoubleCompact(app.dlg_generador_porticos().separacion_correas_m(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_ALT_NIEVE"){ BeginEditField(ctx, GuiEditField::GenPortAltitudNieveM, FormatDoubleCompact(app.dlg_generador_porticos().altitud_nieve_m(), 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_GP_CE_NIEVE") { BeginEditField(ctx, GuiEditField::GenPortCoefExposicionNieveCe, FormatDoubleCompact(app.dlg_generador_porticos().coef_exposicion_nieve_ce(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "GP_VANO_PREV") {
+        if (app.dlg_generador_porticos().vano_activo_index() > 0) {
+            app.dlg_generador_porticos().set_vano_activo_index(app.dlg_generador_porticos().vano_activo_index() - 1);
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "GP_VANO_NEXT") {
+        app.dlg_generador_porticos().set_vano_activo_index(app.dlg_generador_porticos().vano_activo_index() + 1);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "GP_VANO_ADD") { app.dlg_generador_porticos().add_vano_adosado(); RefreshAllWindows(ctx); return; }
+    if (action == "GP_VANO_DEL") { app.dlg_generador_porticos().remove_vano_activo(); RefreshAllWindows(ctx); return; }
+    if (action == "GP_TOGGLE_CERR_CUB")   { app.dlg_generador_porticos().set_cerramiento_cubierta(!app.dlg_generador_porticos().cerramiento_cubierta()); RefreshAllWindows(ctx); return; }
+    if (action == "GP_TOGGLE_CERR_LAT")   { app.dlg_generador_porticos().set_cerramiento_lateral(!app.dlg_generador_porticos().cerramiento_lateral()); RefreshAllWindows(ctx); return; }
+    if (action == "GP_TOGGLE_APOYOS_EMP") { app.dlg_generador_porticos().config_mut().apoyos_empotrados = !app.dlg_generador_porticos().config().apoyos_empotrados; RefreshAllWindows(ctx); return; }
+    if (action == "GP_COR_VANOS_1")       { app.dlg_generador_porticos().set_num_vanos_continuos_correa(1); RefreshAllWindows(ctx); return; }
+    if (action == "GP_COR_VANOS_2")       { app.dlg_generador_porticos().set_num_vanos_continuos_correa(2); RefreshAllWindows(ctx); return; }
+    if (action == "GP_COR_VANOS_3")       { app.dlg_generador_porticos().set_num_vanos_continuos_correa(3); RefreshAllWindows(ctx); return; }
+    if (action == "GP_BTN_DIM_CORREAS")   { app.dlg_generador_porticos().dimensionar_correas_en_vivo(); RefreshAllWindows(ctx); return; }
+    if (action == "GP_TOGGLE_NIEVE")      { app.dlg_generador_porticos().set_con_sobrecarga_nieve(!app.dlg_generador_porticos().con_sobrecarga_nieve()); RefreshAllWindows(ctx); return; }
+    if (action == "GP_TOGGLE_VIENTO")     { app.dlg_generador_porticos().set_con_viento(!app.dlg_generador_porticos().con_viento()); RefreshAllWindows(ctx); return; }
+    if (action == "GP_TOGGLE_HUECOS_CPI") { app.dlg_generador_porticos().set_con_huecos_presion_interior(!app.dlg_generador_porticos().con_huecos_presion_interior()); RefreshAllWindows(ctx); return; }
+    if (action == "GP_CONFIRM_OK")        { app.confirm_generador_porticos_dialog(); RefreshAllWindows(ctx); return; }
+    if (action == "IMP_CONFIRM_OK")       { app.confirm_importacion_dxf_ifc_dialog(); RefreshAllWindows(ctx); return; }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -6394,6 +7009,10 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_dialogo_nueva_obra();
         } else if (app.active_modal_dialog() == ActiveModalDialog::AsistenteNuevaObra) {
             app.confirm_asistente_nueva_obra();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::GeneradorPorticos) {
+            app.confirm_generador_porticos_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::ImportacionDxfIfc) {
+            app.confirm_importacion_dxf_ifc_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();

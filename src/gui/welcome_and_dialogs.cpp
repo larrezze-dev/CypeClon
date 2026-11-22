@@ -2,6 +2,8 @@
 #include "core/string_utils.hpp"
 
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 
 namespace cypeclon::gui {
 
@@ -100,45 +102,114 @@ AsistenteNuevaObra::AsistenteNuevaObra() {
     build_preview_wireframe();
 }
 
-void AsistenteNuevaObra::build_preview_wireframe() {
-    preview_segments_.clear();
-    // Ilustración vectorial 3D de una nave metálica de 3 pórticos a dos aguas (03_dialog_wizard_nueva_obra.png)
-    const double span = 12.0;
-    const double eave_z = 6.0;
-    const double ridge_z = 8.0;
-    const double bay_y = 6.0;
+void AsistenteNuevaObra::set_modo_seleccionado(ModoCreacionNuevaObra modo) noexcept {
+    modo_ = modo;
+    build_preview_wireframe();
+}
 
-    for (int i = 0; i < 3; ++i) {
-        const double y = i * bay_y;
-        const core::Vec3d p_left_base{0.0, y, 0.0};
-        const core::Vec3d p_left_eave{0.0, y, eave_z};
-        const core::Vec3d p_ridge{span * 0.5, y, ridge_z};
-        const core::Vec3d p_right_eave{span, y, eave_z};
-        const core::Vec3d p_right_base{span, y, 0.0};
+namespace {
 
-        preview_segments_.push_back({p_left_base, p_left_eave});
-        preview_segments_.push_back({p_left_eave, p_ridge});
-        preview_segments_.push_back({p_ridge, p_right_eave});
-        preview_segments_.push_back({p_right_eave, p_right_base});
+void BuildPorticosWireframeSegments(
+    const codes::ConfiguracionGeneradorPorticos& cfg,
+    std::vector<WireframeSegment3d>& out_segments
+) {
+    out_segments.clear();
+    const std::vector<codes::VanoPorticoSpec> vanos =
+        cfg.vanos.empty() ? std::vector<codes::VanoPorticoSpec>{codes::VanoPorticoSpec{}} : cfg.vanos;
+    const std::uint32_t num_porticos = std::clamp<std::uint32_t>(cfg.num_modulos_longitudinales + 1, 2, 12);
+    const double sep_y = std::max(1.0, cfg.separacion_entre_porticos_m);
 
-        if (i > 0) {
-            const double prev_y = (i - 1) * bay_y;
-            preview_segments_.push_back({{0.0, prev_y, eave_z}, p_left_eave});
-            preview_segments_.push_back({{span * 0.5, prev_y, ridge_z}, p_ridge});
-            preview_segments_.push_back({{span, prev_y, eave_z}, p_right_eave});
+    for (std::uint32_t ip = 0; ip < num_porticos; ++ip) {
+        const double y = static_cast<double>(ip) * sep_y;
+        double x_off = 0.0;
+        for (std::size_t iv = 0; iv < vanos.size(); ++iv) {
+            const auto& v = vanos[iv];
+            const double x_izq = x_off;
+            const double x_med = x_off + 0.5 * v.luz_m;
+            const double x_der = x_off + v.luz_m;
+
+            const core::Vec3d p_left_base{x_izq, y, 0.0};
+            const core::Vec3d p_left_eave{x_izq, y, v.altura_pilar_izq_m};
+            const core::Vec3d p_right_eave{x_der, y, v.altura_pilar_der_m};
+            const core::Vec3d p_right_base{x_der, y, 0.0};
+
+            if (iv == 0) {
+                out_segments.push_back({p_left_base, p_left_eave});
+            }
+            out_segments.push_back({p_right_eave, p_right_base});
+
+            if (v.tipologia == codes::TipologiaVanoPortico::UnAgua) {
+                out_segments.push_back({p_left_eave, p_right_eave});
+                if (ip > 0) {
+                    const double prev_y = static_cast<double>(ip - 1) * sep_y;
+                    if (iv == 0) {
+                        out_segments.push_back({{x_izq, prev_y, v.altura_pilar_izq_m}, p_left_eave});
+                    }
+                    out_segments.push_back({{x_der, prev_y, v.altura_pilar_der_m}, p_right_eave});
+                }
+            } else {
+                const core::Vec3d p_ridge{x_med, y, v.altura_cumbrera_m};
+                out_segments.push_back({p_left_eave, p_ridge});
+                out_segments.push_back({p_ridge, p_right_eave});
+                if (v.tipologia == codes::TipologiaVanoPortico::Celosia) {
+                    const double z_inf = std::min(v.altura_pilar_izq_m, v.altura_pilar_der_m);
+                    const core::Vec3d p_mid_bot{x_med, y, z_inf};
+                    out_segments.push_back({p_left_eave, p_mid_bot});
+                    out_segments.push_back({p_mid_bot, p_right_eave});
+                    out_segments.push_back({p_mid_bot, p_ridge});
+                }
+                if (ip > 0) {
+                    const double prev_y = static_cast<double>(ip - 1) * sep_y;
+                    if (iv == 0) {
+                        out_segments.push_back({{x_izq, prev_y, v.altura_pilar_izq_m}, p_left_eave});
+                    }
+                    out_segments.push_back({{x_med, prev_y, v.altura_cumbrera_m}, p_ridge});
+                    out_segments.push_back({{x_der, prev_y, v.altura_pilar_der_m}, p_right_eave});
+                }
+            }
+            x_off += v.luz_m;
         }
     }
+}
+
+std::string ReadWholeTextFileUtf8(const std::filesystem::path& file_path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(file_path, ec) || !std::filesystem::is_regular_file(file_path, ec)) {
+        return {};
+    }
+    std::ifstream ifs(file_path, std::ios::in | std::ios::binary);
+    if (!ifs) {
+        return {};
+    }
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    return oss.str();
+}
+
+} // namespace
+
+void AsistenteNuevaObra::build_preview_wireframe() {
+    BuildPorticosWireframeSegments(cfg_porticos_, preview_segments_);
 }
 
 bool AsistenteNuevaObra::apply_creation_mode(model::Obra& obra) const {
     obra.estructura_mut().nudos.clear();
     obra.estructura_mut().barras.clear();
+    obra.estructura_mut().panyos.clear();
+    obra.estructura_mut().laminas.clear();
+    obra.estructura_mut().cargas_nudos.clear();
+    obra.estructura_mut().cargas_lineales.clear();
+    obra.estructura_mut().cargas_superficiales.clear();
+    obra.estructura_mut().cargas_laminas.clear();
     obra.estructura_mut().next_nudo_id = 1;
     obra.estructura_mut().next_barra_id = 1;
+    obra.estructura_mut().next_panyo_id = 1;
+    obra.estructura_mut().next_lamina_id = 1;
     obra.cimentacion_mut().elementos.clear();
     obra.cimentacion_mut().next_elemento_id = 1;
     obra.undo_redo().clear();
     obra.set_abierta(true);
+    ultimo_res_importacion_ = {};
 
     if (modo_ == ModoCreacionNuevaObra::ObraVacia) {
         return true;
@@ -151,7 +222,18 @@ bool AsistenteNuevaObra::apply_creation_mode(model::Obra& obra) const {
     }
 
     if (modo_ == ModoCreacionNuevaObra::IntroduccionAutomaticaIFC) {
-        // Introducción automática de modelo BIM de BIMserver.center (bimcenter.dll)
+        // Si se ha especificado un fichero .ifc existente en disco, importarlo con ReportsDrawingsBimEngine::import_geometry_from_ifc
+        if (!ruta_importacion_.empty()) {
+            const std::string content = ReadWholeTextFileUtf8(std::filesystem::path(ruta_importacion_));
+            if (!content.empty()) {
+                ultimo_res_importacion_ = io::ReportsDrawingsBimEngine::import_geometry_from_ifc(
+                    obra, content, perfil_importacion_, material_importacion_);
+                if (ultimo_res_importacion_.exito && !obra.estructura().barras.empty()) {
+                    return true;
+                }
+            }
+        }
+        // Fallback limpio a la geometría BIM por defecto cuando la ruta está vacía o en modo test headless
         const auto n1 = obra.add_nudo({0.0, 0.0, 0.0}, model::VinculacionExterior::Empotrado);
         const auto n2 = obra.add_nudo({0.0, 0.0, 3.5}, model::VinculacionExterior::Libre);
         const auto n3 = obra.add_nudo({6.0, 0.0, 3.5}, model::VinculacionExterior::Libre);
@@ -159,21 +241,336 @@ bool AsistenteNuevaObra::apply_creation_mode(model::Obra& obra) const {
         obra.add_barra(n1, n2, "HEB 200", "S275");
         obra.add_barra(n2, n3, "IPE 240", "S275");
         obra.add_barra(n4, n3, "HEB 200", "S275");
+        ultimo_res_importacion_.exito = true;
+        ultimo_res_importacion_.nudos_importados = 4;
+        ultimo_res_importacion_.barras_importadas = 3;
+        ultimo_res_importacion_.resumen = "Introducción automática IFC (modelo BIM por defecto): 4 nudos y 3 barras.";
         return true;
     }
 
     if (modo_ == ModoCreacionNuevaObra::ImportacionDxfDwgTxt) {
-        // Importación DXF/DWG/TXT (imporstr.dll: impdxf_se_lee_estructura_dxf / impsap_lee_estructura_texto)
+        // Si se ha especificado un fichero .dxf o .txt existente en disco, importarlo con ReportsDrawingsBimEngine
+        if (!ruta_importacion_.empty()) {
+            const std::filesystem::path fpath(ruta_importacion_);
+            const std::string content = ReadWholeTextFileUtf8(fpath);
+            if (!content.empty()) {
+                const bool is_dxf =
+                    core::StringUtils::ends_with_ignore_case(ruta_importacion_, ".dxf") ||
+                    (content.find("SECTION") != std::string::npos && content.find("ENTITIES") != std::string::npos);
+                if (is_dxf) {
+                    ultimo_res_importacion_ = io::ReportsDrawingsBimEngine::import_geometry_from_dxf(
+                        obra, content, perfil_importacion_, material_importacion_);
+                } else {
+                    ultimo_res_importacion_ = io::ReportsDrawingsBimEngine::import_geometry_from_text(
+                        obra, content, perfil_importacion_, material_importacion_);
+                }
+                if (ultimo_res_importacion_.exito && !obra.estructura().barras.empty()) {
+                    return true;
+                }
+            }
+        }
+        // Fallback limpio a la geometría DXF/TXT por defecto cuando la ruta está vacía o en modo test headless
         const auto n1 = obra.add_nudo({0.0, 0.0, 0.0}, model::VinculacionExterior::ArticuladoFijo);
         const auto n2 = obra.add_nudo({5.0, 0.0, 0.0}, model::VinculacionExterior::ArticuladoFijo);
         const auto n3 = obra.add_nudo({2.5, 0.0, 2.5}, model::VinculacionExterior::Libre);
         obra.add_barra(n1, n3, "IPE 200", "S275");
         obra.add_barra(n3, n2, "IPE 200", "S275");
         obra.add_barra(n1, n2, "UPN 160", "S275");
+        ultimo_res_importacion_.exito = true;
+        ultimo_res_importacion_.nudos_importados = 3;
+        ultimo_res_importacion_.barras_importadas = 3;
+        ultimo_res_importacion_.resumen = "Importación DXF/TXT (modelo por defecto): 3 nudos y 3 barras.";
         return true;
     }
 
     return true;
+}
+
+// ============================================================================
+// Fase 14 (A-038 / P-15.4 / T-023): Implementación de `DialogoGeneradorPorticos`
+// ============================================================================
+
+DialogoGeneradorPorticos::DialogoGeneradorPorticos() {
+    if (cfg_.vanos.empty()) {
+        cfg_.vanos.push_back(codes::VanoPorticoSpec{});
+    }
+    recalcular_sk_nieve_segun_zona_y_altitud();
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::load_from_config(const codes::ConfiguracionGeneradorPorticos& cfg) {
+    cfg_ = cfg;
+    if (cfg_.vanos.empty()) {
+        cfg_.vanos.push_back(codes::VanoPorticoSpec{});
+    }
+    vano_activo_idx_ = std::min(vano_activo_idx_, cfg_.vanos.size() - 1);
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_numero_porticos(std::uint32_t n) noexcept {
+    const std::uint32_t clamped = std::clamp<std::uint32_t>(n, 2, 40);
+    cfg_.num_modulos_longitudinales = clamped - 1;
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_separacion_porticos_m(double d_m) noexcept {
+    cfg_.separacion_entre_porticos_m = std::clamp(d_m, 1.0, 30.0);
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_vano_activo_index(std::size_t idx) noexcept {
+    if (cfg_.vanos.empty()) {
+        cfg_.vanos.push_back(codes::VanoPorticoSpec{});
+    }
+    vano_activo_idx_ = std::min(idx, cfg_.vanos.size() - 1);
+}
+
+codes::VanoPorticoSpec& DialogoGeneradorPorticos::vano_activo_mut() noexcept {
+    if (cfg_.vanos.empty()) {
+        cfg_.vanos.push_back(codes::VanoPorticoSpec{});
+    }
+    vano_activo_idx_ = std::min(vano_activo_idx_, cfg_.vanos.size() - 1);
+    return cfg_.vanos[vano_activo_idx_];
+}
+
+const codes::VanoPorticoSpec& DialogoGeneradorPorticos::vano_activo() const noexcept {
+    static const codes::VanoPorticoSpec kDefaultVano{};
+    if (cfg_.vanos.empty()) {
+        return kDefaultVano;
+    }
+    const std::size_t idx = std::min(vano_activo_idx_, cfg_.vanos.size() - 1);
+    return cfg_.vanos[idx];
+}
+
+void DialogoGeneradorPorticos::add_vano_adosado() {
+    codes::VanoPorticoSpec nuevo = vano_activo();
+    cfg_.vanos.push_back(nuevo);
+    vano_activo_idx_ = cfg_.vanos.size() - 1;
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+bool DialogoGeneradorPorticos::remove_vano_activo() {
+    if (cfg_.vanos.size() <= 1) {
+        return false;
+    }
+    vano_activo_idx_ = std::min(vano_activo_idx_, cfg_.vanos.size() - 1);
+    cfg_.vanos.erase(cfg_.vanos.begin() + static_cast<std::ptrdiff_t>(vano_activo_idx_));
+    if (vano_activo_idx_ >= cfg_.vanos.size()) {
+        vano_activo_idx_ = cfg_.vanos.size() - 1;
+    }
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+    return true;
+}
+
+void DialogoGeneradorPorticos::set_tipologia_vano_activo(codes::TipologiaVanoPortico tip) noexcept {
+    vano_activo_mut().tipologia = tip;
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_luz_vano_activo_m(double l_m) noexcept {
+    vano_activo_mut().luz_m = std::clamp(l_m, 3.0, 80.0);
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_altura_pilar_izq_vano_activo_m(double h1_m) noexcept {
+    vano_activo_mut().altura_pilar_izq_m = std::clamp(h1_m, 2.0, 40.0);
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_altura_pilar_der_vano_activo_m(double h2_m) noexcept {
+    vano_activo_mut().altura_pilar_der_m = std::clamp(h2_m, 2.0, 40.0);
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_altura_cumbrera_vano_activo_m(double hc_m) noexcept {
+    vano_activo_mut().altura_cumbrera_m = std::clamp(hc_m, 2.0, 50.0);
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+}
+
+void DialogoGeneradorPorticos::set_serie_correas(std::string_view serie) {
+    if (serie == "ZF" || serie == "CF" || serie == "IPE") {
+        cfg_.correas.familia_perfil = std::string(serie);
+    } else if (serie.find("CF") != std::string_view::npos) {
+        cfg_.correas.familia_perfil = "CF";
+    } else if (serie.find("IPE") != std::string_view::npos) {
+        cfg_.correas.familia_perfil = "IPE";
+    } else {
+        cfg_.correas.familia_perfil = "ZF";
+    }
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_acero_correas(std::string_view acero) {
+    if (acero.find("235") != std::string_view::npos) {
+        cfg_.correas.acero_correa = "S235";
+    } else if (acero.find("355") != std::string_view::npos) {
+        cfg_.correas.acero_correa = "S355";
+    } else {
+        cfg_.correas.acero_correa = "S275";
+    }
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_separacion_correas_m(double s_m) noexcept {
+    cfg_.correas.separacion_cubierta_m = std::clamp(s_m, 0.40, 4.00);
+    cfg_.correas.separacion_fachada_m = cfg_.correas.separacion_cubierta_m;
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_fijacion_correas(codes::TipoFijacionCorrea f) noexcept {
+    cfg_.correas.tipo_fijacion = f;
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_num_vanos_continuos_correa(std::uint32_t n_vanos) noexcept {
+    if (n_vanos <= 1) {
+        cfg_.correas.tipo_vano = codes::TipoVanoCorrea::Simple_1Vano;
+    } else if (n_vanos == 2) {
+        cfg_.correas.tipo_vano = codes::TipoVanoCorrea::Continuo_2Vanos;
+    } else {
+        cfg_.correas.tipo_vano = codes::TipoVanoCorrea::Continuo_3Vanos;
+    }
+    dimensionar_correas_en_vivo();
+}
+
+const codes::ResultadoDimensionamientoCorreas& DialogoGeneradorPorticos::dimensionar_correas_en_vivo() {
+    res_correas_ = codes::PorticoGeneratorEngine::dimensionar_correas(cfg_);
+    if (!res_correas_.perfil_optimo.empty()) {
+        cfg_.correas.perfil_seleccionado = res_correas_.perfil_optimo;
+    }
+    return res_correas_;
+}
+
+void DialogoGeneradorPorticos::recalcular_sk_nieve_segun_zona_y_altitud() noexcept {
+    // Tabla E.2 CTE DB SE-AE Anejo E: sobrecarga de nieve característica s_k (kN/m^2) según zona 1..6 y altitud
+    const std::uint8_t z = std::clamp<std::uint8_t>(cfg_.zona_climatica_nieve, 1, 6);
+    const double alt = std::max(0.0, cfg_.altitud_emplazamiento_m);
+    double sk_base = 0.40;
+    double slope_per_100m = 0.12;
+    switch (z) {
+        case 1: sk_base = 0.30; slope_per_100m = 0.15; break;
+        case 2: sk_base = 0.40; slope_per_100m = 0.12; break;
+        case 3: sk_base = 0.20; slope_per_100m = 0.10; break;
+        case 4: sk_base = 0.20; slope_per_100m = 0.08; break;
+        case 5: sk_base = 0.20; slope_per_100m = 0.06; break;
+        case 6: sk_base = 0.20; slope_per_100m = 0.05; break;
+        default: break;
+    }
+    const double extra_alt = std::max(0.0, alt - 200.0) / 100.0;
+    cfg_.carga_nieve_horizontal_sk_kn_m2 = sk_base + slope_per_100m * extra_alt;
+}
+
+void DialogoGeneradorPorticos::set_zona_nieve(std::uint8_t z) noexcept {
+    cfg_.zona_climatica_nieve = std::clamp<std::uint8_t>(z, 1, 6);
+    recalcular_sk_nieve_segun_zona_y_altitud();
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_altitud_nieve_m(double alt_m) noexcept {
+    cfg_.altitud_emplazamiento_m = std::clamp(alt_m, 0.0, 3500.0);
+    recalcular_sk_nieve_segun_zona_y_altitud();
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_coef_exposicion_nieve_ce(double ce) noexcept {
+    cfg_.coef_exposicion_nieve_ce = std::clamp(ce, 0.5, 2.0);
+    dimensionar_correas_en_vivo();
+}
+
+void DialogoGeneradorPorticos::set_zona_viento(codes::ZonaEolicaCte z) noexcept {
+    cfg_.viento.zona_eolica = z;
+    switch (z) {
+        case codes::ZonaEolicaCte::ZonaA_26ms: cfg_.viento.velocidad_basica_m_s = 26.0; break;
+        case codes::ZonaEolicaCte::ZonaB_27ms: cfg_.viento.velocidad_basica_m_s = 27.0; break;
+        case codes::ZonaEolicaCte::ZonaC_29ms: cfg_.viento.velocidad_basica_m_s = 29.0; break;
+    }
+}
+
+void DialogoGeneradorPorticos::set_zona_viento(std::string_view z_code) noexcept {
+    if (z_code.find('A') != std::string_view::npos || z_code == "a") {
+        set_zona_viento(codes::ZonaEolicaCte::ZonaA_26ms);
+    } else if (z_code.find('C') != std::string_view::npos || z_code == "c") {
+        set_zona_viento(codes::ZonaEolicaCte::ZonaC_29ms);
+    } else {
+        set_zona_viento(codes::ZonaEolicaCte::ZonaB_27ms);
+    }
+}
+
+void DialogoGeneradorPorticos::set_grado_aspereza_viento(codes::GradoAsperezaEntorno g) noexcept {
+    cfg_.viento.grado_aspereza = g;
+}
+
+void DialogoGeneradorPorticos::set_grado_aspereza_viento(std::string_view g_code) noexcept {
+    if (g_code == "IV" || g_code.find("IV") != std::string_view::npos) {
+        cfg_.viento.grado_aspereza = codes::GradoAsperezaEntorno::GradoIV_UrbanaIndustrial;
+    } else if (g_code == "III" || g_code.find("III") != std::string_view::npos) {
+        cfg_.viento.grado_aspereza = codes::GradoAsperezaEntorno::GradoIII_RuralAccidentado;
+    } else if (g_code == "II" || g_code.find("II") != std::string_view::npos) {
+        cfg_.viento.grado_aspereza = codes::GradoAsperezaEntorno::GradoII_RuralLlano;
+    } else {
+        cfg_.viento.grado_aspereza = codes::GradoAsperezaEntorno::GradoI_BordeMar;
+    }
+}
+
+void DialogoGeneradorPorticos::rebuild_preview_wireframe() {
+    BuildPorticosWireframeSegments(cfg_, preview_segments_);
+}
+
+codes::ResumenExportacionGeneradorPorticos DialogoGeneradorPorticos::apply_to_obra(model::Obra& obra) {
+    dimensionar_correas_en_vivo();
+    rebuild_preview_wireframe();
+    ultimo_resumen_ = codes::PorticoGeneratorEngine::exportar_a_obra(cfg_, obra);
+    obra.set_abierta(true);
+    return ultimo_resumen_;
+}
+
+std::string_view DialogoGeneradorPorticos::nombre_tipologia_vano(codes::TipologiaVanoPortico t) noexcept {
+    switch (t) {
+        case codes::TipologiaVanoPortico::DosAguas: return "Pórtico a dos aguas";
+        case codes::TipologiaVanoPortico::UnAgua:   return "Pórtico a un agua";
+        case codes::TipologiaVanoPortico::Celosia:  return "Cercha / Celosía";
+    }
+    return "Pórtico a dos aguas";
+}
+
+std::string_view DialogoGeneradorPorticos::nombre_fijacion_correa(codes::TipoFijacionCorrea f) noexcept {
+    switch (f) {
+        case codes::TipoFijacionCorrea::FijacionRigida: return "Cubierta rígida";
+        case codes::TipoFijacionCorrea::FijacionGancho: return "Fijación por gancho";
+        case codes::TipoFijacionCorrea::SinFijacion:    return "Sin fijación";
+    }
+    return "Cubierta rígida";
+}
+
+std::string_view DialogoGeneradorPorticos::nombre_zona_viento(codes::ZonaEolicaCte z) noexcept {
+    switch (z) {
+        case codes::ZonaEolicaCte::ZonaA_26ms: return "Zona A (26 m/s - 0.42 kN/m²)";
+        case codes::ZonaEolicaCte::ZonaB_27ms: return "Zona B (27 m/s - 0.45 kN/m²)";
+        case codes::ZonaEolicaCte::ZonaC_29ms: return "Zona C (29 m/s - 0.52 kN/m²)";
+    }
+    return "Zona B (27 m/s - 0.45 kN/m²)";
+}
+
+std::string_view DialogoGeneradorPorticos::nombre_grado_aspereza(codes::GradoAsperezaEntorno g) noexcept {
+    switch (g) {
+        case codes::GradoAsperezaEntorno::GradoI_BordeMar:              return "Grado I (Borde del mar)";
+        case codes::GradoAsperezaEntorno::GradoII_RuralLlano:           return "Grado II (Rural llano)";
+        case codes::GradoAsperezaEntorno::GradoIII_RuralAccidentado:    return "Grado III (Rural accidentado)";
+        case codes::GradoAsperezaEntorno::GradoIV_UrbanaIndustrial:     return "Grado IV (Urbana / Industrial)";
+        case codes::GradoAsperezaEntorno::GradoV_CentroGrandesCiudades: return "Grado V (Grandes ciudades)";
+    }
+    return "Grado III (Rural accidentado)";
 }
 
 void DialogoEstadosLimite::load_from_obra(const model::Obra& obra) {

@@ -45,7 +45,9 @@ enum class ActiveModalDialog : std::uint8_t {
   CargaNudo = 14,              ///< Fase 14 (A-037): `Carga_nudo_nueva_carga` / `Carga_nudo_editar_carga` / `Carga_nudo_desp_y_giros_prescritos`
   CargaBarra = 15,             ///< Fase 14 (A-037): `Carga_barra_nueva_carga` / `Carga_barra_editar_carga` / `Editar_hipotesis_cargas_barras`
   CargaSuperficialPanyo = 16,  ///< Fase 14 (A-037): `nueva_superficie_carga` / `editar_superficie_carga` / `Editar_hipotesis_superficie_carga`
-  CargaLamina = 17             ///< Fase 14 (A-037): `nueva_carga_lamina` / `editar_carga_lamina` / `editar_hipotesis_cargas_laminas`
+  CargaLamina = 17,            ///< Fase 14 (A-037): `nueva_carga_lamina` / `editar_carga_lamina` / `editar_hipotesis_cargas_laminas`
+  GeneradorPorticos = 18,      ///< Fase 14 (A-038): `ed3genport` — Diálogo modal interactivo del Generador de Pórticos
+  ImportacionDxfIfc = 19       ///< Fase 14 (A-038): Asistente de importación DXF/TXT e IFC con selector de archivo
 };
 
 /**
@@ -222,6 +224,14 @@ public:
     return dlg_carga_lamina_;
   }
 
+  // Fase 14 (A-038 / P-15.4 / T-023): Diálogo modal interactivo del Generador de Pórticos (`ed3genport`)
+  DialogoGeneradorPorticos &dlg_generador_porticos() noexcept {
+    return dlg_generador_porticos_;
+  }
+  const DialogoGeneradorPorticos &dlg_generador_porticos() const noexcept {
+    return dlg_generador_porticos_;
+  }
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -347,6 +357,12 @@ public:
   bool confirm_carga_lamina_dialog();
   bool confirm_active_load_modal_dialog();
 
+  // Fase 14 (A-038 / P-15.4 / T-023): Apertura y confirmación del Generador de Pórticos e Importación DXF/TXT/IFC
+  bool open_generador_porticos_dialog();
+  bool confirm_generador_porticos_dialog();
+  bool open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra modo);
+  bool confirm_importacion_dxf_ifc_dialog();
+
   const solver::SolverSummary &last_solver_summary() const noexcept {
     return last_solver_summary_;
   }
@@ -444,6 +460,9 @@ private:
   DialogoCargaBarra dlg_carga_barra_{};
   DialogoCargaSuperficialPanyo dlg_carga_panyo_{};
   DialogoCargaLamina dlg_carga_lamina_{};
+
+  // Fase 14 (A-038): Instancia del diálogo modal del Generador de Pórticos (`ed3genport`)
+  DialogoGeneradorPorticos dlg_generador_porticos_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

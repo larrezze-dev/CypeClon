@@ -3,6 +3,7 @@
 #include "codes/normativa_engine.hpp"
 #include "gui/docking_system.hpp"
 #include "gui/theme_palette.hpp"
+#include "io/reports_drawings_bim_engine.hpp"
 #include "model/obra.hpp"
 
 #include <cstdint>
@@ -147,19 +148,28 @@ public:
     const RectPx& boton_cancelar_rect() const noexcept { return boton_cancelar_rect_; }
 
     ModoCreacionNuevaObra modo_seleccionado() const noexcept { return modo_; }
-    void set_modo_seleccionado(ModoCreacionNuevaObra modo) noexcept { modo_ = modo; }
+    void set_modo_seleccionado(ModoCreacionNuevaObra modo) noexcept;
 
     const std::string& ruta_fichero_importacion() const noexcept { return ruta_importacion_; }
     void set_ruta_fichero_importacion(std::string path) { ruta_importacion_ = std::move(path); }
+
+    const std::string& perfil_importacion_defecto() const noexcept { return perfil_importacion_; }
+    void set_perfil_importacion_defecto(std::string p) { if (!p.empty()) perfil_importacion_ = std::move(p); }
+
+    const std::string& material_importacion_defecto() const noexcept { return material_importacion_; }
+    void set_material_importacion_defecto(std::string m) { if (!m.empty()) material_importacion_ = std::move(m); }
 
     const std::string& proyecto_bimserver_id() const noexcept { return proyecto_bimserver_id_; }
     void set_proyecto_bimserver_id(std::string id) { proyecto_bimserver_id_ = std::move(id); }
 
     // Previsualización vectorial 3D en CypeAreaDibujo (629, 384, 672x320)
     const std::vector<WireframeSegment3d>& preview_wireframe_3d() const noexcept { return preview_segments_; }
+    void rebuild_preview_wireframe() { build_preview_wireframe(); }
 
     codes::ConfiguracionGeneradorPorticos& config_generador_porticos_mut() noexcept { return cfg_porticos_; }
     const codes::ConfiguracionGeneradorPorticos& config_generador_porticos() const noexcept { return cfg_porticos_; }
+
+    const io::ResultadoImportacionCad& ultimo_resultado_importacion() const noexcept { return ultimo_res_importacion_; }
 
     // Aplica la inicialización geométrica según el modo seleccionado (Vacía / IFC / DXF / Generador de Pórticos)
     bool apply_creation_mode(model::Obra& obra) const;
@@ -176,8 +186,138 @@ private:
 
     ModoCreacionNuevaObra modo_{ModoCreacionNuevaObra::ObraVacia};
     std::string ruta_importacion_;
+    std::string perfil_importacion_{"IPE 200"};
+    std::string material_importacion_{"S275"};
     std::string proyecto_bimserver_id_;
     codes::ConfiguracionGeneradorPorticos cfg_porticos_{};
+    mutable io::ResultadoImportacionCad ultimo_res_importacion_{};
+    std::vector<WireframeSegment3d> preview_segments_;
+};
+
+/**
+ * @brief Fase 14 (A-038 / P-15.4 / T-023): Diálogo Modal Interactivo del Generador de Pórticos
+ *        (`ed3genport` en `ed3dlib.dll`).
+ */
+class DialogoGeneradorPorticos {
+public:
+    DialogoGeneradorPorticos();
+
+    void load_from_config(const codes::ConfiguracionGeneradorPorticos& cfg);
+    codes::ResumenExportacionGeneradorPorticos apply_to_obra(model::Obra& obra);
+
+    codes::ConfiguracionGeneradorPorticos& config_mut() noexcept { return cfg_; }
+    const codes::ConfiguracionGeneradorPorticos& config() const noexcept { return cfg_; }
+
+    // Geometría de Pórticos y Vanos
+    std::uint32_t numero_porticos() const noexcept {
+        return std::max<std::uint32_t>(2, cfg_.num_modulos_longitudinales + 1);
+    }
+    void set_numero_porticos(std::uint32_t n) noexcept;
+
+    double separacion_porticos_m() const noexcept { return cfg_.separacion_entre_porticos_m; }
+    void set_separacion_porticos_m(double d_m) noexcept;
+
+    std::size_t vano_activo_index() const noexcept { return vano_activo_idx_; }
+    void set_vano_activo_index(std::size_t idx) noexcept;
+
+    std::size_t num_vanos() const noexcept { return cfg_.vanos.size(); }
+    codes::VanoPorticoSpec& vano_activo_mut() noexcept;
+    const codes::VanoPorticoSpec& vano_activo() const noexcept;
+
+    void add_vano_adosado();
+    bool remove_vano_activo();
+
+    void set_tipologia_vano_activo(codes::TipologiaVanoPortico tip) noexcept;
+    void set_luz_vano_activo_m(double l_m) noexcept;
+    void set_altura_pilar_izq_vano_activo_m(double h1_m) noexcept;
+    void set_altura_pilar_der_vano_activo_m(double h2_m) noexcept;
+    void set_altura_cumbrera_vano_activo_m(double hc_m) noexcept;
+
+    // Cerramiento y sobrecarga gravitatoria
+    bool cerramiento_cubierta() const noexcept { return cfg_.cerramiento_cubierta; }
+    void set_cerramiento_cubierta(bool v) noexcept { cfg_.cerramiento_cubierta = v; }
+
+    bool cerramiento_lateral() const noexcept { return cfg_.cerramiento_lateral; }
+    void set_cerramiento_lateral(bool v) noexcept { cfg_.cerramiento_lateral = v; }
+
+    double peso_cerramiento_cubierta_kn_m2() const noexcept { return cfg_.peso_cerramiento_cubierta_kn_m2; }
+    void set_peso_cerramiento_cubierta_kn_m2(double q) noexcept { cfg_.peso_cerramiento_cubierta_kn_m2 = std::max(0.0, q); }
+
+    double peso_cerramiento_fachada_kn_m2() const noexcept { return cfg_.peso_cerramiento_lateral_kn_m2; }
+    void set_peso_cerramiento_fachada_kn_m2(double q) noexcept { cfg_.peso_cerramiento_lateral_kn_m2 = std::max(0.0, q); }
+
+    double sobrecarga_uso_cubierta_kn_m2() const noexcept { return cfg_.sobrecarga_cubierta_kn_m2; }
+    void set_sobrecarga_uso_cubierta_kn_m2(double q) noexcept { cfg_.sobrecarga_cubierta_kn_m2 = std::max(0.0, q); }
+
+    // Correas de cubierta y fachada + predimensionamiento en vivo
+    const std::string& serie_correas() const noexcept { return cfg_.correas.familia_perfil; }
+    void set_serie_correas(std::string_view serie);
+
+    const std::string& acero_correas() const noexcept { return cfg_.correas.acero_correa; }
+    void set_acero_correas(std::string_view acero);
+
+    double separacion_correas_m() const noexcept { return cfg_.correas.separacion_cubierta_m; }
+    void set_separacion_correas_m(double s_m) noexcept;
+
+    codes::TipoFijacionCorrea fijacion_correas() const noexcept { return cfg_.correas.tipo_fijacion; }
+    void set_fijacion_correas(codes::TipoFijacionCorrea f) noexcept;
+
+    std::uint32_t num_vanos_continuos_correa() const noexcept {
+        return static_cast<std::uint32_t>(cfg_.correas.tipo_vano);
+    }
+    void set_num_vanos_continuos_correa(std::uint32_t n_vanos) noexcept;
+
+    const codes::ResultadoDimensionamientoCorreas& resultado_correas() const noexcept { return res_correas_; }
+    const codes::ResultadoDimensionamientoCorreas& dimensionar_correas_en_vivo();
+
+    // Sobrecarga de Nieve
+    bool con_sobrecarga_nieve() const noexcept { return cfg_.con_sobrecarga_nieve; }
+    void set_con_sobrecarga_nieve(bool v) noexcept { cfg_.con_sobrecarga_nieve = v; dimensionar_correas_en_vivo(); }
+
+    std::uint8_t zona_nieve() const noexcept { return cfg_.zona_climatica_nieve; }
+    void set_zona_nieve(std::uint8_t z) noexcept;
+
+    double altitud_nieve_m() const noexcept { return cfg_.altitud_emplazamiento_m; }
+    void set_altitud_nieve_m(double alt_m) noexcept;
+
+    double coef_exposicion_nieve_ce() const noexcept { return cfg_.coef_exposicion_nieve_ce; }
+    void set_coef_exposicion_nieve_ce(double ce) noexcept;
+
+    // Acción de Viento
+    bool con_viento() const noexcept { return cfg_.viento.activo; }
+    void set_con_viento(bool v) noexcept { cfg_.viento.activo = v; }
+
+    codes::ZonaEolicaCte zona_viento() const noexcept { return cfg_.viento.zona_eolica; }
+    void set_zona_viento(codes::ZonaEolicaCte z) noexcept;
+    void set_zona_viento(std::string_view z_code) noexcept;
+
+    codes::GradoAsperezaEntorno grado_aspereza_viento() const noexcept { return cfg_.viento.grado_aspereza; }
+    void set_grado_aspereza_viento(codes::GradoAsperezaEntorno g) noexcept;
+    void set_grado_aspereza_viento(std::string_view g_code) noexcept;
+
+    bool con_huecos_presion_interior() const noexcept { return cfg_.edificio_con_huecos_abiertos; }
+    void set_con_huecos_presion_interior(bool v) noexcept { cfg_.edificio_con_huecos_abiertos = v; }
+
+    // Previsualización alámbrica 3D actualizada dinámicamente y último resumen de exportación
+    const std::vector<WireframeSegment3d>& preview_wireframe_3d() const noexcept { return preview_segments_; }
+    void rebuild_preview_wireframe();
+
+    const codes::ResumenExportacionGeneradorPorticos& ultimo_resumen_exportacion() const noexcept {
+        return ultimo_resumen_;
+    }
+
+    static std::string_view nombre_tipologia_vano(codes::TipologiaVanoPortico t) noexcept;
+    static std::string_view nombre_fijacion_correa(codes::TipoFijacionCorrea f) noexcept;
+    static std::string_view nombre_zona_viento(codes::ZonaEolicaCte z) noexcept;
+    static std::string_view nombre_grado_aspereza(codes::GradoAsperezaEntorno g) noexcept;
+
+private:
+    void recalcular_sk_nieve_segun_zona_y_altitud() noexcept;
+
+    codes::ConfiguracionGeneradorPorticos cfg_{};
+    std::size_t vano_activo_idx_{0};
+    codes::ResultadoDimensionamientoCorreas res_correas_{};
+    codes::ResumenExportacionGeneradorPorticos ultimo_resumen_{};
     std::vector<WireframeSegment3d> preview_segments_;
 };
 

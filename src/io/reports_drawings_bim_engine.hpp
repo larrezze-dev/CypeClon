@@ -258,6 +258,13 @@ public:
         std::string_view default_profile = "IPE 200",
         std::string_view default_material = "S275");
 
+    static ResultadoImportacionCad import_geometry_from_ifc(
+        model::Obra& obra,
+        std::string_view ifc_content,
+        std::string_view default_profile = "IPE 200",
+        std::string_view default_material = "S275",
+        double merge_tolerance_m = 1.0e-3);
+
     static std::string export_to_ifc(
         const model::Obra& obra,
         VersionEsquemaIfc version = VersionEsquemaIfc::IFC4_ADD2_TC1,

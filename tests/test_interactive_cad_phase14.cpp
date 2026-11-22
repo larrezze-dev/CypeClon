@@ -2,7 +2,9 @@
 #include "gui/app_window.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 
 namespace {
@@ -552,4 +554,167 @@ void run_interactive_cad_phase14_tests() {
     TEST_P14_ASSERT(app.execute_command("borrar_cargas_laminas"));
     TEST_P14_ASSERT(app.apply_exact_coordinate_expression("3.0, 2.5, 0.0"));
     TEST_P14_ASSERT(app.obra().estructura().cargas_laminas.empty());
+
+    // 8. Fase 14 (A-038 / P-15.4 / T-023): Diálogo Modal Interactivo del Generador de Pórticos (ed3genport)
+    //    y Asistentes de Importación DXF/TXT e IFC
+    // 8.1 Flujo AsistenteNuevaObra -> ModoCreacionNuevaObra::GeneradorPorticos -> ActiveModalDialog::GeneradorPorticos
+    TEST_P14_ASSERT(app.execute_command("Archivo_Nuevo"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::NuevaObraClave);
+    app.dlg_nueva_obra().set_nombre_fichero("NaveGenPortA038.ed3");
+    app.dlg_nueva_obra().set_descripcion("Nave industrial multi-vano con correas, nieve y viento CTE");
+    TEST_P14_ASSERT(app.confirm_dialogo_nueva_obra());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::AsistenteNuevaObra);
+
+    app.wizard_nueva_obra().set_modo_seleccionado(gui::ModoCreacionNuevaObra::GeneradorPorticos);
+    TEST_P14_ASSERT(app.confirm_asistente_nueva_obra());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::GeneradorPorticos);
+
+    // Configurar todos los parámetros de DialogoGeneradorPorticos (codes::ConfiguracionGeneradorPorticos):
+    auto& dlg_gp = app.dlg_generador_porticos();
+    // a) Geometría de Pórticos y Vanos Adosados + Cerramientos
+    dlg_gp.set_numero_porticos(5);
+    dlg_gp.set_separacion_porticos_m(6.50);
+    TEST_P14_ASSERT(dlg_gp.numero_porticos() == 5);
+    TEST_P14_ASSERT(std::abs(dlg_gp.separacion_porticos_m() - 6.50) < 1e-6);
+
+    dlg_gp.set_vano_activo_index(0);
+    dlg_gp.set_tipologia_vano_activo(codes::TipoPorticoNave::DosAguas);
+    dlg_gp.set_luz_vano_activo_m(18.0);
+    dlg_gp.set_altura_pilar_izq_vano_activo_m(6.50);
+    dlg_gp.set_altura_pilar_der_vano_activo_m(6.50);
+    dlg_gp.set_altura_cumbrera_vano_activo_m(8.80);
+
+    // Añadir un segundo vano adosado a un agua y un tercer vano en celosía (y eliminar el tercero para probar add/remove)
+    dlg_gp.add_vano_adosado();
+    TEST_P14_ASSERT(dlg_gp.vano_activo_index() == 1 && dlg_gp.num_vanos() == 2);
+    dlg_gp.set_tipologia_vano_activo(codes::TipoPorticoNave::UnAgua);
+    dlg_gp.set_luz_vano_activo_m(12.0);
+    dlg_gp.set_altura_pilar_izq_vano_activo_m(6.50);
+    dlg_gp.set_altura_pilar_der_vano_activo_m(5.00);
+
+    dlg_gp.add_vano_adosado();
+    TEST_P14_ASSERT(dlg_gp.vano_activo_index() == 2 && dlg_gp.num_vanos() == 3);
+    dlg_gp.set_tipologia_vano_activo(codes::TipoPorticoNave::Celosia);
+    TEST_P14_ASSERT(dlg_gp.remove_vano_activo());
+    TEST_P14_ASSERT(dlg_gp.num_vanos() == 2);
+
+    dlg_gp.set_cerramiento_cubierta(true);
+    dlg_gp.set_cerramiento_lateral(true);
+    dlg_gp.set_peso_cerramiento_cubierta_kn_m2(0.30);
+    dlg_gp.set_peso_cerramiento_fachada_kn_m2(0.35);
+    dlg_gp.set_sobrecarga_uso_cubierta_kn_m2(0.45);
+
+    // b) Correas de Cubierta y Fachada + Predimensionamiento en vivo
+    dlg_gp.set_serie_correas("CF");
+    dlg_gp.set_acero_correas("S355");
+    dlg_gp.set_separacion_correas_m(1.40);
+    dlg_gp.set_fijacion_correas(codes::TipoFijacionCorrea::Gancho);
+    dlg_gp.set_num_vanos_continuos_correa(3);
+    const auto& res_cor = dlg_gp.dimensionar_correas_en_vivo();
+    TEST_P14_ASSERT(!res_cor.perfil_optimo.empty());
+    TEST_P14_ASSERT(res_cor.perfil_optimo.find("CF-") != std::string::npos);
+    TEST_P14_ASSERT(res_cor.aprovechamiento_tension_pct > 0.0);
+    TEST_P14_ASSERT(res_cor.aprovechamiento_flecha_pct > 0.0);
+    TEST_P14_ASSERT(res_cor.num_correas_por_faldon >= 4);
+
+    // Probar también serie IPE y fijación CubiertaRigida
+    dlg_gp.set_serie_correas("IPE");
+    dlg_gp.set_fijacion_correas(codes::TipoFijacionCorrea::CubiertaRigida);
+    TEST_P14_ASSERT(dlg_gp.dimensionar_correas_en_vivo().perfil_optimo.find("IPE") != std::string::npos);
+    dlg_gp.set_serie_correas("ZF");
+
+    // c) Sobrecarga de Nieve y Acción de Viento + Previsualización alámbrica 3D dinámica
+    dlg_gp.set_zona_nieve(3);
+    dlg_gp.set_altitud_nieve_m(650.0);
+    dlg_gp.set_coef_exposicion_nieve_ce(1.15);
+    dlg_gp.set_zona_viento(codes::ZonaEolicaCte::ZonaC_29ms);
+    dlg_gp.set_grado_aspereza_viento(codes::GradoAsperezaEntorno::GradoII_RuralLlano);
+    dlg_gp.set_con_huecos_presion_interior(true);
+    TEST_P14_ASSERT(std::abs(dlg_gp.coef_exposicion_nieve_ce() - 1.15) < 1e-6);
+    TEST_P14_ASSERT(dlg_gp.con_huecos_presion_interior());
+    TEST_P14_ASSERT(dlg_gp.preview_wireframe_3d().size() >= 30);
+
+    // Confirmar DialogoGeneradorPorticos -> exporta a Obra y pasa automáticamente a DatosGenerales en modo asistente inicial
+    TEST_P14_ASSERT(app.confirm_generador_porticos_dialog());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::DatosGenerales);
+    TEST_P14_ASSERT(app.dlg_datos_generales().modo_asistente_inicial());
+    TEST_P14_ASSERT(app.obra().estructura().nudos.size() >= 35); // 5 pórticos x 2 vanos (7 nudos por pórtico)
+    TEST_P14_ASSERT(app.obra().estructura().barras.size() >= 25);
+    TEST_P14_ASSERT(!app.obra().estructura().panyos.empty());
+    TEST_P14_ASSERT(!app.obra().estructura().cargas_superficiales.empty());
+    TEST_P14_ASSERT(app.obra().estructura().hipotesis.size() >= 11); // PP, G1, N1, V1..V8
+    TEST_P14_ASSERT(app.confirm_dialogo_datos_generales());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+
+    // 8.2 Asistentes de Importación DXF/TXT e IFC desde fichero real en disco y con fallback limpio
+    const std::string tmp_dxf_path = "test_import_a038_temp.dxf";
+    const std::string tmp_txt_path = "test_import_a038_temp.txt";
+    const std::string tmp_ifc_path = "test_import_a038_temp.ifc";
+
+    {
+        std::ofstream dxf_out(tmp_dxf_path);
+        dxf_out << "0\nSECTION\n2\nENTITIES\n"
+                << "0\nLINE\n8\nPILARES\n10\n0.0\n20\n0.0\n30\n0.0\n11\n0.0\n21\n0.0\n31\n5.0\n"
+                << "0\nLINE\n8\nPILARES\n10\n8.0\n20\n0.0\n30\n0.0\n11\n8.0\n21\n0.0\n31\n5.0\n"
+                << "0\nLINE\n8\nVIGAS\n10\n0.0\n20\n0.0\n30\n5.0\n11\n8.0\n21\n0.0\n31\n5.0\n"
+                << "0\nENDSEC\n0\nEOF\n";
+    }
+    {
+        std::ofstream txt_out(tmp_txt_path);
+        txt_out << "# Nudos y barras en formato X1 Y1 Z1 X2 Y2 Z2\n"
+                << "0.0 0.0 0.0 0.0 0.0 4.5\n"
+                << "6.0 0.0 0.0 6.0 0.0 4.5\n"
+                << "0.0 0.0 4.5 6.0 0.0 4.5\n"
+                << "0.0 4.0 0.0 0.0 4.0 4.5\n";
+    }
+    {
+        std::ofstream ifc_out(tmp_ifc_path);
+        ifc_out << "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n"
+                << "#10=IFCCARTESIANPOINT((0.,0.,0.));\n"
+                << "#11=IFCCARTESIANPOINT((0.,0.,4.0));\n"
+                << "#12=IFCCARTESIANPOINT((7.5,0.,0.));\n"
+                << "#13=IFCCARTESIANPOINT((7.5,0.,4.0));\n"
+                << "#20=IFCCOLUMN('C1',#10,#11);\n"
+                << "#21=IFCCOLUMN('C2',#12,#13);\n"
+                << "#22=IFCBEAM('B1',#11,#13);\n"
+                << "ENDSEC;\nEND-ISO-10303-21;\n";
+    }
+
+    // a) Importación DXF desde fichero en disco vía AsistenteNuevaObra
+    TEST_P14_ASSERT(app.execute_command("Archivo_Nuevo"));
+    app.dlg_nueva_obra().set_nombre_fichero("ObraImportDXF");
+    TEST_P14_ASSERT(app.confirm_dialogo_nueva_obra());
+    app.wizard_nueva_obra().set_modo_seleccionado(gui::ModoCreacionNuevaObra::ImportacionDxfDwgTxt);
+    app.wizard_nueva_obra().set_ruta_fichero_importacion(tmp_dxf_path);
+    app.wizard_nueva_obra().set_perfil_importacion_defecto("IPE 270");
+    app.wizard_nueva_obra().set_material_importacion_defecto("S355");
+    TEST_P14_ASSERT(app.confirm_asistente_nueva_obra());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::DatosGenerales);
+    TEST_P14_ASSERT(app.obra().estructura().nudos.size() == 4);
+    TEST_P14_ASSERT(app.obra().estructura().barras.size() == 3);
+    TEST_P14_ASSERT(app.obra().estructura().barras.front().perfil == "IPE 270");
+    TEST_P14_ASSERT(app.confirm_dialogo_datos_generales());
+
+    // b) Importación TXT desde ActiveModalDialog::ImportacionDxfIfc (Obra_ImportarDxfTxt)
+    TEST_P14_ASSERT(app.execute_command("Obra_ImportarDxfTxt"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::ImportacionDxfIfc);
+    app.wizard_nueva_obra().set_ruta_fichero_importacion(tmp_txt_path);
+    TEST_P14_ASSERT(app.confirm_importacion_dxf_ifc_dialog());
+    TEST_P14_ASSERT(app.obra().estructura().barras.size() == 4);
+
+    // c) Importación IFC desde fichero en disco vía AsistenteNuevaObra
+    TEST_P14_ASSERT(app.execute_command("Archivo_Nuevo"));
+    app.dlg_nueva_obra().set_nombre_fichero("ObraImportIFC");
+    TEST_P14_ASSERT(app.confirm_dialogo_nueva_obra());
+    app.wizard_nueva_obra().set_modo_seleccionado(gui::ModoCreacionNuevaObra::IntroduccionAutomaticaIFC);
+    app.wizard_nueva_obra().set_ruta_fichero_importacion(tmp_ifc_path);
+    TEST_P14_ASSERT(app.confirm_asistente_nueva_obra());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::DatosGenerales);
+    TEST_P14_ASSERT(app.obra().estructura().nudos.size() == 4);
+    TEST_P14_ASSERT(app.obra().estructura().barras.size() == 3);
+    TEST_P14_ASSERT(app.confirm_dialogo_datos_generales());
+
+    std::remove(tmp_dxf_path.c_str());
+    std::remove(tmp_txt_path.c_str());
+    std::remove(tmp_ifc_path.c_str());
 }

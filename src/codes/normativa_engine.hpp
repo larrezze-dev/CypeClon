@@ -456,6 +456,7 @@ enum class TipologiaVanoPortico : std::uint8_t {
     UnAgua = 1,   ///< Pórtico a un agua (monopitch)
     Celosia = 2   ///< Cercha / celosía a dos aguas con cordón inferior horizontal
 };
+using TipoPorticoNave = TipologiaVanoPortico;
 
 enum class TipoVanoCorrea : std::uint8_t {
     Simple_1Vano = 1,
@@ -465,7 +466,10 @@ enum class TipoVanoCorrea : std::uint8_t {
 
 enum class TipoFijacionCorrea : std::uint8_t {
     FijacionRigida = 0, ///< Chapa colaborante / panel sándwich que coacciona pandeo lateral del ala superior
-    FijacionGancho = 1  ///< Fijación por gancho sin coacción lateral
+    FijacionGancho = 1, ///< Fijación por gancho sin coacción lateral
+    SinFijacion = 2,    ///< Sin fijación lateral
+    CubiertaRigida = FijacionRigida,
+    Gancho = FijacionGancho
 };
 
 struct VanoPorticoSpec {
@@ -523,6 +527,7 @@ struct ConfiguracionGeneradorPorticos {
     bool con_sobrecarga_nieve{true};
     std::uint8_t zona_climatica_nieve{2};                  ///< Zona 1..7 de invierno (CTE Anejo E)
     double altitud_emplazamiento_m{500.0};
+    double coef_exposicion_nieve_ce{1.0};                  ///< Coeficiente de exposición / forma topográfica C_e
     double carga_nieve_horizontal_sk_kn_m2{0.60};          ///< Valor característico de nieve en plano horizontal s_k (kN/m^2)
 
     // Viento (CTE DB SE-AE / EC1)
@@ -552,7 +557,7 @@ public:
     /// Calcula el coeficiente de forma de nieve mu_1 según el ángulo de inclinación del faldón alpha (grados)
     static double coeficiente_forma_nieve_mu1(double angulo_faldon_deg) noexcept;
 
-    /// Calcula la carga de nieve superficial proyectada sobre el faldón q_n = mu_1 * s_k (kN/m^2)
+    /// Calcula la carga de nieve superficial proyectada sobre el faldón q_n = mu_1 * C_e * s_k (kN/m^2)
     static double calcular_carga_nieve_faldon_kn_m2(
         const ConfiguracionGeneradorPorticos& cfg,
         double angulo_faldon_deg) noexcept;
@@ -560,6 +565,10 @@ public:
     /// Dimensiona las correas de cubierta comprobando flexión y flecha bajo peso propio, sobrecarga, nieve y viento
     static ResultadoDimensionamientoCorreas dimensionar_correas_cubierta(
         const ConfiguracionGeneradorPorticos& cfg);
+    static ResultadoDimensionamientoCorreas dimensionar_correas(
+        const ConfiguracionGeneradorPorticos& cfg) {
+        return dimensionar_correas_cubierta(cfg);
+    }
 
     /// Exporta la nave completa (nudos, pilares, dinteles/celosías, vigas de atado, hastiales, paños, hipótesis y cargas) a `model::Obra`
     static ResumenExportacionGeneradorPorticos exportar_a_obra(
