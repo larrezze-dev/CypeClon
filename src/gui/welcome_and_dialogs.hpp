@@ -1,10 +1,15 @@
 #pragma once
 
+#include "cad/results_visualization_engine.hpp"
+#include "codes/design_check_engine.hpp"
 #include "codes/normativa_engine.hpp"
+#include "connections/connections_engine.hpp"
+#include "foundation/foundation_engine.hpp"
 #include "gui/docking_system.hpp"
 #include "gui/theme_palette.hpp"
 #include "io/reports_drawings_bim_engine.hpp"
 #include "model/obra.hpp"
+#include "solver/solver_engine.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -986,5 +991,360 @@ private:
     model::CargaLamina3d carga_{};
 };
 
+// ============================================================================
+// FASE 14 (A-039 / P-15.5 / T-024): Diálogos Modales Interactivos de Consulta
+// de Resultados 3D, Edición Modal de Zapatas/Placas de Anclaje y Exportación a
+// Disco (`GetSaveFileNameW`)
+// ============================================================================
+
+/**
+ * @brief Diálogo modal interactivo de Consulta de Resultados 3D
+ * (`Calculo_esfuerzos3D` / `ActiveModalDialog::ConsultaResultados3d`):
+ * permite seleccionar Hipótesis o Combinación activa (`ELU`, `ELS`, `Sismo`),
+ * ley de esfuerzo en barras ($N, T_y, T_z, M_t, M_y, M_z$ y envolventes máx/mín),
+ * magnitud de isovalores en láminas (Von Mises, esfuerzos unitarios,
+ * desplazamientos, cuantías Wood-Armer), factor de escala de deformada 3D,
+ * activación de reacciones en apoyos y coloreado por porcentaje de
+ * aprovechamiento, actualizando en vivo `ResultsVisualizationEngine` sobre
+ * `CypeAreaDibujo`.
+ */
+class DialogoConsultaResultados3d {
+public:
+    static constexpr int kWidthPx  = 780;
+    static constexpr int kHeightPx = 560;
+
+    void sync_with_results(const model::Obra& obra,
+                           const solver::SolverSummary& solver_results);
+
+    cad::ModoOrigenDeformada origen_caso() const noexcept { return origen_caso_; }
+    void set_origen_caso(cad::ModoOrigenDeformada o) noexcept { origen_caso_ = o; }
+
+    std::uint32_t caso_o_combinacion_id() const noexcept { return caso_o_combinacion_id_; }
+    void set_caso_o_combinacion_id(std::uint32_t cid) noexcept { caso_o_combinacion_id_ = cid; }
+
+    void seleccionar_combinacion_tipo(const model::Obra& obra,
+                                      const solver::SolverSummary& solver_results,
+                                      std::string_view tipo_elu_els_sismo);
+
+    cad::ComponenteEsfuerzoBarra componente_esfuerzo_barra() const noexcept {
+        return componente_esfuerzo_barra_;
+    }
+    void set_componente_esfuerzo_barra(cad::ComponenteEsfuerzoBarra c) noexcept {
+        componente_esfuerzo_barra_ = c;
+    }
+
+    bool usar_envolvente_barras() const noexcept { return usar_envolvente_barras_; }
+    void set_usar_envolvente_barras(bool env) noexcept { usar_envolvente_barras_ = env; }
+
+    cad::MagnitudIsovalorLamina magnitud_isovalor_lamina() const noexcept {
+        return magnitud_isovalor_lamina_;
+    }
+    void set_magnitud_isovalor_lamina(cad::MagnitudIsovalorLamina m) noexcept {
+        magnitud_isovalor_lamina_ = m;
+    }
+
+    cad::ComponenteColorDeformada componente_color_deformada() const noexcept {
+        return componente_color_deformada_;
+    }
+    void set_componente_color_deformada(cad::ComponenteColorDeformada c) noexcept {
+        componente_color_deformada_ = c;
+    }
+
+    double factor_escala_deformada() const noexcept { return factor_escala_deformada_; }
+    void set_factor_escala_deformada(double f) noexcept;
+
+    double factor_escala_diagramas() const noexcept { return factor_escala_diagramas_; }
+    void set_factor_escala_diagramas(double f) noexcept;
+
+    bool mostrar_deformada_3d() const noexcept { return mostrar_deformada_3d_; }
+    void set_mostrar_deformada_3d(bool v) noexcept { mostrar_deformada_3d_ = v; }
+
+    bool mostrar_diagramas_barras() const noexcept { return mostrar_diagramas_barras_; }
+    void set_mostrar_diagramas_barras(bool v) noexcept { mostrar_diagramas_barras_ = v; }
+
+    bool mostrar_isovalores_laminas() const noexcept { return mostrar_isovalores_laminas_; }
+    void set_mostrar_isovalores_laminas(bool v) noexcept { mostrar_isovalores_laminas_ = v; }
+
+    bool mostrar_reacciones_apoyos() const noexcept { return mostrar_reacciones_apoyos_; }
+    void set_mostrar_reacciones_apoyos(bool v) noexcept { mostrar_reacciones_apoyos_ = v; }
+
+    bool colorear_por_aprovechamiento() const noexcept { return colorear_por_aprovechamiento_; }
+    void set_colorear_por_aprovechamiento(bool v) noexcept { colorear_por_aprovechamiento_ = v; }
+
+    bool suavizar_isovalores_en_nudos() const noexcept { return suavizar_isovalores_en_nudos_; }
+    void set_suavizar_isovalores_en_nudos(bool v) noexcept { suavizar_isovalores_en_nudos_ = v; }
+
+    std::string current_case_label(const model::Obra& obra,
+                                   const solver::SolverSummary& solver_results) const;
+
+    bool apply_to_visualization(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        const codes::ResumenComprobacionObra& design_summary,
+        cad::EscenaDeformada3d& out_deformed,
+        std::vector<cad::DiagramaEsfuerzoBarra3d>& out_bar_diagrams,
+        cad::MapaIsovaloresLamina3d& out_shell_isovalues,
+        std::vector<cad::VectorReaccionApoyo3d>& out_support_reactions,
+        std::vector<cad::ColorAprovechamientoBarra3d>& out_utilization_colors) const;
+
+private:
+    cad::ModoOrigenDeformada origen_caso_{cad::ModoOrigenDeformada::HipotesisSimple};
+    std::uint32_t caso_o_combinacion_id_{1};
+    cad::ComponenteEsfuerzoBarra componente_esfuerzo_barra_{cad::ComponenteEsfuerzoBarra::Flector_My};
+    bool usar_envolvente_barras_{false};
+    cad::MagnitudIsovalorLamina magnitud_isovalor_lamina_{cad::MagnitudIsovalorLamina::Tension_VonMises_Max};
+    cad::ComponenteColorDeformada componente_color_deformada_{cad::ComponenteColorDeformada::DesplazamientoTotal_U};
+    double factor_escala_deformada_{50.0};
+    double factor_escala_diagramas_{0.15};
+    bool mostrar_deformada_3d_{true};
+    bool mostrar_diagramas_barras_{true};
+    bool mostrar_isovalores_laminas_{true};
+    bool mostrar_reacciones_apoyos_{true};
+    bool colorear_por_aprovechamiento_{true};
+    bool suavizar_isovalores_en_nudos_{true};
+};
+
+/**
+ * @brief Tipo de elemento de cimentación editado en `DialogoEdicionElementoCimentacion`.
+ */
+enum class ModoElementoCimentacionModal : std::uint8_t {
+    Zapata = 0,          ///< `editar_zapata`
+    Encepado = 1,        ///< `editar_encepado`
+    VigaCimentacion = 2  ///< `editar_viga_atado` / `editar_viga_centradora`
+};
+
+/**
+ * @brief Diálogo modal interactivo de edición, comprobación y dimensionamiento
+ * en vivo de Zapatas, Encepados y Vigas de atado/centradoras en la solapa
+ * Cimentación (`ActiveModalDialog::EdicionElementoCimentacion`).
+ */
+class DialogoEdicionElementoCimentacion {
+public:
+    static constexpr int kWidthPx  = 740;
+    static constexpr int kHeightPx = 540;
+
+    void load_zapata(const model::Obra& obra,
+                     const foundation::ModeloCompletoCimentacion& fm,
+                     std::uint32_t zapata_id);
+    void load_encepado(const model::Obra& obra,
+                       const foundation::ModeloCompletoCimentacion& fm,
+                       std::uint32_t encepado_id);
+    void load_viga(const model::Obra& obra,
+                   const foundation::ModeloCompletoCimentacion& fm,
+                   std::uint32_t viga_id);
+
+    ModoElementoCimentacionModal modo() const noexcept { return modo_; }
+    std::uint32_t element_id() const noexcept { return element_id_; }
+
+    foundation::ZapataCimentacion& zapata_mut() noexcept { return zapata_; }
+    const foundation::ZapataCimentacion& zapata() const noexcept { return zapata_; }
+
+    foundation::EncepadoCimentacion& encepado_mut() noexcept { return encepado_; }
+    const foundation::EncepadoCimentacion& encepado() const noexcept { return encepado_; }
+
+    foundation::VigaCimentacion& viga_mut() noexcept { return viga_; }
+    const foundation::VigaCimentacion& viga() const noexcept { return viga_; }
+
+    const foundation::ResultadoComprobacionZapata& resultado_zapata() const noexcept { return res_zapata_; }
+    const foundation::ResultadoComprobacionEncepado& resultado_encepado() const noexcept { return res_encepado_; }
+    const foundation::ResultadoComprobacionVigaCimentacion& resultado_viga() const noexcept { return res_viga_; }
+
+    // Setters geométricos y de armado para Zapata
+    void set_dimensiones_zapata_m(double ancho_x_m, double largo_y_m, double canto_h_m) noexcept;
+    void set_armado_zapata(std::uint32_t n_barras_x, double diam_x_mm,
+                           std::uint32_t n_barras_y, double diam_y_mm) noexcept;
+    void set_tension_admisible_terreno_kpa(double q_adm_kpa) noexcept;
+    double tension_admisible_terreno_kpa() const noexcept { return tension_adm_kpa_override_; }
+
+    // Setters geométricos y de armado para Encepado
+    void set_dimensiones_encepado_m(double ancho_x_m, double largo_y_m, double canto_h_m) noexcept;
+    void set_tipo_encepado(foundation::TipoEncepado tipo) noexcept;
+    void set_armado_tirante_encepado(std::uint32_t n_barras, double diam_mm) noexcept;
+
+    // Setters geométricos y de armado para Viga de atado/centradora
+    void set_dimensiones_viga_m(double ancho_b_m, double canto_h_m) noexcept;
+    void set_armado_viga(std::uint32_t n_sup, double diam_sup_mm,
+                         std::uint32_t n_inf, double diam_inf_mm,
+                         double diam_estribos_mm, double sep_estribos_m) noexcept;
+
+    // Comprobación y dimensionamiento en vivo usando FoundationEngine
+    bool comprobar_en_vivo(const model::Obra& obra,
+                           const solver::SolverSummary& solver_results);
+    bool dimensionar_en_vivo(const model::Obra& obra,
+                             const solver::SolverSummary& solver_results);
+
+    // Aplica los cambios al modelo de cimentación y a la obra
+    bool apply_to_foundation(model::Obra& obra,
+                             foundation::ModeloCompletoCimentacion& fm) const;
+
+    const std::string& diagnostico_en_vivo() const noexcept { return diagnostico_en_vivo_; }
+    double aprovechamiento_actual() const noexcept;
+    bool cumple_actual() const noexcept;
+
+private:
+    void sync_diagnostico();
+
+    ModoElementoCimentacionModal modo_{ModoElementoCimentacionModal::Zapata};
+    std::uint32_t element_id_{0};
+    foundation::ZapataCimentacion zapata_{};
+    foundation::EncepadoCimentacion encepado_{};
+    foundation::VigaCimentacion viga_{};
+    foundation::ResultadoComprobacionZapata res_zapata_{};
+    foundation::ResultadoComprobacionEncepado res_encepado_{};
+    foundation::ResultadoComprobacionVigaCimentacion res_viga_{};
+    double tension_adm_kpa_override_{200.0};
+    std::string diagnostico_en_vivo_;
+};
+
+/**
+ * @brief Diálogo modal interactivo de edición, comprobación y dimensionamiento
+ * en vivo de Placas de Anclaje (`PlacasAnclaje_Editar` / `Placas_Anclaje_editar`
+ * / `ActiveModalDialog::EdicionPlacaAnclaje`).
+ */
+class DialogoEdicionPlacaAnclaje {
+public:
+    static constexpr int kWidthPx  = 720;
+    static constexpr int kHeightPx = 530;
+
+    void load_from_baseplate(const model::Obra& obra,
+                             const std::vector<connections::PlacaAnclaje3d>& baseplates,
+                             std::uint32_t nudo_o_placa_id);
+
+    connections::PlacaAnclaje3d& placa_mut() noexcept { return placa_; }
+    const connections::PlacaAnclaje3d& placa() const noexcept { return placa_; }
+
+    void set_dimensiones_placa_mm(double ancho_x_mm, double largo_y_mm, double espesor_mm) noexcept;
+    void set_acero_placa(std::string_view acero, double fy_mpa, double fu_mpa) noexcept;
+    void set_pernos(std::uint32_t num_pernos, double diametro_mm,
+                    double longitud_anclaje_mm,
+                    connections::TipoTerminacionPerno tipo = connections::TipoTerminacionPerno::Patilla90Grados) noexcept;
+    void set_con_rigidizadores(bool activos, double espesor_rig_mm = 10.0, double altura_rig_mm = 120.0) noexcept;
+    void set_gargantas_soldadura_mm(double a_alas_mm, double a_alma_mm) noexcept;
+
+    std::uint32_t num_pernos_edicion() const noexcept { return num_pernos_edicion_; }
+    double diametro_perno_mm() const noexcept { return diametro_perno_mm_; }
+    double longitud_perno_mm() const noexcept { return longitud_perno_mm_; }
+    bool tiene_rigidizadores() const noexcept { return !placa_.rigidizadores.empty(); }
+    double espesor_rigidizador_mm() const noexcept { return espesor_rig_edicion_mm_; }
+    double altura_rigidizador_mm() const noexcept { return altura_rig_edicion_mm_; }
+
+    bool comprobar_en_vivo(const model::Obra& obra,
+                           const solver::SolverSummary& solver_results);
+    bool dimensionar_en_vivo(const model::Obra& obra,
+                             const solver::SolverSummary& solver_results);
+
+    bool apply_to_baseplates(std::vector<connections::PlacaAnclaje3d>& baseplates) const;
+
+    const std::string& diagnostico_en_vivo() const noexcept { return diagnostico_en_vivo_; }
+
+private:
+    void rebuild_pernos_grid() noexcept;
+    void sync_diagnostico();
+
+    connections::PlacaAnclaje3d placa_{};
+    std::uint32_t num_pernos_edicion_{4};
+    double diametro_perno_mm_{20.0};
+    double longitud_perno_mm_{350.0};
+    connections::TipoTerminacionPerno tipo_perno_{connections::TipoTerminacionPerno::Patilla90Grados};
+    double espesor_rig_edicion_mm_{10.0};
+    double altura_rig_edicion_mm_{120.0};
+    std::string diagnostico_en_vivo_;
+};
+
+/**
+ * @brief Categoría y formato unificado de exportación a disco en
+ * `DialogoExportacionFichero` (`ActiveModalDialog::ExportacionFichero`).
+ */
+enum class CategoriaExportacionFichero : std::uint8_t {
+    Listados = 0,       ///< Listados de obra (`PDF`, `DOCX`, `RTF`, `HTML`, `TXT`, `CSV`)
+    Planos = 1,         ///< Planos 2D/3D (`DXF`, `SVG/DWG`, `PDF`)
+    ModeloBim = 2       ///< Modelos BIM y Fabricación (`IFC2x3`, `IFC4`, `glTF 2.0`, `CIS/2`, `Tekla`, `TecnoMETAL`)
+};
+
+enum class FormatoExportacionUnificado : std::uint8_t {
+    // Listados
+    Listado_PDF = 0,
+    Listado_DOCX = 1,
+    Listado_RTF = 2,
+    Listado_HTML = 3,
+    Listado_TXT = 4,
+    Listado_CSV = 5,
+    // Planos
+    Plano_DXF = 6,
+    Plano_SVG_DWG = 7,
+    Plano_PDF = 8,
+    // BIM y Fabricación
+    BIM_IFC2x3 = 9,
+    BIM_IFC4 = 10,
+    BIM_GLTF2 = 11,
+    BIM_CIS2 = 12,
+    BIM_Tekla = 13,
+    BIM_TecnoMETAL = 14
+};
+
+/**
+ * @brief Diálogo modal interactivo con selector nativo `GetSaveFileNameW`
+ * ("Guardar como...") para exportar Listados, Planos y Modelos BIM a disco real
+ * (`ActiveModalDialog::ExportacionFichero`).
+ */
+class DialogoExportacionFichero {
+public:
+    static constexpr int kWidthPx  = 720;
+    static constexpr int kHeightPx = 460;
+
+    void configure_for_category(CategoriaExportacionFichero cat,
+                                std::string_view default_project_name = "ObraCypeClon");
+
+    CategoriaExportacionFichero categoria() const noexcept { return categoria_; }
+    void set_categoria(CategoriaExportacionFichero cat);
+
+    FormatoExportacionUnificado formato() const noexcept { return formato_; }
+    void set_formato(FormatoExportacionUnificado fmt);
+
+    const std::string& ruta_fichero_salida() const noexcept { return ruta_fichero_salida_; }
+    void set_ruta_fichero_salida(std::string ruta);
+
+    io::FormatoHojaPlano tamano_hoja_plano() const noexcept { return tamano_hoja_plano_; }
+    void set_tamano_hoja_plano(io::FormatoHojaPlano t) noexcept { tamano_hoja_plano_ = t; }
+
+    double escala_plano() const noexcept { return escala_plano_; }
+    void set_escala_plano(double esc) noexcept {
+        if (esc > 1.0) escala_plano_ = esc;
+    }
+
+    static std::string_view nombre_categoria(CategoriaExportacionFichero cat) noexcept;
+    static std::string_view nombre_formato(FormatoExportacionUnificado fmt) noexcept;
+    static std::string_view extension_por_defecto(FormatoExportacionUnificado fmt) noexcept;
+
+    /**
+     * @brief Genera el documento/modelo de salida y lo escribe físicamente en
+     * `ruta_fichero_salida_` (creando directorios padre si es necesario).
+     */
+    bool export_to_disk(const model::Obra& obra,
+                        const solver::SolverSummary& solver_results,
+                        const codes::ResumenComprobacionObra& design_summary,
+                        const std::vector<connections::UnionEstructural3d>& connections,
+                        const std::vector<connections::PlacaAnclaje3d>& baseplates,
+                        const foundation::ModeloCompletoCimentacion& foundation_model,
+                        io::DocumentoListadoObra& out_report_doc,
+                        std::string& out_payload,
+                        std::size_t& out_bytes_written);
+
+    const std::string& ultimo_mensaje_estado() const noexcept { return ultimo_mensaje_estado_; }
+    std::size_t ultimos_bytes_escritos() const noexcept { return ultimos_bytes_escritos_; }
+
+private:
+    void sync_default_extension_in_path();
+
+    CategoriaExportacionFichero categoria_{CategoriaExportacionFichero::Listados};
+    FormatoExportacionUnificado formato_{FormatoExportacionUnificado::Listado_PDF};
+    std::string ruta_fichero_salida_{"ObraCypeClon_Listado.pdf"};
+    io::FormatoHojaPlano tamano_hoja_plano_{io::FormatoHojaPlano::ISO_A1};
+    double escala_plano_{50.0};
+    std::string ultimo_mensaje_estado_;
+    std::size_t ultimos_bytes_escritos_{0};
+};
+
 } // namespace cypeclon::gui
+
 

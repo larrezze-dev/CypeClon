@@ -47,7 +47,11 @@ enum class ActiveModalDialog : std::uint8_t {
   CargaSuperficialPanyo = 16,  ///< Fase 14 (A-037): `nueva_superficie_carga` / `editar_superficie_carga` / `Editar_hipotesis_superficie_carga`
   CargaLamina = 17,            ///< Fase 14 (A-037): `nueva_carga_lamina` / `editar_carga_lamina` / `editar_hipotesis_cargas_laminas`
   GeneradorPorticos = 18,      ///< Fase 14 (A-038): `ed3genport` — Diálogo modal interactivo del Generador de Pórticos
-  ImportacionDxfIfc = 19       ///< Fase 14 (A-038): Asistente de importación DXF/TXT e IFC con selector de archivo
+  ImportacionDxfIfc = 19,      ///< Fase 14 (A-038): Asistente de importación DXF/TXT e IFC con selector de archivo
+  ConsultaResultados3d = 20,   ///< Fase 14 (A-039): `Calculo_esfuerzos3D` — Consulta interactiva de resultados 3D
+  EdicionElementoCimentacion = 21, ///< Fase 14 (A-039): `editar_zapata` / `editar_encepado` / `editar_viga_atado`
+  EdicionPlacaAnclaje = 22,    ///< Fase 14 (A-039): `PlacasAnclaje_Editar` / `Placas_Anclaje_editar`
+  ExportacionFichero = 23      ///< Fase 14 (A-039): Exportar Listados, Planos y Modelos BIM a disco (`GetSaveFileNameW`)
 };
 
 /**
@@ -232,6 +236,35 @@ public:
     return dlg_generador_porticos_;
   }
 
+  // Fase 14 (A-039 / P-15.5 / T-024): Diálogos modales de Consulta de Resultados 3D, Cimentación, Placas de Anclaje y Exportación a Disco
+  DialogoConsultaResultados3d &dlg_consulta_resultados_3d() noexcept {
+    return dlg_consulta_resultados_3d_;
+  }
+  const DialogoConsultaResultados3d &dlg_consulta_resultados_3d() const noexcept {
+    return dlg_consulta_resultados_3d_;
+  }
+
+  DialogoEdicionElementoCimentacion &dlg_edicion_cimentacion() noexcept {
+    return dlg_edicion_cimentacion_;
+  }
+  const DialogoEdicionElementoCimentacion &dlg_edicion_cimentacion() const noexcept {
+    return dlg_edicion_cimentacion_;
+  }
+
+  DialogoEdicionPlacaAnclaje &dlg_edicion_placa_anclaje() noexcept {
+    return dlg_edicion_placa_anclaje_;
+  }
+  const DialogoEdicionPlacaAnclaje &dlg_edicion_placa_anclaje() const noexcept {
+    return dlg_edicion_placa_anclaje_;
+  }
+
+  DialogoExportacionFichero &dlg_exportacion_fichero() noexcept {
+    return dlg_exportacion_fichero_;
+  }
+  const DialogoExportacionFichero &dlg_exportacion_fichero() const noexcept {
+    return dlg_exportacion_fichero_;
+  }
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -363,6 +396,16 @@ public:
   bool open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra modo);
   bool confirm_importacion_dxf_ifc_dialog();
 
+  // Fase 14 (A-039 / P-15.5 / T-024): Apertura y confirmación de Consulta Resultados 3D, Cimentación, Placa de Anclaje y Exportación a Disco
+  bool open_consulta_resultados_3d_dialog();
+  bool confirm_consulta_resultados_3d_dialog();
+  bool open_edicion_cimentacion_dialog(ModoElementoCimentacionModal modo, std::uint32_t element_id = 0);
+  bool confirm_edicion_cimentacion_dialog();
+  bool open_edicion_placa_anclaje_dialog(std::uint32_t nudo_o_placa_id = 0);
+  bool confirm_edicion_placa_anclaje_dialog();
+  bool open_exportacion_fichero_dialog(CategoriaExportacionFichero cat);
+  bool confirm_exportacion_fichero_dialog();
+
   const solver::SolverSummary &last_solver_summary() const noexcept {
     return last_solver_summary_;
   }
@@ -463,6 +506,12 @@ private:
 
   // Fase 14 (A-038): Instancia del diálogo modal del Generador de Pórticos (`ed3genport`)
   DialogoGeneradorPorticos dlg_generador_porticos_{};
+
+  // Fase 14 (A-039): Instancias de diálogos modales de Consulta 3D, Cimentación, Placa de Anclaje y Exportación a Disco
+  DialogoConsultaResultados3d dlg_consulta_resultados_3d_{};
+  DialogoEdicionElementoCimentacion dlg_edicion_cimentacion_{};
+  DialogoEdicionPlacaAnclaje dlg_edicion_placa_anclaje_{};
+  DialogoExportacionFichero dlg_exportacion_fichero_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

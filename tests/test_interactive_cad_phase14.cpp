@@ -717,4 +717,152 @@ void run_interactive_cad_phase14_tests() {
     std::remove(tmp_dxf_path.c_str());
     std::remove(tmp_txt_path.c_str());
     std::remove(tmp_ifc_path.c_str());
+
+    // -------------------------------------------------------------------------
+    // 9. FASE 14 (A-039 / P-15.5 / T-024): Diálogos Modales Interactivos de
+    //    Consulta de Resultados 3D, Edición Modal de Zapatas/Placas de Anclaje
+    //    y Exportación a Disco (`GetSaveFileNameW`)
+    // -------------------------------------------------------------------------
+    app.load_default_demo_project();
+    TEST_P14_ASSERT(app.obra().abierta());
+    TEST_P14_ASSERT(!app.obra().estructura().barras.empty());
+    TEST_P14_ASSERT(!app.obra().estructura().laminas.empty());
+
+    // 9.1 Diálogo Modal Interactivo de Consulta de Resultados 3D (ActiveModalDialog::ConsultaResultados3d)
+    TEST_P14_ASSERT(app.execute_command("Calculo_esfuerzos3D"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::ConsultaResultados3d);
+
+    auto& dlg_res3d = app.dlg_consulta_resultados_3d();
+    dlg_res3d.seleccionar_combinacion_tipo(app.obra(), app.last_solver_summary(), "ELU");
+    TEST_P14_ASSERT(dlg_res3d.origen_caso() == cad::ModoOrigenDeformada::Combinacion);
+    dlg_res3d.set_componente_esfuerzo_barra(cad::ComponenteEsfuerzoBarra::Axil_N);
+    dlg_res3d.set_usar_envolvente_barras(true);
+    dlg_res3d.set_magnitud_isovalor_lamina(cad::MagnitudIsovalorLamina::Cuantia_WoodArmer_InfX);
+    dlg_res3d.set_factor_escala_deformada(125.0);
+    dlg_res3d.set_mostrar_reacciones_apoyos(true);
+    dlg_res3d.set_colorear_por_aprovechamiento(true);
+    TEST_P14_ASSERT(app.confirm_consulta_resultados_3d_dialog());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+    TEST_P14_ASSERT(!app.last_deformed_scene().barras_deformadas.empty());
+    TEST_P14_ASSERT(std::abs(app.last_deformed_scene().factor_escala_desplazamientos - 125.0) < 1e-6);
+    TEST_P14_ASSERT(!app.last_bar_diagrams().empty());
+    TEST_P14_ASSERT(app.last_bar_diagrams().front().componente == cad::ComponenteEsfuerzoBarra::Axil_N);
+    TEST_P14_ASSERT(app.last_bar_diagrams().front().es_envolvente);
+    TEST_P14_ASSERT(!app.last_shell_isovalues().triangulos.empty());
+    TEST_P14_ASSERT(app.last_shell_isovalues().magnitud == cad::MagnitudIsovalorLamina::Cuantia_WoodArmer_InfX);
+    TEST_P14_ASSERT(!app.last_support_reactions().empty());
+    TEST_P14_ASSERT(!app.last_utilization_colors().empty());
+
+    // Verificar cambio a ELS y Sismo
+    TEST_P14_ASSERT(app.open_consulta_resultados_3d_dialog());
+    dlg_res3d.seleccionar_combinacion_tipo(app.obra(), app.last_solver_summary(), "ELS");
+    dlg_res3d.set_componente_esfuerzo_barra(cad::ComponenteEsfuerzoBarra::Cortante_Tz);
+    TEST_P14_ASSERT(app.confirm_consulta_resultados_3d_dialog());
+    TEST_P14_ASSERT(app.last_bar_diagrams().front().componente == cad::ComponenteEsfuerzoBarra::Cortante_Tz);
+
+    TEST_P14_ASSERT(app.open_consulta_resultados_3d_dialog());
+    dlg_res3d.seleccionar_combinacion_tipo(app.obra(), app.last_solver_summary(), "Sismo");
+    dlg_res3d.set_componente_esfuerzo_barra(cad::ComponenteEsfuerzoBarra::Torsor_Mt);
+    dlg_res3d.set_magnitud_isovalor_lamina(cad::MagnitudIsovalorLamina::Tension_VonMises_Max);
+    TEST_P14_ASSERT(app.confirm_consulta_resultados_3d_dialog());
+    TEST_P14_ASSERT(app.last_bar_diagrams().front().componente == cad::ComponenteEsfuerzoBarra::Torsor_Mt);
+    TEST_P14_ASSERT(app.last_shell_isovalues().magnitud == cad::MagnitudIsovalorLamina::Tension_VonMises_Max);
+
+    // 9.2 Diálogo Modal Interactivo de Edición de Zapatas, Encepados y Vigas (ActiveModalDialog::EdicionElementoCimentacion)
+    app.switch_solapa(model::SolapaActiva::Cimentacion);
+    TEST_P14_ASSERT(app.execute_command("editar_zapata"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::EdicionElementoCimentacion);
+    auto& dlg_cim = app.dlg_edicion_cimentacion();
+    TEST_P14_ASSERT(dlg_cim.modo() == gui::ModoElementoCimentacionModal::Zapata);
+    TEST_P14_ASSERT(dlg_cim.dimensionar_en_vivo(app.obra(), app.last_solver_summary()));
+    dlg_cim.set_dimensiones_zapata_m(2.60, 2.60, 0.75);
+    dlg_cim.set_armado_zapata(14, 16.0, 14, 16.0);
+    dlg_cim.set_tension_admisible_terreno_kpa(250.0);
+    dlg_cim.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+    TEST_P14_ASSERT(dlg_cim.aprovechamiento_actual() > 0.0);
+    TEST_P14_ASSERT(!dlg_cim.diagnostico_en_vivo().empty());
+    TEST_P14_ASSERT(app.confirm_edicion_cimentacion_dialog());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+    TEST_P14_ASSERT(!app.last_foundation_model().zapatas.empty());
+    TEST_P14_ASSERT(std::abs(app.last_foundation_model().zapatas.front().ancho_x_m - 2.60) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.last_foundation_model().zapatas.front().canto_total_m - 0.75) < 1e-6);
+
+    // Encepado y Viga de atado en vivo
+    TEST_P14_ASSERT(app.execute_command("editar_encepado"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::EdicionElementoCimentacion);
+    TEST_P14_ASSERT(dlg_cim.modo() == gui::ModoElementoCimentacionModal::Encepado);
+    dlg_cim.set_dimensiones_encepado_m(2.40, 1.10, 0.90);
+    dlg_cim.set_armado_tirante_encepado(8, 20.0);
+    dlg_cim.dimensionar_en_vivo(app.obra(), app.last_solver_summary());
+    TEST_P14_ASSERT(app.confirm_edicion_cimentacion_dialog());
+    TEST_P14_ASSERT(!app.last_foundation_model().encepados.empty());
+
+    TEST_P14_ASSERT(app.execute_command("editar_viga_atado"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::EdicionElementoCimentacion);
+    TEST_P14_ASSERT(dlg_cim.modo() == gui::ModoElementoCimentacionModal::VigaCimentacion);
+    dlg_cim.set_dimensiones_viga_m(0.45, 0.55);
+    dlg_cim.set_armado_viga(4, 16.0, 4, 16.0, 8.0, 0.15);
+    dlg_cim.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+    TEST_P14_ASSERT(app.confirm_edicion_cimentacion_dialog());
+    app.switch_solapa(model::SolapaActiva::Estructura);
+
+    // 9.3 Diálogo Modal Interactivo de Edición de Placas de Anclaje (ActiveModalDialog::EdicionPlacaAnclaje)
+    TEST_P14_ASSERT(app.execute_command("Placas_Anclaje_editar"));
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::EdicionPlacaAnclaje);
+    auto& dlg_pa = app.dlg_edicion_placa_anclaje();
+    dlg_pa.set_dimensiones_placa_mm(480.0, 480.0, 28.0);
+    dlg_pa.set_acero_placa("S355", 355.0, 510.0);
+    dlg_pa.set_pernos(8, 24.0, 450.0);
+    dlg_pa.set_con_rigidizadores(true, 12.0, 140.0);
+    dlg_pa.set_gargantas_soldadura_mm(10.0, 8.0);
+    dlg_pa.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+    TEST_P14_ASSERT(!dlg_pa.diagnostico_en_vivo().empty());
+    TEST_P14_ASSERT(app.confirm_edicion_placa_anclaje_dialog());
+    TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+    TEST_P14_ASSERT(!app.last_baseplates().empty());
+    TEST_P14_ASSERT(std::abs(app.last_baseplates().front().ancho_lx_mm - 480.0) < 1e-6);
+    TEST_P14_ASSERT(std::abs(app.last_baseplates().front().espesor_e_mm - 28.0) < 1e-6);
+    TEST_P14_ASSERT(app.last_baseplates().front().pernos.size() == 8);
+    TEST_P14_ASSERT(!app.last_baseplates().front().rigidizadores.empty());
+
+    // 9.4 Diálogo Modal de Exportación a Disco Real (ActiveModalDialog::ExportacionFichero)
+    //     Verifica escritura física en disco para los 15 formatos de Listados, Planos y Modelos BIM/Fabricación
+    struct ExportTestSpec {
+        gui::FormatoExportacionUnificado fmt;
+        const char* filename;
+    };
+    const ExportTestSpec export_specs[] = {
+        {gui::FormatoExportacionUnificado::Listado_PDF,    "test_a039_export_listado.pdf"},
+        {gui::FormatoExportacionUnificado::Listado_DOCX,   "test_a039_export_listado.docx"},
+        {gui::FormatoExportacionUnificado::Listado_RTF,    "test_a039_export_listado.rtf"},
+        {gui::FormatoExportacionUnificado::Listado_HTML,   "test_a039_export_listado.html"},
+        {gui::FormatoExportacionUnificado::Listado_TXT,    "test_a039_export_listado.txt"},
+        {gui::FormatoExportacionUnificado::Listado_CSV,    "test_a039_export_listado.csv"},
+        {gui::FormatoExportacionUnificado::Plano_DXF,      "test_a039_export_plano.dxf"},
+        {gui::FormatoExportacionUnificado::Plano_SVG_DWG,  "test_a039_export_plano.svg"},
+        {gui::FormatoExportacionUnificado::Plano_PDF,      "test_a039_export_plano.pdf"},
+        {gui::FormatoExportacionUnificado::BIM_IFC2x3,     "test_a039_export_ifc2x3.ifc"},
+        {gui::FormatoExportacionUnificado::BIM_IFC4,       "test_a039_export_ifc4.ifc"},
+        {gui::FormatoExportacionUnificado::BIM_GLTF2,      "test_a039_export_scene.gltf"},
+        {gui::FormatoExportacionUnificado::BIM_CIS2,       "test_a039_export_cis2.stp"},
+        {gui::FormatoExportacionUnificado::BIM_Tekla,      "test_a039_export_tekla.txt"},
+        {gui::FormatoExportacionUnificado::BIM_TecnoMETAL, "test_a039_export_tecnometal.txt"}
+    };
+
+    for (const auto& sp : export_specs) {
+        TEST_P14_ASSERT(app.execute_command("Archivo_ExportarFichero"));
+        TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::ExportacionFichero);
+        app.dlg_exportacion_fichero().set_formato(sp.fmt);
+        app.dlg_exportacion_fichero().set_ruta_fichero_salida(sp.filename);
+        TEST_P14_ASSERT(app.confirm_exportacion_fichero_dialog());
+        TEST_P14_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::None);
+        TEST_P14_ASSERT(app.dlg_exportacion_fichero().ultimos_bytes_escritos() > 64);
+
+        std::ifstream ifs(sp.filename, std::ios::binary | std::ios::ate);
+        TEST_P14_ASSERT(ifs.is_open());
+        TEST_P14_ASSERT(static_cast<std::size_t>(ifs.tellg()) ==
+                        app.dlg_exportacion_fichero().ultimos_bytes_escritos());
+        ifs.close();
+        std::remove(sp.filename);
+    }
 }

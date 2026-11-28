@@ -2068,5 +2068,1062 @@ std::string_view DialogoCargaLamina::nombre_tipo(model::TipoCargaLamina t) noexc
     return "Superficial uniforme (kN/m²)";
 }
 
+// ============================================================================
+// FASE 14 (A-039 / P-15.5 / T-024): Diálogos Modales Interactivos de Consulta
+// de Resultados 3D, Edición Modal de Zapatas/Placas de Anclaje y Exportación a
+// Disco (`GetSaveFileNameW`)
+// ============================================================================
+
+void DialogoConsultaResultados3d::sync_with_results(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    if (origen_caso_ == cad::ModoOrigenDeformada::HipotesisSimple) {
+        bool found = false;
+        for (const auto& h : obra.estructura().hipotesis) {
+            if (h.id == caso_o_combinacion_id_) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            if (!obra.estructura().hipotesis.empty()) {
+                caso_o_combinacion_id_ = obra.estructura().hipotesis.front().id;
+            } else if (!solver_results.resultados_hipotesis.empty()) {
+                caso_o_combinacion_id_ = solver_results.resultados_hipotesis.front().id;
+            } else {
+                caso_o_combinacion_id_ = 1;
+            }
+        }
+    } else if (origen_caso_ == cad::ModoOrigenDeformada::Combinacion) {
+        bool found = false;
+        for (const auto& c : solver_results.resultados_combinaciones) {
+            if (c.id == caso_o_combinacion_id_) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            if (!solver_results.resultados_combinaciones.empty()) {
+                caso_o_combinacion_id_ = solver_results.resultados_combinaciones.front().id;
+            } else {
+                caso_o_combinacion_id_ = 1;
+            }
+        }
+    } else if (origen_caso_ == cad::ModoOrigenDeformada::ModoVibracionSismico) {
+        if (caso_o_combinacion_id_ == 0) {
+            caso_o_combinacion_id_ = 1;
+        }
+    }
+}
+
+void DialogoConsultaResultados3d::seleccionar_combinacion_tipo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::string_view tipo_elu_els_sismo) {
+    const std::string key = core::StringUtils::to_lower(core::StringUtils::trim(tipo_elu_els_sismo));
+    if (key.find("sismo") != std::string::npos || key.find("modal") != std::string::npos) {
+        for (const auto& h : obra.estructura().hipotesis) {
+            const std::string hcode = core::StringUtils::to_lower(h.codigo);
+            const std::string hdesc = core::StringUtils::to_lower(h.descripcion);
+            if (h.naturaleza == 4 || hcode.find("sis") != std::string::npos || hdesc.find("sis") != std::string::npos) {
+                origen_caso_ = cad::ModoOrigenDeformada::HipotesisSimple;
+                caso_o_combinacion_id_ = h.id;
+                return;
+            }
+        }
+        if (solver_results.analisis_modal.has_value() && !solver_results.analisis_modal->modos.empty()) {
+            origen_caso_ = cad::ModoOrigenDeformada::ModoVibracionSismico;
+            caso_o_combinacion_id_ = solver_results.analisis_modal->modos.front().modo_index;
+            return;
+        }
+        for (const auto& c : solver_results.resultados_combinaciones) {
+            const std::string cname = core::StringUtils::to_lower(c.codigo + " " + c.descripcion);
+            if (cname.find("sism") != std::string::npos) {
+                origen_caso_ = cad::ModoOrigenDeformada::Combinacion;
+                caso_o_combinacion_id_ = c.id;
+                return;
+            }
+        }
+        origen_caso_ = cad::ModoOrigenDeformada::ModoVibracionSismico;
+        caso_o_combinacion_id_ = 1;
+        return;
+    } else if (key.find("els") != std::string::npos || key.find("desplaz") != std::string::npos ||
+               key.find("servicio") != std::string::npos) {
+        for (const auto& c : solver_results.resultados_combinaciones) {
+            const std::string cname = core::StringUtils::to_lower(c.codigo + " " + c.descripcion);
+            if (cname.find("els") != std::string::npos || cname.find("despl") != std::string::npos ||
+                cname.find("frec") != std::string::npos || cname.find("carat") != std::string::npos) {
+                origen_caso_ = cad::ModoOrigenDeformada::Combinacion;
+                caso_o_combinacion_id_ = c.id;
+                return;
+            }
+        }
+        if (solver_results.resultados_combinaciones.size() >= 2) {
+            origen_caso_ = cad::ModoOrigenDeformada::Combinacion;
+            caso_o_combinacion_id_ = solver_results.resultados_combinaciones.back().id;
+            return;
+        }
+        if (!solver_results.resultados_combinaciones.empty()) {
+            origen_caso_ = cad::ModoOrigenDeformada::Combinacion;
+            caso_o_combinacion_id_ = solver_results.resultados_combinaciones.front().id;
+            return;
+        }
+    } else if (key.find("elu") != std::string::npos || key.find("rotura") != std::string::npos ||
+               key.find("comb") != std::string::npos) {
+        for (const auto& c : solver_results.resultados_combinaciones) {
+            const std::string cname = core::StringUtils::to_lower(c.codigo + " " + c.descripcion);
+            if (cname.find("elu") != std::string::npos || cname.find("estr") != std::string::npos ||
+                cname.find("fund") != std::string::npos) {
+                origen_caso_ = cad::ModoOrigenDeformada::Combinacion;
+                caso_o_combinacion_id_ = c.id;
+                return;
+            }
+        }
+        if (!solver_results.resultados_combinaciones.empty()) {
+            origen_caso_ = cad::ModoOrigenDeformada::Combinacion;
+            caso_o_combinacion_id_ = solver_results.resultados_combinaciones.front().id;
+            return;
+        }
+    } else if (key.find("pandeo") != std::string::npos) {
+        origen_caso_ = cad::ModoOrigenDeformada::ModoPandeoGlobal;
+        caso_o_combinacion_id_ = 1;
+        return;
+    }
+
+    for (const auto& h : obra.estructura().hipotesis) {
+        const std::string hcode = core::StringUtils::to_lower(h.codigo);
+        const std::string hdesc = core::StringUtils::to_lower(h.descripcion);
+        if (hcode == key || hdesc.find(key) != std::string::npos) {
+            origen_caso_ = cad::ModoOrigenDeformada::HipotesisSimple;
+            caso_o_combinacion_id_ = h.id;
+            return;
+        }
+    }
+    sync_with_results(obra, solver_results);
+}
+
+void DialogoConsultaResultados3d::set_factor_escala_deformada(double f) noexcept {
+    if (f >= 0.0 && f <= 100000.0) {
+        factor_escala_deformada_ = f;
+    }
+}
+
+void DialogoConsultaResultados3d::set_factor_escala_diagramas(double f) noexcept {
+    if (f > 0.0 && f <= 1000.0) {
+        factor_escala_diagramas_ = f;
+    }
+}
+
+std::string DialogoConsultaResultados3d::current_case_label(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) const {
+    if (origen_caso_ == cad::ModoOrigenDeformada::HipotesisSimple) {
+        for (const auto& h : obra.estructura().hipotesis) {
+            if (h.id == caso_o_combinacion_id_) {
+                return "Hipótesis " + h.codigo + " - " + h.descripcion;
+            }
+        }
+        return "Hipótesis simple #" + std::to_string(caso_o_combinacion_id_);
+    } else if (origen_caso_ == cad::ModoOrigenDeformada::Combinacion) {
+        for (const auto& c : solver_results.resultados_combinaciones) {
+            if (c.id == caso_o_combinacion_id_) {
+                return "Combinación #" + std::to_string(c.id) + ": " + c.codigo + " (" + c.descripcion + ")";
+            }
+        }
+        return "Combinación #" + std::to_string(caso_o_combinacion_id_);
+    } else if (origen_caso_ == cad::ModoOrigenDeformada::ModoVibracionSismico) {
+        return "Modo Sísmico #" + std::to_string(caso_o_combinacion_id_);
+    } else if (origen_caso_ == cad::ModoOrigenDeformada::ModoPandeoGlobal) {
+        return "Modo de Pandeo Global #" + std::to_string(caso_o_combinacion_id_);
+    }
+    return "Paso Pushover #" + std::to_string(caso_o_combinacion_id_);
+}
+
+bool DialogoConsultaResultados3d::apply_to_visualization(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    const codes::ResumenComprobacionObra& design_summary,
+    cad::EscenaDeformada3d& out_deformed,
+    std::vector<cad::DiagramaEsfuerzoBarra3d>& out_bar_diagrams,
+    cad::MapaIsovaloresLamina3d& out_shell_isovalues,
+    std::vector<cad::VectorReaccionApoyo3d>& out_support_reactions,
+    std::vector<cad::ColorAprovechamientoBarra3d>& out_utilization_colors) const {
+    const bool es_combinacion = (origen_caso_ == cad::ModoOrigenDeformada::Combinacion);
+
+    if (mostrar_deformada_3d_) {
+        out_deformed = cad::ResultsVisualizationEngine::generar_deformada_3d(
+            obra, solver_results, origen_caso_, caso_o_combinacion_id_,
+            componente_color_deformada_, factor_escala_deformada_);
+    } else {
+        out_deformed = cad::EscenaDeformada3d{};
+    }
+
+    if (mostrar_diagramas_barras_) {
+        out_bar_diagrams = cad::ResultsVisualizationEngine::generar_diagramas_esfuerzos_barras(
+            obra, solver_results, componente_esfuerzo_barra_,
+            usar_envolvente_barras_, caso_o_combinacion_id_, es_combinacion,
+            factor_escala_diagramas_);
+    } else {
+        out_bar_diagrams.clear();
+    }
+
+    if (mostrar_isovalores_laminas_) {
+        out_shell_isovalues = cad::ResultsVisualizationEngine::generar_mapa_isovalores_laminas(
+            obra, solver_results, magnitud_isovalor_lamina_,
+            caso_o_combinacion_id_, es_combinacion, suavizar_isovalores_en_nudos_);
+    } else {
+        out_shell_isovalues = cad::MapaIsovaloresLamina3d{};
+    }
+
+    if (mostrar_reacciones_apoyos_) {
+        out_support_reactions = cad::ResultsVisualizationEngine::generar_vectores_reacciones_apoyos(
+            obra, solver_results, caso_o_combinacion_id_, es_combinacion);
+    } else {
+        out_support_reactions.clear();
+    }
+
+    if (colorear_por_aprovechamiento_) {
+        out_utilization_colors = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
+            obra, design_summary);
+    } else {
+        out_utilization_colors.clear();
+    }
+
+    return true;
+}
+
+// ----------------------------------------------------------------------------
+// DialogoEdicionElementoCimentacion
+// ----------------------------------------------------------------------------
+
+void DialogoEdicionElementoCimentacion::load_zapata(
+    const model::Obra& obra,
+    const foundation::ModeloCompletoCimentacion& fm,
+    std::uint32_t zapata_id) {
+    modo_ = ModoElementoCimentacionModal::Zapata;
+    tension_adm_kpa_override_ = obra.datos_generales().tension_terreno_persistente_mpa * 1000.0;
+    for (std::size_t idx = 0; idx < fm.zapatas.size(); ++idx) {
+        const auto& z = fm.zapatas[idx];
+        if (zapata_id == 0 || z.id == zapata_id ||
+            (!z.nudos_arranque_ids.empty() && z.nudos_arranque_ids.front() == zapata_id)) {
+            zapata_ = z;
+            element_id_ = z.id;
+            if (idx < fm.resultados_zapatas.size()) {
+                res_zapata_ = fm.resultados_zapatas[idx];
+            } else {
+                res_zapata_ = foundation::FoundationEngine::check_footing(
+                    zapata_, fm.arranques, obra.datos_generales(), fm.opciones);
+            }
+            sync_diagnostico();
+            return;
+        }
+    }
+    for (const auto& e : obra.cimentacion().elementos) {
+        if (e.tipo != model::TipoElementoCimentacion::ZapataHormigonArmado &&
+            e.tipo != model::TipoElementoCimentacion::ZapataHormigonMasa) {
+            continue;
+        }
+        if (zapata_id == 0 || e.id == zapata_id || e.nudo_arranque_id == zapata_id) {
+            element_id_ = e.id;
+            zapata_ = foundation::ZapataCimentacion{};
+            zapata_.id = e.id;
+            zapata_.referencia = "Z" + std::to_string(e.id);
+            zapata_.tipo_material = e.tipo;
+            zapata_.nudos_arranque_ids = {e.nudo_arranque_id};
+            zapata_.ancho_x_m = std::max(0.80, e.ancho_x_m);
+            zapata_.ancho_y_m = std::max(0.80, e.ancho_y_m);
+            zapata_.canto_total_m = std::max(0.40, e.canto_m);
+            zapata_.canto_borde_m = zapata_.canto_total_m;
+            if (const auto* n = obra.find_nudo(e.nudo_arranque_id)) {
+                zapata_.centro_planta_m = {n->pos.x, n->pos.y};
+            }
+            zapata_.contorno_recortado_planta_m = foundation::FoundationEngine::build_footing_rectangle_polygon(zapata_);
+            res_zapata_ = foundation::FoundationEngine::check_footing(
+                zapata_, fm.arranques, obra.datos_generales(), fm.opciones);
+            sync_diagnostico();
+            return;
+        }
+    }
+    element_id_ = (zapata_id != 0) ? zapata_id : 1;
+    zapata_ = foundation::ZapataCimentacion{};
+    zapata_.id = element_id_;
+    zapata_.referencia = "Z" + std::to_string(element_id_);
+    if (!obra.estructura().nudos.empty()) {
+        zapata_.nudos_arranque_ids = {obra.estructura().nudos.front().id};
+    }
+    zapata_.contorno_recortado_planta_m = foundation::FoundationEngine::build_footing_rectangle_polygon(zapata_);
+    res_zapata_ = foundation::FoundationEngine::check_footing(
+        zapata_, fm.arranques, obra.datos_generales(), fm.opciones);
+    sync_diagnostico();
+}
+
+void DialogoEdicionElementoCimentacion::load_encepado(
+    const model::Obra& obra,
+    const foundation::ModeloCompletoCimentacion& fm,
+    std::uint32_t encepado_id) {
+    modo_ = ModoElementoCimentacionModal::Encepado;
+    for (std::size_t idx = 0; idx < fm.encepados.size(); ++idx) {
+        const auto& e = fm.encepados[idx];
+        if (encepado_id == 0 || e.id == encepado_id || e.nudo_arranque_id == encepado_id) {
+            encepado_ = e;
+            element_id_ = e.id;
+            if (idx < fm.resultados_encepados.size()) {
+                res_encepado_ = fm.resultados_encepados[idx];
+            } else {
+                foundation::ArranqueCimentacion arr_def{};
+                arr_def.nudo_id = encepado_.nudo_arranque_id;
+                res_encepado_ = foundation::FoundationEngine::check_pile_cap(
+                    encepado_, fm.arranques.empty() ? arr_def : fm.arranques.front(),
+                    obra.datos_generales(), fm.opciones);
+            }
+            sync_diagnostico();
+            return;
+        }
+    }
+    element_id_ = (encepado_id != 0) ? encepado_id : 1;
+    encepado_ = foundation::EncepadoCimentacion{};
+    encepado_.id = element_id_;
+    encepado_.referencia = "E" + std::to_string(element_id_);
+    if (!obra.estructura().nudos.empty()) {
+        encepado_.nudo_arranque_id = obra.estructura().nudos.front().id;
+    }
+    foundation::FoundationEngine::populate_pile_positions(encepado_);
+    foundation::ArranqueCimentacion arr_def{};
+    arr_def.nudo_id = encepado_.nudo_arranque_id;
+    res_encepado_ = foundation::FoundationEngine::check_pile_cap(
+        encepado_, fm.arranques.empty() ? arr_def : fm.arranques.front(),
+        obra.datos_generales(), fm.opciones);
+    sync_diagnostico();
+}
+
+void DialogoEdicionElementoCimentacion::load_viga(
+    const model::Obra& obra,
+    const foundation::ModeloCompletoCimentacion& fm,
+    std::uint32_t viga_id) {
+    modo_ = ModoElementoCimentacionModal::VigaCimentacion;
+    for (std::size_t idx = 0; idx < fm.vigas.size(); ++idx) {
+        const auto& v = fm.vigas[idx];
+        if (viga_id == 0 || v.id == viga_id) {
+            viga_ = v;
+            element_id_ = v.id;
+            if (idx < fm.resultados_vigas.size()) {
+                res_viga_ = fm.resultados_vigas[idx];
+            }
+            sync_diagnostico();
+            return;
+        }
+    }
+    element_id_ = (viga_id != 0) ? viga_id : 1;
+    viga_ = foundation::VigaCimentacion{};
+    viga_.id = element_id_;
+    viga_.referencia = "VC" + std::to_string(element_id_);
+    if (obra.estructura().nudos.size() >= 2) {
+        viga_.nudo_ini_id = obra.estructura().nudos[0].id;
+        viga_.nudo_fin_id = obra.estructura().nudos[1].id;
+    }
+    foundation::ArranqueCimentacion a1{}, a2{};
+    res_viga_ = foundation::FoundationEngine::check_foundation_beam(
+        viga_, a1, a2, obra.datos_generales(), fm.opciones);
+    sync_diagnostico();
+}
+
+void DialogoEdicionElementoCimentacion::set_dimensiones_zapata_m(
+    double ancho_x_m, double largo_y_m, double canto_h_m) noexcept {
+    if (ancho_x_m >= 0.40) zapata_.ancho_x_m = ancho_x_m;
+    if (largo_y_m >= 0.40) zapata_.ancho_y_m = largo_y_m;
+    if (canto_h_m >= 0.25) {
+        zapata_.canto_total_m = canto_h_m;
+        zapata_.canto_borde_m = canto_h_m;
+    }
+    zapata_.contorno_recortado_planta_m = foundation::FoundationEngine::build_footing_rectangle_polygon(zapata_);
+}
+
+void DialogoEdicionElementoCimentacion::set_armado_zapata(
+    std::uint32_t n_barras_x, double diam_x_mm,
+    std::uint32_t n_barras_y, double diam_y_mm) noexcept {
+    if (n_barras_x >= 2) zapata_.parrilla_inferior.num_barras_x = n_barras_x;
+    if (diam_x_mm >= 8.0) zapata_.parrilla_inferior.diametro_x_mm = diam_x_mm;
+    if (n_barras_y >= 2) zapata_.parrilla_inferior.num_barras_y = n_barras_y;
+    if (diam_y_mm >= 8.0) zapata_.parrilla_inferior.diametro_y_mm = diam_y_mm;
+
+    constexpr double kPi = 3.14159265358979323846;
+    const double area_bar_x_cm2 = kPi * 0.25 * (zapata_.parrilla_inferior.diametro_x_mm * 0.1) *
+                                  (zapata_.parrilla_inferior.diametro_x_mm * 0.1);
+    const double area_bar_y_cm2 = kPi * 0.25 * (zapata_.parrilla_inferior.diametro_y_mm * 0.1) *
+                                  (zapata_.parrilla_inferior.diametro_y_mm * 0.1);
+    zapata_.parrilla_inferior.separacion_x_m =
+        std::max(0.05, (zapata_.ancho_y_m - 0.10) / std::max<std::uint32_t>(1, zapata_.parrilla_inferior.num_barras_x - 1));
+    zapata_.parrilla_inferior.separacion_y_m =
+        std::max(0.05, (zapata_.ancho_x_m - 0.10) / std::max<std::uint32_t>(1, zapata_.parrilla_inferior.num_barras_y - 1));
+    zapata_.parrilla_inferior.area_dispuesta_x_cm2_m =
+        (static_cast<double>(zapata_.parrilla_inferior.num_barras_x) * area_bar_x_cm2) / std::max(0.40, zapata_.ancho_y_m);
+    zapata_.parrilla_inferior.area_dispuesta_y_cm2_m =
+        (static_cast<double>(zapata_.parrilla_inferior.num_barras_y) * area_bar_y_cm2) / std::max(0.40, zapata_.ancho_x_m);
+}
+
+void DialogoEdicionElementoCimentacion::set_tension_admisible_terreno_kpa(double q_adm_kpa) noexcept {
+    if (q_adm_kpa > 10.0) {
+        tension_adm_kpa_override_ = q_adm_kpa;
+    }
+}
+
+void DialogoEdicionElementoCimentacion::set_dimensiones_encepado_m(
+    double ancho_x_m, double largo_y_m, double canto_h_m) noexcept {
+    if (ancho_x_m >= 0.50) encepado_.ancho_x_m = ancho_x_m;
+    if (largo_y_m >= 0.50) encepado_.ancho_y_m = largo_y_m;
+    if (canto_h_m >= 0.40) encepado_.canto_m = canto_h_m;
+}
+
+void DialogoEdicionElementoCimentacion::set_tipo_encepado(foundation::TipoEncepado tipo) noexcept {
+    encepado_.tipo_encepado = tipo;
+    foundation::FoundationEngine::populate_pile_positions(encepado_);
+}
+
+void DialogoEdicionElementoCimentacion::set_armado_tirante_encepado(
+    std::uint32_t n_barras, double diam_mm) noexcept {
+    if (n_barras >= 2) {
+        encepado_.num_barras_tirante_ppal = n_barras;
+    }
+    if (diam_mm >= 10.0) {
+        encepado_.diametro_tirante_ppal_mm = diam_mm;
+    }
+    constexpr double kPi = 3.14159265358979323846;
+    const double area_bar_cm2 = kPi * 0.25 * (encepado_.diametro_tirante_ppal_mm * 0.1) *
+                                (encepado_.diametro_tirante_ppal_mm * 0.1);
+    encepado_.area_tirante_dispuesta_cm2 =
+        static_cast<double>(encepado_.num_barras_tirante_ppal) * area_bar_cm2;
+}
+
+void DialogoEdicionElementoCimentacion::set_dimensiones_viga_m(
+    double ancho_b_m, double canto_h_m) noexcept {
+    if (ancho_b_m >= 0.20) viga_.seccion_armado.ancho_b_m = ancho_b_m;
+    if (canto_h_m >= 0.25) viga_.seccion_armado.canto_h_m = canto_h_m;
+}
+
+void DialogoEdicionElementoCimentacion::set_armado_viga(
+    std::uint32_t n_sup, double diam_sup_mm,
+    std::uint32_t n_inf, double diam_inf_mm,
+    double diam_estribos_mm, double sep_estribos_m) noexcept {
+    if (n_sup >= 2) viga_.seccion_armado.num_barras_sup = n_sup;
+    if (diam_sup_mm >= 8.0) viga_.seccion_armado.diametro_sup_mm = diam_sup_mm;
+    if (n_inf >= 2) viga_.seccion_armado.num_barras_inf = n_inf;
+    if (diam_inf_mm >= 8.0) viga_.seccion_armado.diametro_inf_mm = diam_inf_mm;
+    if (diam_estribos_mm >= 6.0) viga_.seccion_armado.diametro_estribos_mm = diam_estribos_mm;
+    if (sep_estribos_m >= 0.05) viga_.seccion_armado.separacion_estribos_m = sep_estribos_m;
+}
+
+bool DialogoEdicionElementoCimentacion::comprobar_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    const auto arranques = foundation::FoundationEngine::extract_foundation_starters(obra, &solver_results);
+    model::DatosGeneralesObra dg = obra.datos_generales();
+    if (tension_adm_kpa_override_ > 10.0) {
+        dg.tension_terreno_persistente_mpa = tension_adm_kpa_override_ * 0.001;
+        dg.tension_terreno_accidental_mpa = tension_adm_kpa_override_ * 0.0015;
+    }
+    if (modo_ == ModoElementoCimentacionModal::Zapata) {
+        zapata_.contorno_recortado_planta_m = foundation::FoundationEngine::build_footing_rectangle_polygon(zapata_);
+        res_zapata_ = foundation::FoundationEngine::check_footing(zapata_, arranques, dg);
+        sync_diagnostico();
+        return res_zapata_.cumple_global;
+    } else if (modo_ == ModoElementoCimentacionModal::Encepado) {
+        foundation::ArranqueCimentacion arr{};
+        arr.nudo_id = encepado_.nudo_arranque_id;
+        for (const auto& a : arranques) {
+            if (a.nudo_id == encepado_.nudo_arranque_id) {
+                arr = a;
+                break;
+            }
+        }
+        res_encepado_ = foundation::FoundationEngine::check_pile_cap(encepado_, arr, dg);
+        sync_diagnostico();
+        return res_encepado_.cumple_global;
+    } else {
+        foundation::ArranqueCimentacion a_ini{}, a_fin{};
+        for (const auto& a : arranques) {
+            if (a.nudo_id == viga_.nudo_ini_id) a_ini = a;
+            if (a.nudo_id == viga_.nudo_fin_id) a_fin = a;
+        }
+        res_viga_ = foundation::FoundationEngine::check_foundation_beam(viga_, a_ini, a_fin, dg);
+        sync_diagnostico();
+        return res_viga_.cumple_global;
+    }
+}
+
+bool DialogoEdicionElementoCimentacion::dimensionar_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    const auto arranques = foundation::FoundationEngine::extract_foundation_starters(obra, &solver_results);
+    model::DatosGeneralesObra dg = obra.datos_generales();
+    if (tension_adm_kpa_override_ > 10.0) {
+        dg.tension_terreno_persistente_mpa = tension_adm_kpa_override_ * 0.001;
+        dg.tension_terreno_accidental_mpa = tension_adm_kpa_override_ * 0.0015;
+    }
+    if (modo_ == ModoElementoCimentacionModal::Zapata) {
+        res_zapata_ = foundation::FoundationEngine::design_footing(zapata_, arranques, dg);
+        sync_diagnostico();
+        return res_zapata_.cumple_global;
+    } else if (modo_ == ModoElementoCimentacionModal::Encepado) {
+        foundation::ArranqueCimentacion arr{};
+        arr.nudo_id = encepado_.nudo_arranque_id;
+        for (const auto& a : arranques) {
+            if (a.nudo_id == encepado_.nudo_arranque_id) {
+                arr = a;
+                break;
+            }
+        }
+        res_encepado_ = foundation::FoundationEngine::design_pile_cap(encepado_, arr, dg);
+        sync_diagnostico();
+        return res_encepado_.cumple_global;
+    } else {
+        foundation::ArranqueCimentacion a_ini{}, a_fin{};
+        for (const auto& a : arranques) {
+            if (a.nudo_id == viga_.nudo_ini_id) a_ini = a;
+            if (a.nudo_id == viga_.nudo_fin_id) a_fin = a;
+        }
+        res_viga_ = foundation::FoundationEngine::design_foundation_beam(viga_, a_ini, a_fin, dg);
+        sync_diagnostico();
+        return res_viga_.cumple_global;
+    }
+}
+
+bool DialogoEdicionElementoCimentacion::apply_to_foundation(
+    model::Obra& obra,
+    foundation::ModeloCompletoCimentacion& fm) const {
+    if (tension_adm_kpa_override_ > 10.0) {
+        obra.datos_generales_mut().tension_terreno_persistente_mpa = tension_adm_kpa_override_ * 0.001;
+        obra.datos_generales_mut().tension_terreno_accidental_mpa = tension_adm_kpa_override_ * 0.0015;
+    }
+    if (modo_ == ModoElementoCimentacionModal::Zapata) {
+        bool updated_fm = false;
+        for (auto& z : fm.zapatas) {
+            if (z.id == zapata_.id) {
+                z = zapata_;
+                updated_fm = true;
+                break;
+            }
+        }
+        if (!updated_fm) {
+            fm.zapatas.push_back(zapata_);
+        }
+        const std::uint32_t arr_id = zapata_.nudos_arranque_ids.empty() ? 1 : zapata_.nudos_arranque_ids.front();
+        bool updated_obra = false;
+        for (auto& el : obra.cimentacion_mut().elementos) {
+            if ((el.tipo == model::TipoElementoCimentacion::ZapataHormigonArmado ||
+                 el.tipo == model::TipoElementoCimentacion::ZapataHormigonMasa) &&
+                (el.id == zapata_.id || el.nudo_arranque_id == arr_id)) {
+                el.ancho_x_m = zapata_.ancho_x_m;
+                el.ancho_y_m = zapata_.ancho_y_m;
+                el.canto_m = zapata_.canto_total_m;
+                updated_obra = true;
+                break;
+            }
+        }
+        if (!updated_obra) {
+            obra.add_elemento_cimentacion(
+                zapata_.tipo_material, arr_id,
+                zapata_.ancho_x_m, zapata_.ancho_y_m, zapata_.canto_total_m);
+        }
+        foundation::FoundationEngine::check_all_foundation(fm, obra.datos_generales());
+        fm.medicion = foundation::FoundationEngine::compute_foundation_takeoff(fm);
+        return true;
+    } else if (modo_ == ModoElementoCimentacionModal::Encepado) {
+        bool updated_fm = false;
+        for (auto& e : fm.encepados) {
+            if (e.id == encepado_.id) {
+                e = encepado_;
+                updated_fm = true;
+                break;
+            }
+        }
+        if (!updated_fm) {
+            fm.encepados.push_back(encepado_);
+        }
+        bool updated_obra = false;
+        for (auto& el : obra.cimentacion_mut().elementos) {
+            if (el.tipo == model::TipoElementoCimentacion::Encepado &&
+                (el.id == encepado_.id || el.nudo_arranque_id == encepado_.nudo_arranque_id)) {
+                el.ancho_x_m = encepado_.ancho_x_m;
+                el.ancho_y_m = encepado_.ancho_y_m;
+                el.canto_m = encepado_.canto_m;
+                updated_obra = true;
+                break;
+            }
+        }
+        if (!updated_obra) {
+            obra.add_elemento_cimentacion(
+                model::TipoElementoCimentacion::Encepado, encepado_.nudo_arranque_id,
+                encepado_.ancho_x_m, encepado_.ancho_y_m, encepado_.canto_m);
+        }
+        foundation::FoundationEngine::check_all_foundation(fm, obra.datos_generales());
+        fm.medicion = foundation::FoundationEngine::compute_foundation_takeoff(fm);
+        return true;
+    } else {
+        bool updated_fm = false;
+        for (auto& v : fm.vigas) {
+            if (v.id == viga_.id) {
+                v = viga_;
+                updated_fm = true;
+                break;
+            }
+        }
+        if (!updated_fm) {
+            fm.vigas.push_back(viga_);
+        }
+        foundation::FoundationEngine::check_all_foundation(fm, obra.datos_generales());
+        fm.medicion = foundation::FoundationEngine::compute_foundation_takeoff(fm);
+        return true;
+    }
+}
+
+double DialogoEdicionElementoCimentacion::aprovechamiento_actual() const noexcept {
+    if (modo_ == ModoElementoCimentacionModal::Zapata) {
+        return res_zapata_.aprovechamiento_maximo;
+    } else if (modo_ == ModoElementoCimentacionModal::Encepado) {
+        return res_encepado_.aprovechamiento_maximo;
+    }
+    return res_viga_.aprovechamiento_maximo;
+}
+
+bool DialogoEdicionElementoCimentacion::cumple_actual() const noexcept {
+    if (modo_ == ModoElementoCimentacionModal::Zapata) {
+        return res_zapata_.cumple_global;
+    } else if (modo_ == ModoElementoCimentacionModal::Encepado) {
+        return res_encepado_.cumple_global;
+    }
+    return res_viga_.cumple_global;
+}
+
+void DialogoEdicionElementoCimentacion::sync_diagnostico() {
+    std::ostringstream oss;
+    oss.precision(2);
+    oss << std::fixed;
+    if (modo_ == ModoElementoCimentacionModal::Zapata) {
+        oss << zapata_.referencia << " (" << zapata_.ancho_x_m << " x " << zapata_.ancho_y_m
+            << " x " << zapata_.canto_total_m << " m) | Armado inf: "
+            << zapata_.parrilla_inferior.num_barras_x << "Ø" << static_cast<int>(zapata_.parrilla_inferior.diametro_x_mm)
+            << " / " << zapata_.parrilla_inferior.num_barras_y << "Ø" << static_cast<int>(zapata_.parrilla_inferior.diametro_y_mm)
+            << " | Aprovechamiento: " << (res_zapata_.aprovechamiento_maximo * 100.0) << "% ["
+            << (res_zapata_.cumple_global ? "CUMPLE" : "NO CUMPLE") << "]";
+    } else if (modo_ == ModoElementoCimentacionModal::Encepado) {
+        oss << encepado_.referencia << " (" << encepado_.ancho_x_m << " x " << encepado_.ancho_y_m
+            << " x " << encepado_.canto_m << " m) | Tirantes: "
+            << encepado_.num_barras_tirante_ppal << "Ø" << static_cast<int>(encepado_.diametro_tirante_ppal_mm)
+            << " | Aprovechamiento: " << (res_encepado_.aprovechamiento_maximo * 100.0) << "% ["
+            << (res_encepado_.cumple_global ? "CUMPLE" : "NO CUMPLE") << "]";
+    } else {
+        oss << viga_.referencia << " (" << viga_.seccion_armado.ancho_b_m << " x " << viga_.seccion_armado.canto_h_m << " m) | Armado: "
+            << viga_.seccion_armado.num_barras_sup << "Ø" << static_cast<int>(viga_.seccion_armado.diametro_sup_mm) << " sup + "
+            << viga_.seccion_armado.num_barras_inf << "Ø" << static_cast<int>(viga_.seccion_armado.diametro_inf_mm) << " inf"
+            << " | Aprovechamiento: " << (res_viga_.aprovechamiento_maximo * 100.0) << "% ["
+            << (res_viga_.cumple_global ? "CUMPLE" : "NO CUMPLE") << "]";
+    }
+    diagnostico_en_vivo_ = oss.str();
+}
+
+// ----------------------------------------------------------------------------
+// DialogoEdicionPlacaAnclaje
+// ----------------------------------------------------------------------------
+
+void DialogoEdicionPlacaAnclaje::load_from_baseplate(
+    const model::Obra& obra,
+    const std::vector<connections::PlacaAnclaje3d>& baseplates,
+    std::uint32_t nudo_o_placa_id) {
+    for (const auto& bp : baseplates) {
+        if (nudo_o_placa_id == 0 || bp.id == nudo_o_placa_id || bp.nudo_id == nudo_o_placa_id) {
+            placa_ = bp;
+            num_pernos_edicion_ = static_cast<std::uint32_t>(std::max<std::size_t>(2, placa_.pernos.size()));
+            if (!placa_.pernos.empty()) {
+                diametro_perno_mm_ = placa_.pernos.front().diametro_mm;
+                longitud_perno_mm_ = placa_.pernos.front().longitud_anclaje_mm;
+                tipo_perno_ = placa_.pernos.front().terminacion;
+            }
+            if (!placa_.rigidizadores.empty()) {
+                espesor_rig_edicion_mm_ = placa_.rigidizadores.front().espesor_mm;
+                altura_rig_edicion_mm_ = placa_.rigidizadores.front().altura_mm;
+            }
+            sync_diagnostico();
+            return;
+        }
+    }
+
+    auto generated = connections::ConnectionsEngine::generar_todas_las_placas_anclaje(obra);
+    for (const auto& bp : generated) {
+        if (nudo_o_placa_id == 0 || bp.id == nudo_o_placa_id || bp.nudo_id == nudo_o_placa_id) {
+            placa_ = bp;
+            num_pernos_edicion_ = static_cast<std::uint32_t>(std::max<std::size_t>(2, placa_.pernos.size()));
+            if (!placa_.pernos.empty()) {
+                diametro_perno_mm_ = placa_.pernos.front().diametro_mm;
+                longitud_perno_mm_ = placa_.pernos.front().longitud_anclaje_mm;
+                tipo_perno_ = placa_.pernos.front().terminacion;
+            }
+            sync_diagnostico();
+            return;
+        }
+    }
+
+    placa_ = connections::PlacaAnclaje3d{};
+    placa_.id = (nudo_o_placa_id != 0) ? nudo_o_placa_id : 1;
+    placa_.nudo_id = (!obra.estructura().nudos.empty()) ? obra.estructura().nudos.front().id : 1;
+    placa_.barra_pilar_id = (!obra.estructura().barras.empty()) ? obra.estructura().barras.front().id : 1;
+    num_pernos_edicion_ = 4;
+    diametro_perno_mm_ = 20.0;
+    longitud_perno_mm_ = 350.0;
+    rebuild_pernos_grid();
+    sync_diagnostico();
+}
+
+void DialogoEdicionPlacaAnclaje::set_dimensiones_placa_mm(
+    double ancho_x_mm, double largo_y_mm, double espesor_mm) noexcept {
+    if (ancho_x_mm >= 120.0) placa_.ancho_lx_mm = ancho_x_mm;
+    if (largo_y_mm >= 120.0) placa_.largo_ly_mm = largo_y_mm;
+    if (espesor_mm >= 6.0) placa_.espesor_e_mm = espesor_mm;
+    rebuild_pernos_grid();
+}
+
+void DialogoEdicionPlacaAnclaje::set_acero_placa(
+    std::string_view acero, double fy_mpa, double fu_mpa) noexcept {
+    if (!acero.empty()) placa_.acero_placa = std::string(acero);
+    if (fy_mpa >= 150.0) placa_.fy_placa_mpa = fy_mpa;
+    if (fu_mpa >= 250.0) placa_.fu_placa_mpa = fu_mpa;
+}
+
+void DialogoEdicionPlacaAnclaje::set_pernos(
+    std::uint32_t num_pernos, double diametro_mm,
+    double longitud_anclaje_mm, connections::TipoTerminacionPerno tipo) noexcept {
+    if (num_pernos >= 2 && num_pernos <= 24) num_pernos_edicion_ = num_pernos;
+    if (diametro_mm >= 10.0 && diametro_mm <= 64.0) diametro_perno_mm_ = diametro_mm;
+    if (longitud_anclaje_mm >= 100.0 && longitud_anclaje_mm <= 2000.0) {
+        longitud_perno_mm_ = longitud_anclaje_mm;
+    }
+    tipo_perno_ = tipo;
+    rebuild_pernos_grid();
+}
+
+void DialogoEdicionPlacaAnclaje::set_con_rigidizadores(
+    bool activos, double espesor_rig_mm, double altura_rig_mm) noexcept {
+    if (espesor_rig_mm >= 4.0) espesor_rig_edicion_mm_ = espesor_rig_mm;
+    if (altura_rig_mm >= 40.0) altura_rig_edicion_mm_ = altura_rig_mm;
+    if (!activos) {
+        placa_.rigidizadores.clear();
+    } else {
+        if (placa_.rigidizadores.empty()) {
+            connections::RigidizadorPlacaAnclaje r1{}, r2{};
+            r1.id = 1;
+            r1.codigo = "R1";
+            r2.id = 2;
+            r2.codigo = "R2";
+            placa_.rigidizadores = {r1, r2};
+        }
+        for (auto& r : placa_.rigidizadores) {
+            r.espesor_mm = espesor_rig_edicion_mm_;
+            r.altura_mm = altura_rig_edicion_mm_;
+        }
+    }
+}
+
+void DialogoEdicionPlacaAnclaje::set_gargantas_soldadura_mm(
+    double a_alas_mm, double a_alma_mm) noexcept {
+    if (a_alas_mm >= 3.0) placa_.garganta_soldadura_alas_mm = a_alas_mm;
+    if (a_alma_mm >= 3.0) placa_.garganta_soldadura_alma_mm = a_alma_mm;
+}
+
+void DialogoEdicionPlacaAnclaje::rebuild_pernos_grid() noexcept {
+    placa_.pernos.clear();
+    const double edge_x = std::max(45.0, placa_.ancho_lx_mm * 0.5 - 45.0);
+    const double edge_y = std::max(45.0, placa_.largo_ly_mm * 0.5 - 45.0);
+    const std::uint32_t n = std::max<std::uint32_t>(2, num_pernos_edicion_);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        connections::PernoAnclaje p{};
+        p.id = i + 1;
+        p.diametro_mm = diametro_perno_mm_;
+        p.longitud_anclaje_mm = longitud_perno_mm_;
+        p.terminacion = tipo_perno_;
+        const double sign_x = (i % 2 == 0) ? -1.0 : 1.0;
+        const std::uint32_t row = i / 2;
+        const std::uint32_t rows = (n + 1) / 2;
+        double frac_y = (rows <= 1) ? 0.0 : (-1.0 + 2.0 * static_cast<double>(row) / static_cast<double>(rows - 1));
+        p.x_local_mm = sign_x * edge_x;
+        p.y_local_mm = frac_y * edge_y;
+        placa_.pernos.push_back(p);
+    }
+}
+
+bool DialogoEdicionPlacaAnclaje::comprobar_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    connections::ConnectionsEngine::comprobar_placa_anclaje(obra, placa_, solver_results);
+    sync_diagnostico();
+    return placa_.ultima_comprobacion.cumple_global;
+}
+
+bool DialogoEdicionPlacaAnclaje::dimensionar_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    connections::ConnectionsEngine::dimensionar_placa_anclaje(obra, placa_, solver_results);
+    num_pernos_edicion_ = static_cast<std::uint32_t>(placa_.pernos.size());
+    if (!placa_.pernos.empty()) {
+        diametro_perno_mm_ = placa_.pernos.front().diametro_mm;
+        longitud_perno_mm_ = placa_.pernos.front().longitud_anclaje_mm;
+    }
+    sync_diagnostico();
+    return placa_.ultima_comprobacion.cumple_global;
+}
+
+bool DialogoEdicionPlacaAnclaje::apply_to_baseplates(
+    std::vector<connections::PlacaAnclaje3d>& baseplates) const {
+    for (auto& bp : baseplates) {
+        if (bp.id == placa_.id || bp.nudo_id == placa_.nudo_id) {
+            bp = placa_;
+            return true;
+        }
+    }
+    baseplates.push_back(placa_);
+    return true;
+}
+
+void DialogoEdicionPlacaAnclaje::sync_diagnostico() {
+    std::ostringstream oss;
+    oss.precision(1);
+    oss << std::fixed;
+    oss << "PA-N" << placa_.nudo_id << " (" << placa_.ancho_lx_mm << "x" << placa_.largo_ly_mm << "x"
+        << placa_.espesor_e_mm << " mm, " << placa_.acero_placa << ") | "
+        << placa_.pernos.size() << " pernos M" << static_cast<int>(diametro_perno_mm_)
+        << " L=" << static_cast<int>(longitud_perno_mm_) << " mm | Aprovechamiento: "
+        << placa_.ultima_comprobacion.aprovechamiento_max_pct << "% ["
+        << (placa_.ultima_comprobacion.cumple_global ? "CUMPLE" : "NO CUMPLE") << "]";
+    diagnostico_en_vivo_ = oss.str();
+}
+
+// ----------------------------------------------------------------------------
+// DialogoExportacionFichero
+// ----------------------------------------------------------------------------
+
+void DialogoExportacionFichero::configure_for_category(
+    CategoriaExportacionFichero cat,
+    std::string_view default_project_name) {
+    categoria_ = cat;
+    const std::string base = default_project_name.empty() ? "ObraCypeClon" : std::string(default_project_name);
+    if (cat == CategoriaExportacionFichero::Listados) {
+        formato_ = FormatoExportacionUnificado::Listado_PDF;
+        ruta_fichero_salida_ = base + "_Listado.pdf";
+    } else if (cat == CategoriaExportacionFichero::Planos) {
+        formato_ = FormatoExportacionUnificado::Plano_DXF;
+        ruta_fichero_salida_ = base + "_Plano.dxf";
+    } else {
+        formato_ = FormatoExportacionUnificado::BIM_IFC4;
+        ruta_fichero_salida_ = base + "_Modelo.ifc";
+    }
+}
+
+void DialogoExportacionFichero::set_categoria(CategoriaExportacionFichero cat) {
+    categoria_ = cat;
+    if (cat == CategoriaExportacionFichero::Listados) {
+        formato_ = FormatoExportacionUnificado::Listado_PDF;
+    } else if (cat == CategoriaExportacionFichero::Planos) {
+        formato_ = FormatoExportacionUnificado::Plano_DXF;
+    } else {
+        formato_ = FormatoExportacionUnificado::BIM_IFC4;
+    }
+    sync_default_extension_in_path();
+}
+
+void DialogoExportacionFichero::set_formato(FormatoExportacionUnificado fmt) {
+    formato_ = fmt;
+    switch (fmt) {
+        case FormatoExportacionUnificado::Listado_PDF:
+        case FormatoExportacionUnificado::Listado_DOCX:
+        case FormatoExportacionUnificado::Listado_RTF:
+        case FormatoExportacionUnificado::Listado_HTML:
+        case FormatoExportacionUnificado::Listado_TXT:
+        case FormatoExportacionUnificado::Listado_CSV:
+            categoria_ = CategoriaExportacionFichero::Listados;
+            break;
+        case FormatoExportacionUnificado::Plano_DXF:
+        case FormatoExportacionUnificado::Plano_SVG_DWG:
+        case FormatoExportacionUnificado::Plano_PDF:
+            categoria_ = CategoriaExportacionFichero::Planos;
+            break;
+        default:
+            categoria_ = CategoriaExportacionFichero::ModeloBim;
+            break;
+    }
+    sync_default_extension_in_path();
+}
+
+void DialogoExportacionFichero::set_ruta_fichero_salida(std::string ruta) {
+    ruta_fichero_salida_ = core::StringUtils::trim(ruta);
+}
+
+std::string_view DialogoExportacionFichero::nombre_categoria(CategoriaExportacionFichero cat) noexcept {
+    switch (cat) {
+        case CategoriaExportacionFichero::Listados:  return "Listados de Obra (PDF / DOCX / RTF / HTML / TXT / CSV)";
+        case CategoriaExportacionFichero::Planos:    return "Planos de Estructura y Cimentación (DXF / SVG-DWG / PDF)";
+        case CategoriaExportacionFichero::ModeloBim: return "Modelos BIM y Fabricación (IFC2x3 / IFC4 / glTF / CIS/2 / Tekla / TecnoMETAL)";
+    }
+    return "Listados de Obra";
+}
+
+std::string_view DialogoExportacionFichero::nombre_formato(FormatoExportacionUnificado fmt) noexcept {
+    switch (fmt) {
+        case FormatoExportacionUnificado::Listado_PDF:    return "Listado PDF (%PDF-1.4)";
+        case FormatoExportacionUnificado::Listado_DOCX:   return "Listado Word OpenXML (.docx / .xml)";
+        case FormatoExportacionUnificado::Listado_RTF:    return "Listado Rich Text Format (.rtf)";
+        case FormatoExportacionUnificado::Listado_HTML:   return "Listado HTML5 (.html)";
+        case FormatoExportacionUnificado::Listado_TXT:    return "Listado Texto Plano (.txt)";
+        case FormatoExportacionUnificado::Listado_CSV:    return "Tablas y Mediciones CSV (.csv)";
+        case FormatoExportacionUnificado::Plano_DXF:      return "Plano AutoCAD DXF (.dxf)";
+        case FormatoExportacionUnificado::Plano_SVG_DWG:  return "Plano Vectorial SVG / DWG-XML (.svg)";
+        case FormatoExportacionUnificado::Plano_PDF:      return "Plano Vectorial PDF (.pdf)";
+        case FormatoExportacionUnificado::BIM_IFC2x3:     return "Modelo BIM IFC2x3 TC1 (.ifc)";
+        case FormatoExportacionUnificado::BIM_IFC4:       return "Modelo BIM IFC4 ADD2 TC1 (.ifc)";
+        case FormatoExportacionUnificado::BIM_GLTF2:      return "Escena 3D glTF 2.0 (.gltf)";
+        case FormatoExportacionUnificado::BIM_CIS2:       return "Fabricación Acero CIS/2 STEP AP230 (.stp)";
+        case FormatoExportacionUnificado::BIM_Tekla:      return "Intercambio Tekla Structures (.tekla.txt)";
+        case FormatoExportacionUnificado::BIM_TecnoMETAL: return "Intercambio TecnoMETAL 4D (.tecnometal.txt)";
+    }
+    return "Listado PDF (%PDF-1.4)";
+}
+
+std::string_view DialogoExportacionFichero::extension_por_defecto(FormatoExportacionUnificado fmt) noexcept {
+    switch (fmt) {
+        case FormatoExportacionUnificado::Listado_PDF:    return ".pdf";
+        case FormatoExportacionUnificado::Listado_DOCX:   return ".docx";
+        case FormatoExportacionUnificado::Listado_RTF:    return ".rtf";
+        case FormatoExportacionUnificado::Listado_HTML:   return ".html";
+        case FormatoExportacionUnificado::Listado_TXT:    return ".txt";
+        case FormatoExportacionUnificado::Listado_CSV:    return ".csv";
+        case FormatoExportacionUnificado::Plano_DXF:      return ".dxf";
+        case FormatoExportacionUnificado::Plano_SVG_DWG:  return ".svg";
+        case FormatoExportacionUnificado::Plano_PDF:      return ".pdf";
+        case FormatoExportacionUnificado::BIM_IFC2x3:     return ".ifc";
+        case FormatoExportacionUnificado::BIM_IFC4:       return ".ifc";
+        case FormatoExportacionUnificado::BIM_GLTF2:      return ".gltf";
+        case FormatoExportacionUnificado::BIM_CIS2:       return ".stp";
+        case FormatoExportacionUnificado::BIM_Tekla:      return ".tekla.txt";
+        case FormatoExportacionUnificado::BIM_TecnoMETAL: return ".tecnometal.txt";
+    }
+    return ".pdf";
+}
+
+void DialogoExportacionFichero::sync_default_extension_in_path() {
+    if (ruta_fichero_salida_.empty()) {
+        ruta_fichero_salida_ = "ObraCypeClon" + std::string(extension_por_defecto(formato_));
+        return;
+    }
+    std::filesystem::path p(ruta_fichero_salida_);
+    p.replace_extension(extension_por_defecto(formato_));
+    ruta_fichero_salida_ = p.string();
+}
+
+bool DialogoExportacionFichero::export_to_disk(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    const codes::ResumenComprobacionObra& design_summary,
+    const std::vector<connections::UnionEstructural3d>& connections,
+    const std::vector<connections::PlacaAnclaje3d>& baseplates,
+    const foundation::ModeloCompletoCimentacion& foundation_model,
+    io::DocumentoListadoObra& out_report_doc,
+    std::string& out_payload,
+    std::size_t& out_bytes_written) {
+    out_bytes_written = 0;
+    if (ruta_fichero_salida_.empty()) {
+        ultimo_mensaje_estado_ = "Error: Ruta de fichero de salida vacía.";
+        return false;
+    }
+
+    switch (formato_) {
+        case FormatoExportacionUnificado::Listado_PDF:
+        case FormatoExportacionUnificado::Listado_DOCX:
+        case FormatoExportacionUnificado::Listado_RTF:
+        case FormatoExportacionUnificado::Listado_HTML:
+        case FormatoExportacionUnificado::Listado_TXT:
+        case FormatoExportacionUnificado::Listado_CSV: {
+            out_report_doc = io::ReportsDrawingsBimEngine::generate_project_report(
+                obra, &solver_results, &design_summary, &baseplates, &connections, &foundation_model);
+            io::FormatoExportacionListado fmt_rep = io::FormatoExportacionListado::PDF;
+            if (formato_ == FormatoExportacionUnificado::Listado_DOCX) fmt_rep = io::FormatoExportacionListado::DOCX_XML;
+            else if (formato_ == FormatoExportacionUnificado::Listado_RTF) fmt_rep = io::FormatoExportacionListado::RTF;
+            else if (formato_ == FormatoExportacionUnificado::Listado_HTML) fmt_rep = io::FormatoExportacionListado::HTML;
+            else if (formato_ == FormatoExportacionUnificado::Listado_TXT) fmt_rep = io::FormatoExportacionListado::TXT;
+            else if (formato_ == FormatoExportacionUnificado::Listado_CSV) fmt_rep = io::FormatoExportacionListado::CSV;
+            out_payload = io::ReportsDrawingsBimEngine::export_report(out_report_doc, fmt_rep);
+            break;
+        }
+        case FormatoExportacionUnificado::Plano_DXF:
+        case FormatoExportacionUnificado::Plano_SVG_DWG:
+        case FormatoExportacionUnificado::Plano_PDF: {
+            const auto plano = io::ReportsDrawingsBimEngine::compose_drawing_sheet(
+                obra, io::TipoPlanoObra::Estructura3D, tamano_hoja_plano_, escala_plano_,
+                &baseplates, &connections, &foundation_model);
+            if (formato_ == FormatoExportacionUnificado::Plano_DXF) {
+                out_payload = io::ReportsDrawingsBimEngine::export_drawing_to_dxf(plano);
+            } else if (formato_ == FormatoExportacionUnificado::Plano_SVG_DWG) {
+                out_payload = io::ReportsDrawingsBimEngine::export_drawing_to_svg_dwg_xml(plano);
+            } else {
+                out_payload = io::ReportsDrawingsBimEngine::export_drawing_to_pdf(plano);
+            }
+            break;
+        }
+        case FormatoExportacionUnificado::BIM_IFC2x3: {
+            out_payload = io::ReportsDrawingsBimEngine::export_to_ifc(
+                obra, io::VersionEsquemaIfc::IFC2x3_TC1, &foundation_model, &baseplates);
+            break;
+        }
+        case FormatoExportacionUnificado::BIM_IFC4: {
+            out_payload = io::ReportsDrawingsBimEngine::export_to_ifc(
+                obra, io::VersionEsquemaIfc::IFC4_ADD2_TC1, &foundation_model, &baseplates);
+            break;
+        }
+        case FormatoExportacionUnificado::BIM_GLTF2: {
+            out_payload = io::ReportsDrawingsBimEngine::export_to_gltf_json(obra, &foundation_model);
+            break;
+        }
+        case FormatoExportacionUnificado::BIM_CIS2: {
+            out_payload = io::ReportsDrawingsBimEngine::export_to_cis2_step(obra, &connections, &baseplates);
+            break;
+        }
+        case FormatoExportacionUnificado::BIM_Tekla: {
+            out_payload = io::ReportsDrawingsBimEngine::export_to_tekla(obra, &connections, &baseplates);
+            break;
+        }
+        case FormatoExportacionUnificado::BIM_TecnoMETAL: {
+            out_payload = io::ReportsDrawingsBimEngine::export_to_tecnometal(obra, &connections, &baseplates);
+            break;
+        }
+    }
+
+    if (out_payload.empty()) {
+        ultimo_mensaje_estado_ = "Error: El motor de exportación generó un contenido vacío.";
+        return false;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path target_path(ruta_fichero_salida_);
+    if (target_path.has_parent_path()) {
+        std::filesystem::create_directories(target_path.parent_path(), ec);
+    }
+
+    std::ofstream ofs(target_path, std::ios::binary | std::ios::trunc);
+    if (!ofs.is_open()) {
+        ultimo_mensaje_estado_ = "Error: No se pudo abrir el fichero para escritura: " + ruta_fichero_salida_;
+        return false;
+    }
+
+    ofs.write(out_payload.data(), static_cast<std::streamsize>(out_payload.size()));
+    ofs.flush();
+    if (!ofs.good()) {
+        ultimo_mensaje_estado_ = "Error de E/S al escribir el fichero: " + ruta_fichero_salida_;
+        return false;
+    }
+
+    out_bytes_written = out_payload.size();
+    ultimos_bytes_escritos_ = out_bytes_written;
+    ultimo_mensaje_estado_ = "Exportado con éxito (" + std::to_string(out_bytes_written) +
+                             " bytes): " + ruta_fichero_salida_;
+    return true;
+}
+
 } // namespace cypeclon::gui
+
 
