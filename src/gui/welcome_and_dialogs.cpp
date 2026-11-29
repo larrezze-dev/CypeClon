@@ -4008,6 +4008,211 @@ bool DialogoGestionArchivosEd3::load_project_from_disk(
     return true;
 }
 
+// ============================================================================
+// FASE 16 (A-043, A-044, A-045): Implementación de DialogoRejillaTrabajo,
+// DialogoPushoverCapacidad, DialogoResistenciaFuego y DialogoOpcionesCimentacion
+// ============================================================================
+
+void DialogoRejillaTrabajo::load_from_obra(const model::Obra& obra) {
+    if (!obra.estructura().rejillas.empty()) {
+        const auto& r = obra.estructura().rejillas.front();
+        nombre_ = r.nombre;
+        origen_m_ = r.origen;
+        visible_ = r.visible;
+        num_lineas_x_ = static_cast<std::uint32_t>(std::max<std::size_t>(2, r.coordenadas_x.size()));
+        num_lineas_y_ = static_cast<std::uint32_t>(std::max<std::size_t>(2, r.coordenadas_y.size()));
+        if (r.coordenadas_x.size() >= 2) {
+            paso_x_m_ = std::max(0.5, std::abs(r.coordenadas_x[1] - r.coordenadas_x[0]));
+        }
+        if (r.coordenadas_y.size() >= 2) {
+            paso_y_m_ = std::max(0.5, std::abs(r.coordenadas_y[1] - r.coordenadas_y[0]));
+        }
+    } else {
+        nombre_ = "Rejilla general";
+        origen_m_ = {0.0, 0.0, 0.0};
+        paso_x_m_ = 5.0;
+        paso_y_m_ = 5.0;
+        num_lineas_x_ = 5;
+        num_lineas_y_ = 5;
+        visible_ = true;
+    }
+}
+
+void DialogoRejillaTrabajo::set_pasos_m(double px, double py) noexcept {
+    paso_x_m_ = std::clamp(px, 0.25, 100.0);
+    paso_y_m_ = std::clamp(py, 0.25, 100.0);
+}
+
+void DialogoRejillaTrabajo::set_num_lineas(std::uint32_t nx, std::uint32_t ny) noexcept {
+    num_lineas_x_ = std::clamp<std::uint32_t>(nx, 2, 50);
+    num_lineas_y_ = std::clamp<std::uint32_t>(ny, 2, 50);
+}
+
+std::vector<double> DialogoRejillaTrabajo::build_coords_x() const {
+    std::vector<double> xs;
+    xs.reserve(num_lineas_x_);
+    for (std::uint32_t i = 0; i < num_lineas_x_; ++i) {
+        xs.push_back(origen_m_.x + static_cast<double>(i) * paso_x_m_);
+    }
+    return xs;
+}
+
+std::vector<double> DialogoRejillaTrabajo::build_coords_y() const {
+    std::vector<double> ys;
+    ys.reserve(num_lineas_y_);
+    for (std::uint32_t j = 0; j < num_lineas_y_; ++j) {
+        ys.push_back(origen_m_.y + static_cast<double>(j) * paso_y_m_);
+    }
+    return ys;
+}
+
+std::string DialogoRejillaTrabajo::resumen_lineas() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << nombre_ << ": " << num_lineas_x_ << " ejes X (ΔX=" << paso_x_m_ << " m) x "
+        << num_lineas_y_ << " ejes Y (ΔY=" << paso_y_m_ << " m) desde ("
+        << origen_m_.x << ", " << origen_m_.y << ", " << origen_m_.z << ") m";
+    return oss.str();
+}
+
+bool DialogoRejillaTrabajo::apply_to_obra(model::Obra& obra) const {
+    model::RejillaTrabajo r{};
+    r.id = 1;
+    r.nombre = nombre_.empty() ? "Rejilla general" : nombre_;
+    r.origen = origen_m_;
+    r.coordenadas_x = build_coords_x();
+    r.coordenadas_y = build_coords_y();
+    r.visible = visible_;
+    if (obra.estructura().rejillas.empty()) {
+        obra.estructura_mut().rejillas.push_back(r);
+    } else {
+        obra.estructura_mut().rejillas.front() = r;
+    }
+    return true;
+}
+
+void DialogoPushoverCapacidad::set_num_pasos(std::uint32_t n) noexcept {
+    num_pasos_ = std::clamp<std::uint32_t>(n, 5, 100);
+}
+
+void DialogoPushoverCapacidad::set_desplazamiento_objetivo_max_m(double d_m) noexcept {
+    desp_objetivo_max_m_ = std::clamp(d_m, 0.02, 2.00);
+}
+
+void DialogoPushoverCapacidad::sync_and_calculate(
+    const model::Obra& obra, solver::SolverSummary& solver_results) {
+    if (nudo_control_id_ == 0 && !obra.estructura().nudos.empty()) {
+        // Elegir el nudo de mayor cota Z como nudo de control por defecto
+        double max_z = -1e9;
+        for (const auto& n : obra.estructura().nudos) {
+            if (n.pos.z > max_z) {
+                max_z = n.pos.z;
+                nudo_control_id_ = n.id;
+            }
+        }
+    }
+    resultado_ = solver::SolverEngine::analyze_pushover(
+        obra, direccion_empuje_, nudo_control_id_, num_pasos_, desp_objetivo_max_m_);
+    solver_results.analisis_pushover = resultado_;
+    sync_diagnostico();
+}
+
+void DialogoPushoverCapacidad::sync_diagnostico() {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2);
+    oss << "Pushover N2 (Nudo ctrl N" << resultado_.nudo_control_id << "): "
+        << "Vy=" << resultado_.cortante_fluencia_vy_kn << " kN (dy="
+        << (resultado_.desplazamiento_fluencia_dy_m * 1000.0) << " mm) | "
+        << "Vmax=" << resultado_.cortante_maximo_vmax_kn << " kN (du="
+        << (resultado_.desplazamiento_ultimo_du_m * 1000.0) << " mm) | "
+        << "μ_disp=" << resultado_.ductilidad_disponible_mu
+        << " | T_eff=" << resultado_.periodo_efectivo_teff_s << " s";
+    if (resultado_.tiene_punto_desempeno) {
+        oss << " | Pto. Desempeño: V_p=" << resultado_.cortante_basal_desempeno_kn
+            << " kN, d_p=" << (resultado_.desplazamiento_desempeno_m * 1000.0)
+            << " mm (μ_dem=" << resultado_.ductilidad_demanda << ")";
+    }
+    diagnostico_en_vivo_ = oss.str();
+}
+
+void DialogoResistenciaFuego::load_from_obra(const model::Obra& obra, std::uint32_t barra_id) {
+    target_barra_id_ = barra_id;
+    aplicar_a_toda_la_obra_ = (barra_id == 0);
+    const auto& dg = obra.datos_generales();
+    activo_ = dg.resistencia_al_fuego_activa || true;
+    clase_resistencia_ = dg.clase_resistencia_fuego.empty() ? "R 60" : dg.clase_resistencia_fuego;
+    tipo_revestimiento_ = dg.revestimiento_fuego_acero.empty()
+                              ? "Pintura intumescente"
+                              : dg.revestimiento_fuego_acero;
+}
+
+void DialogoResistenciaFuego::set_caras_expuestas(std::uint32_t caras) noexcept {
+    caras_expuestas_ = (caras == 3) ? 3 : 4;
+}
+
+void DialogoResistenciaFuego::set_espesor_revestimiento_mm(double e_mm) noexcept {
+    espesor_revestimiento_mm_ = std::clamp(e_mm, 0.0, 80.0);
+}
+
+void DialogoResistenciaFuego::set_temperatura_critica_c(double t_c) noexcept {
+    temperatura_critica_c_ = std::clamp(t_c, 350.0, 850.0);
+}
+
+const std::vector<std::string>& DialogoResistenciaFuego::clases_resistencia_disponibles() {
+    static const std::vector<std::string> kClases = {
+        "R 15", "R 30", "R 45", "R 60", "R 90", "R 120", "R 180", "R 240"
+    };
+    return kClases;
+}
+
+const std::vector<std::string>& DialogoResistenciaFuego::revestimientos_disponibles() {
+    static const std::vector<std::string> kRev = {
+        "Sin revestimiento",
+        "Pintura intumescente",
+        "Mortero proyectado de vermiculita",
+        "Placas de silicato cálcico",
+        "Manta de fibra cerámica"
+    };
+    return kRev;
+}
+
+bool DialogoResistenciaFuego::apply_to_obra(model::Obra& obra) const {
+    auto& dg = obra.datos_generales_mut();
+    dg.resistencia_al_fuego_activa = activo_;
+    dg.clase_resistencia_fuego = clase_resistencia_;
+    dg.revestimiento_fuego_acero = tipo_revestimiento_;
+    return true;
+}
+
+void DialogoOpcionesCimentacion::load_from_model(
+    const model::Obra& obra,
+    const foundation::ModeloCompletoCimentacion& model) {
+    opciones_ = model.opciones;
+    tension_persistente_mpa_ = obra.datos_generales().tension_terreno_persistente_mpa;
+    tension_accidental_mpa_ = obra.datos_generales().tension_terreno_accidental_mpa;
+    tabla_zapatas_ = foundation::FoundationEngine::build_footing_rebar_table();
+    tabla_vigas_ = foundation::FoundationEngine::build_foundation_beam_catalog();
+    tabla_pilotes_ = foundation::FoundationEngine::build_pile_and_micropile_catalog();
+}
+
+void DialogoOpcionesCimentacion::set_tensiones_terreno_mpa(double pers_mpa, double acc_mpa) noexcept {
+    tension_persistente_mpa_ = std::clamp(pers_mpa, 0.02, 5.0);
+    tension_accidental_mpa_ = std::clamp(acc_mpa, tension_persistente_mpa_, 7.5);
+}
+
+bool DialogoOpcionesCimentacion::apply_to_model(
+    model::Obra& obra,
+    foundation::ModeloCompletoCimentacion& model) const {
+    model.opciones = opciones_;
+    obra.datos_generales_mut().tension_terreno_persistente_mpa = tension_persistente_mpa_;
+    obra.datos_generales_mut().tension_terreno_accidental_mpa = tension_accidental_mpa_;
+    obra.datos_generales_mut().merma_acero_pct = opciones_.porcentaje_mermas_acero;
+    obra.datos_generales_mut().recubrimiento_geometrico_cm = opciones_.recubrimiento_lateral_mm * 0.1;
+    foundation::FoundationEngine::check_all_foundation(model, obra.datos_generales());
+    model.medicion = foundation::FoundationEngine::compute_foundation_takeoff(model);
+    return true;
+}
+
 } // namespace cypeclon::gui
 
 

@@ -1642,6 +1642,187 @@ private:
     std::string ultimo_mensaje_estado_;
 };
 
+// ============================================================================
+// FASE 16 (A-043, A-044, A-045): Diálogos Modales de Rejilla 3D, Curva de Capacidad
+// Pushover N2, Resistencia al Fuego y Opciones/Tablas de Armado de Cimentación
+// ============================================================================
+
+/**
+ * @brief Diálogo modal de edición de la Rejilla 3D de Trabajo (`Planos_Rejilla` /
+ * `ActiveModalDialog::RejillaTrabajo` — Fase 16 / A-043).
+ */
+class DialogoRejillaTrabajo {
+public:
+    static constexpr int kWidthPx  = 620;
+    static constexpr int kHeightPx = 420;
+
+    void load_from_obra(const model::Obra& obra);
+    bool apply_to_obra(model::Obra& obra) const;
+
+    const std::string& nombre() const noexcept { return nombre_; }
+    void set_nombre(std::string n) { nombre_ = std::move(n); }
+
+    const core::Vec3d& origen_m() const noexcept { return origen_m_; }
+    void set_origen_m(const core::Vec3d& o) noexcept { origen_m_ = o; }
+
+    double paso_x_m() const noexcept { return paso_x_m_; }
+    double paso_y_m() const noexcept { return paso_y_m_; }
+    void set_pasos_m(double px, double py) noexcept;
+
+    std::uint32_t num_lineas_x() const noexcept { return num_lineas_x_; }
+    std::uint32_t num_lineas_y() const noexcept { return num_lineas_y_; }
+    void set_num_lineas(std::uint32_t nx, std::uint32_t ny) noexcept;
+
+    bool visible() const noexcept { return visible_; }
+    void set_visible(bool v) noexcept { visible_ = v; }
+
+    std::vector<double> build_coords_x() const;
+    std::vector<double> build_coords_y() const;
+    std::string resumen_lineas() const;
+
+private:
+    std::string nombre_{"Rejilla general"};
+    core::Vec3d origen_m_{0.0, 0.0, 0.0};
+    double paso_x_m_{5.0};
+    double paso_y_m_{5.0};
+    std::uint32_t num_lineas_x_{5};
+    std::uint32_t num_lineas_y_{5};
+    bool visible_{true};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Análisis Pushover N2, Curva de Capacidad,
+ * Bilinealización, Espectro ADRS y Estado de Rótulas Plásticas (`PO_curva_capacidad`,
+ * `PO_comp_rotulas`, `PO_Combinaciones` / `ActiveModalDialog::PushoverCapacidad` — Fase 16 / A-044).
+ */
+class DialogoPushoverCapacidad {
+public:
+    static constexpr int kWidthPx  = 860;
+    static constexpr int kHeightPx = 580;
+
+    void sync_and_calculate(const model::Obra& obra, solver::SolverSummary& solver_results);
+
+    std::uint32_t nudo_control_id() const noexcept { return nudo_control_id_; }
+    void set_nudo_control_id(std::uint32_t nid) noexcept { nudo_control_id_ = nid; }
+
+    const core::Vec3d& direccion_empuje() const noexcept { return direccion_empuje_; }
+    void set_direccion_empuje(const core::Vec3d& dir) noexcept { direccion_empuje_ = dir; }
+
+    std::uint32_t num_pasos() const noexcept { return num_pasos_; }
+    void set_num_pasos(std::uint32_t n) noexcept;
+
+    double desplazamiento_objetivo_max_m() const noexcept { return desp_objetivo_max_m_; }
+    void set_desplazamiento_objetivo_max_m(double d_m) noexcept;
+
+    const solver::PushoverAnalysisResult& resultado() const noexcept { return resultado_; }
+    const std::string& diagnostico_en_vivo() const noexcept { return diagnostico_en_vivo_; }
+
+private:
+    void sync_diagnostico();
+
+    std::uint32_t nudo_control_id_{0};
+    core::Vec3d direccion_empuje_{1.0, 0.0, 0.0};
+    std::uint32_t num_pasos_{25};
+    double desp_objetivo_max_m_{0.20};
+    solver::PushoverAnalysisResult resultado_{};
+    std::string diagnostico_en_vivo_;
+};
+
+/**
+ * @brief Diálogo modal de configuración de Comprobación de Resistencia al Fuego
+ * (`Resistencia_Fuego_Datos_Comprobacion`, `Exposicion_Caras`, `Espesor_Revestimiento`,
+ * `Grupos` / `ActiveModalDialog::ResistenciaFuego` — Fase 16 / A-044).
+ */
+class DialogoResistenciaFuego {
+public:
+    static constexpr int kWidthPx  = 640;
+    static constexpr int kHeightPx = 440;
+
+    void load_from_obra(const model::Obra& obra, std::uint32_t barra_id = 0);
+    bool apply_to_obra(model::Obra& obra) const;
+
+    bool comprobar_fuego_activo() const noexcept { return activo_; }
+    void set_comprobar_fuego_activo(bool a) noexcept { activo_ = a; }
+
+    const std::string& clase_resistencia() const noexcept { return clase_resistencia_; }
+    void set_clase_resistencia(std::string c) { clase_resistencia_ = std::move(c); }
+
+    const std::string& tipo_revestimiento() const noexcept { return tipo_revestimiento_; }
+    void set_tipo_revestimiento(std::string r) { tipo_revestimiento_ = std::move(r); }
+
+    std::uint32_t caras_expuestas() const noexcept { return caras_expuestas_; }
+    void set_caras_expuestas(std::uint32_t caras) noexcept;
+
+    double espesor_revestimiento_mm() const noexcept { return espesor_revestimiento_mm_; }
+    void set_espesor_revestimiento_mm(double e_mm) noexcept;
+
+    double temperatura_critica_c() const noexcept { return temperatura_critica_c_; }
+    void set_temperatura_critica_c(double t_c) noexcept;
+
+    std::uint32_t target_barra_id() const noexcept { return target_barra_id_; }
+    bool aplicar_a_toda_la_obra() const noexcept { return aplicar_a_toda_la_obra_; }
+    void set_aplicar_a_toda_la_obra(bool all) noexcept { aplicar_a_toda_la_obra_ = all; }
+
+    static const std::vector<std::string>& clases_resistencia_disponibles();
+    static const std::vector<std::string>& revestimientos_disponibles();
+
+private:
+    std::uint32_t target_barra_id_{0};
+    bool aplicar_a_toda_la_obra_{true};
+    bool activo_{true};
+    std::string clase_resistencia_{"R 60"};
+    std::string tipo_revestimiento_{"Pintura intumescente"};
+    std::uint32_t caras_expuestas_{4};
+    double espesor_revestimiento_mm_{1.5};
+    double temperatura_critica_c_{550.0};
+};
+
+/**
+ * @brief Diálogo modal de Opciones de Cálculo y Tablas de Armado de Cimentación
+ * (`opciones_recubrimientos`, `opciones_mermas`, `opciones_hormigon_limpieza`,
+ * `opciones_elemento_aislado`, `opciones_encepados`, `opciones_vigas_*`, `tablas_armado_*` /
+ * `ActiveModalDialog::OpcionesCimentacion` — Fase 16 / A-045).
+ */
+class DialogoOpcionesCimentacion {
+public:
+    static constexpr int kWidthPx  = 780;
+    static constexpr int kHeightPx = 540;
+
+    void load_from_model(const model::Obra& obra,
+                         const foundation::ModeloCompletoCimentacion& model);
+    bool apply_to_model(model::Obra& obra,
+                        foundation::ModeloCompletoCimentacion& model) const;
+
+    foundation::OpcionesCalculoCimentacion& opciones_mut() noexcept { return opciones_; }
+    const foundation::OpcionesCalculoCimentacion& opciones() const noexcept { return opciones_; }
+
+    double tension_persistente_mpa() const noexcept { return tension_persistente_mpa_; }
+    double tension_accidental_mpa() const noexcept { return tension_accidental_mpa_; }
+    void set_tensiones_terreno_mpa(double pers_mpa, double acc_mpa) noexcept;
+
+    const std::vector<foundation::EntradaTablaArmadoZapata>& tabla_zapatas() const noexcept {
+        return tabla_zapatas_;
+    }
+    const std::vector<foundation::EntradaTablaVigaCimentacion>& tabla_vigas() const noexcept {
+        return tabla_vigas_;
+    }
+    const std::vector<foundation::EntradaCatalogoPilote>& tabla_pilotes() const noexcept {
+        return tabla_pilotes_;
+    }
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t idx) noexcept { active_tab_idx_ = idx % 3; }
+
+private:
+    foundation::OpcionesCalculoCimentacion opciones_{};
+    double tension_persistente_mpa_{0.20};
+    double tension_accidental_mpa_{0.30};
+    std::size_t active_tab_idx_{0}; // 0: Opciones Generales, 1: Tablas Armado Zapatas, 2: Tablas Vigas y Pilotes
+    std::vector<foundation::EntradaTablaArmadoZapata> tabla_zapatas_;
+    std::vector<foundation::EntradaTablaVigaCimentacion> tabla_vigas_;
+    std::vector<foundation::EntradaCatalogoPilote> tabla_pilotes_;
+};
+
 } // namespace cypeclon::gui
 
 

@@ -22,6 +22,7 @@ void run_foundation_phase12_tests();
 void run_reports_bim_phase13_tests();
 void run_interactive_cad_phase14_tests();
 void run_editors_ed3_phase15_tests();
+void run_phase16_ribbon_cad_pushover_tests();
 
 namespace {
 
@@ -133,6 +134,9 @@ int main() {
     run_editors_ed3_phase15_tests();
     std::cout << "[PASS] Fase 15 (A-040 y A-041) Editores Modales Interactivos de Pilares H.A. (N-My-Mz/Bresler), Vigas/Porticos H.A. (As,nec vs As,disp, wk, Branson), Uniones Metalicas (M-phi, Sj, despiece 3D), Gestion de Proyectos .ed3, Menu Contextual 3D y Cursor Puntual de Barras" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 15 SUPERADAS CON EXITO ===" << std::endl;
+    run_phase16_ribbon_cad_pushover_tests();
+    std::cout << "[PASS] Fase 16 (A-042 a A-045) Submenus Desplegables del Ribbon, Undo/Redo Transaccional en Vivo, Transformaciones CAD 3D (Mover/Copiar/Girar/Simetria/Cotas/Rejilla), Curva de Capacidad Pushover N2 + ADRS + Rotulas, Resistencia al Fuego y Opciones/Tablas/Limites Poligonales de Cimentacion" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 16 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

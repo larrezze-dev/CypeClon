@@ -12,6 +12,25 @@
 
 namespace cypeclon::gui {
 
+namespace {
+
+std::string FormatDoubleCompact(double val, int max_dec = 2) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(max_dec) << val;
+    std::string s = oss.str();
+    if (s.find('.') != std::string::npos) {
+        while (s.size() > 1 && s.back() == '0') {
+            s.pop_back();
+        }
+        if (!s.empty() && s.back() == '.') {
+            s.push_back('0');
+        }
+    }
+    return s;
+}
+
+} // namespace
+
 AppWindow::AppWindow() {
     // Al iniciar el programa no debe haber ninguna obra abierta (Pantalla de Bienvenida activa)
     obra_.set_abierta(false);
@@ -386,6 +405,55 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
 
+    // Fase 16 (A-042): Comandos de Deshacer / Rehacer (`undoredo.dll`: `desreh_*`)
+    if (command_id == "Edicion_Deshacer" || command_id == "Archivo_Deshacer" || command_id == "Undo") {
+        return undo_last_action();
+    }
+    if (command_id == "Edicion_Rehacer" || command_id == "Archivo_Rehacer" || command_id == "Redo") {
+        return redo_last_action();
+    }
+
+    // Fase 16 (A-043): Diálogo modal de Rejilla 3D (`Planos_Rejilla`) e Importación desde pestaña Geometría (`Obra_Importar`, `Obra_Importar_ascii`)
+    if (command_id == "Planos_Rejilla") {
+        return open_rejilla_trabajo_dialog();
+    }
+    if (command_id == "Obra_Importar" || command_id == "Obra_Importar_ascii") {
+        return open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra::ImportacionDxfDwgTxt);
+    }
+
+    // Fase 16 (A-044): Comandos de Pushover N2 (`PO_curva_capacidad`, `PO_Combinaciones`), Resistencia al Fuego y Diafragmas
+    if (command_id == "PO_curva_capacidad" || command_id == "PO_Combinaciones") {
+        return open_pushover_capacidad_dialog();
+    }
+    if (command_id == "Resistencia_Fuego_Datos_Comprobacion" ||
+        command_id == "Resistencia_Fuego_Exposicion_Caras" ||
+        command_id == "Resistencia_Fuego_Espesor_Revestimiento" ||
+        command_id == "Resistencia_Fuego_Grupos") {
+        active_receptor_id_ = std::string(command_id);
+        return open_resistencia_fuego_dialog(0);
+    }
+    if (command_id == "opc_diafragmas") {
+        push_obra_undo_snapshot("Generar Diafragmas Rígidos");
+        const auto n_diaf = obra_.generar_diafragmas_por_niveles(0.05);
+        status_bar_text_ = "Diafragmas rígidos de planta actualizados: " + std::to_string(n_diaf) + " plantas.";
+        return true;
+    }
+
+    // Fase 16 (A-045): Diálogo modal de Opciones y Tablas de Armado de Cimentación
+    if (command_id == "opciones_recubrimientos" || command_id == "opciones_mermas" ||
+        command_id == "opciones_hormigon_limpieza" || command_id == "opciones_comprobacion_fisuracion_u" ||
+        command_id == "opciones_elemento_aislado" || command_id == "opciones_elemento_lineal" ||
+        command_id == "opciones_encepados" || command_id == "opciones_vigas_centradoras" ||
+        command_id == "opciones_vigas_atado") {
+        return open_opciones_cimentacion_dialog(0);
+    }
+    if (command_id == "tablas_armado_zapatas_aisladas" || command_id == "tablas_armado_zapatas_lineales") {
+        return open_opciones_cimentacion_dialog(1);
+    }
+    if (command_id == "tablas_armado_vig_cen" || command_id == "tablas_armado_vig_ata") {
+        return open_opciones_cimentacion_dialog(2);
+    }
+
     // Alias normalizados para herramientas interactivas CAD de Fase 14 (A-035)
     std::string normalized_cmd(command_id);
     if (normalized_cmd == "Lamina_Nueva") normalized_cmd = "lamef_nueva_lamina";
@@ -406,11 +474,19 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
 
+    if ((item->kind == RibbonButtonKind::SubmenuDesplegable || item->kind == RibbonButtonKind::SubmenuModeless) &&
+        !item->children.empty() &&
+        !(obra_.solapa_activa() == model::SolapaActiva::Cimentacion && command_id == "dimensionar")) {
+        toggle_ribbon_submenu(item->id);
+        return true;
+    }
+
     if (item->kind == RibbonButtonKind::ReceptorOpcion) {
         if (active_receptor_id_ != item->id) {
             cancel_interactive_tool_step();
         }
         active_receptor_id_ = item->id;
+        open_ribbon_submenu_.visible = false;
     }
 
     // Comandos de Gestión de Ventanas MDI (Pestaña Ventana — P-04.1 / dispoMDI)
@@ -609,7 +685,17 @@ bool AppWindow::execute_command(std::string_view command_id) {
         status_bar_text_ = "Dimensionamiento de revestimiento de protección al fuego completado.";
         return true;
     }
-    if (command_id == "pilares_armaduras") {
+    if (command_id == "pilares_armaduras" || command_id == "pilares_calc") {
+        if (command_id == "pilares_calc") {
+            if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+                last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+            }
+            dlg_editor_pilar_hormigon_.load_from_obra(obra_, last_solver_summary_, 0, 0);
+            dlg_editor_pilar_hormigon_.dimensionar_en_vivo(obra_, last_solver_summary_, false);
+            dlg_editor_pilar_hormigon_.apply_to_obra(obra_, last_solver_summary_);
+            status_bar_text_ = "Dimensionamiento de Pilares H.A. completado: " + dlg_editor_pilar_hormigon_.diagnostico_en_vivo();
+            return true;
+        }
         active_receptor_id_ = "pilares_armaduras";
         return open_editor_pilar_hormigon_dialog(0, 0);
     }
@@ -622,7 +708,18 @@ bool AppWindow::execute_command(std::string_view command_id) {
         status_bar_text_ = bloq ? "Armaduras de pilares bloqueadas." : "Armaduras de pilares desbloqueadas.";
         return true;
     }
-    if (command_id == "pv_ed_editar_todos_portico") {
+    if (command_id == "pv_ed_editar_todos_portico" || command_id == "pv_ed_editar_porticos_ventana_activa" ||
+        command_id == "pv_ed_asignar" || command_id == "pv_calc") {
+        if (command_id == "pv_calc") {
+            if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+                last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+            }
+            dlg_editor_viga_hormigon_.load_from_obra(obra_, last_solver_summary_, 0, 0);
+            dlg_editor_viga_hormigon_.dimensionar_en_vivo(obra_, last_solver_summary_);
+            dlg_editor_viga_hormigon_.apply_to_obra(obra_, last_solver_summary_);
+            status_bar_text_ = "Dimensionamiento de Pórticos de Vigas H.A. completado: " + dlg_editor_viga_hormigon_.diagnostico_en_vivo();
+            return true;
+        }
         active_receptor_id_ = "pv_ed_editar_todos_portico";
         return open_editor_viga_hormigon_dialog(0, 0);
     }
@@ -683,7 +780,7 @@ bool AppWindow::execute_command(std::string_view command_id) {
                            std::to_string(last_bar_diagrams_.size()) + " barras). Cursor puntual activo.";
         return true;
     }
-    if (command_id == "Calculo_esfuerzos3D" || command_id == "PO_esfuerzos3D") {
+    if (command_id == "Calculo_esfuerzos3D" || command_id == "PO_esfuerzos3D" || command_id == "Calculo_Pan_esfuerzos3D") {
         if (last_solver_summary_.resultados_hipotesis.empty() &&
             (!obra_.estructura().barras.empty() || !obra_.estructura().laminas.empty())) {
             last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
@@ -692,6 +789,13 @@ bool AppWindow::execute_command(std::string_view command_id) {
             last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
         }
         dlg_consulta_resultados_3d_.sync_with_results(obra_, last_solver_summary_);
+        if (command_id == "Calculo_Pan_esfuerzos3D") {
+            if (!last_solver_summary_.analisis_pandeo_global.has_value()) {
+                last_solver_summary_.analisis_pandeo_global = solver::SolverEngine::analyze_global_buckling(obra_, {{1, 1.0}});
+            }
+            dlg_consulta_resultados_3d_.set_origen_caso(cad::ModoOrigenDeformada::ModoPandeoGlobal);
+            dlg_consulta_resultados_3d_.set_caso_o_combinacion_id(1);
+        }
         dlg_consulta_resultados_3d_.apply_to_visualization(
             obra_, last_solver_summary_, last_design_summary_,
             last_deformed_scene_, last_bar_diagrams_, last_shell_isovalues_,
@@ -701,6 +805,68 @@ bool AppWindow::execute_command(std::string_view command_id) {
         status_bar_text_ = "Vista 3D de Isovalores y Deformada generada (" +
                            std::to_string(last_shell_isovalues_.triangulos.size()) + " triángulos, " +
                            std::to_string(last_shell_isovalues_.isolineas.size()) + " isolíneas).";
+        return true;
+    }
+    if (command_id == "Calculo_listado_modos_vibracion") {
+        if (!last_solver_summary_.analisis_modal.has_value()) {
+            last_solver_summary_.analisis_modal = solver::SolverEngine::analyze_modal_spectral(
+                obra_, obra_.datos_generales().modos_vibracion_sismo);
+        }
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(4);
+        oss << "=== LISTADO DE MODOS DE VIBRACIÓN Y MASAS PARTICIPATIVAS (sismocal.dll) ===\n";
+        for (const auto& m : last_solver_summary_.analisis_modal->modos) {
+            oss << "Modo #" << m.modo_index
+                << " | T = " << m.periodo_s << " s"
+                << " | f = " << m.frecuencia_hz << " Hz"
+                << " | Masa Ux = " << m.porcentaje_masa_x << "%"
+                << " | Masa Uy = " << m.porcentaje_masa_y << "%\n";
+        }
+        oss << "Masa acumulada Ux = " << last_solver_summary_.analisis_modal->suma_porcentaje_masa_x
+            << "% | Uy = " << last_solver_summary_.analisis_modal->suma_porcentaje_masa_y << "%\n";
+        last_exported_payload_ = oss.str();
+        status_bar_text_ = "Listado de modos de vibración generado (" +
+                           std::to_string(last_solver_summary_.analisis_modal->modos.size()) + " modos).";
+        return true;
+    }
+    if (command_id == "Calculo_mostrar_errores" || command_id == "Calculo_MostrarErrores" ||
+        command_id == "uaut_consultar_incidencias") {
+        if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+            last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+        }
+        if (last_design_summary_.comprobaciones_barras.empty() && !obra_.estructura().barras.empty()) {
+            last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
+        }
+        std::ostringstream oss;
+        oss << "=== VISOR DE INCIDENCIAS Y COMPROBACIONES E.L.U. / E.L.S. ===\n";
+        oss << "Obra: " << obra_.datos_generales().clave << ".ed3\n";
+        oss << "Barras comprobadas: " << last_design_summary_.comprobaciones_barras.size()
+            << " | Cumplen: " << last_design_summary_.barras_que_cumplen
+            << " | No cumplen: " << last_design_summary_.barras_que_no_cumplen << "\n\n";
+        for (const auto& cb : last_design_summary_.comprobaciones_barras) {
+            oss << " - Barra B" << cb.barra_id << " (" << cb.perfil_referencia << ", " << cb.material_referencia << "): "
+                << "Aprov. ELU = " << core::round_decimals(cb.aprovechamiento_elu_max_pct, 1) << "% | "
+                << "Aprov. ELS = " << core::round_decimals(cb.aprovechamiento_els_max_pct, 1) << "% -> "
+                << (cb.cumple_global ? "[CUMPLE]" : "[INCIDENCIA: SUPERA LÍMITE NORMATIVO]") << "\n";
+        }
+        last_exported_payload_ = oss.str();
+        status_bar_text_ = "Incidencias de cálculo: " +
+                           std::to_string(last_design_summary_.barras_que_no_cumplen) +
+                           " barras con aprovechamiento > 100%.";
+        return true;
+    }
+    if (command_id == "Calculo_CombsANL" || command_id == "Calculo_CombsPanL" ||
+        command_id == "Calculo_CombsModal" || command_id == "Calculo_GruAnPan") {
+        dlg_datos_generales_.dialogo_estados_limite().load_from_obra(obra_);
+        active_modal_ = ActiveModalDialog::EstadosLimite;
+        status_bar_text_ = "Configuración de combinaciones y grupos de análisis (" + std::string(command_id) + ").";
+        return true;
+    }
+    if (command_id == "Ventana_Renombrar") {
+        if (auto* av = mdi_manager_.active_view_mut()) {
+            mdi_manager_.rename_view(av->id, av->title + " [" + obra_.datos_generales().clave + "]");
+            status_bar_text_ = "Ventana MDI renombrada a: " + av->title;
+        }
         return true;
     }
     if (command_id == "mar3dbarra_esfuerzos_en_posicion" || command_id == "Calculo_CursorEsfuerzosBarra") {
@@ -1042,6 +1208,7 @@ bool AppWindow::close_active_polygon_receptor() {
         return true;
     }
     if (active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo") {
+        push_obra_undo_snapshot("Crear Paño 3D");
         const auto pan_id = obra_.add_panyo(
             drawing_state_.polygon_vertices,
             drawing_state_.active_panyo_dir_reparto,
@@ -1051,6 +1218,24 @@ bool AppWindow::close_active_polygon_receptor() {
         drawing_state_.rubber_band_length_m = 0.0;
         status_bar_text_ = "Paño de reparto de cargas creado: P" + std::to_string(pan_id) +
                            " (" + std::to_string(n_verts) + " vértices).";
+        return true;
+    }
+    if (active_receptor_id_ == "crear_limite_por_puntos") {
+        push_obra_undo_snapshot("Crear Límite Poligonal de Cimentación");
+        model::LimiteCimentacion lim{};
+        lim.id = obra_.cimentacion_mut().next_limite_id++;
+        lim.cerrado = true;
+        for (const auto& v3 : drawing_state_.polygon_vertices) {
+            lim.vertices.push_back({v3.x, v3.y});
+        }
+        obra_.cimentacion_mut().limites.push_back(lim);
+        const std::size_t n_verts = drawing_state_.polygon_vertices.size();
+        drawing_state_.polygon_vertices.clear();
+        drawing_state_.rubber_band_length_m = 0.0;
+        const std::size_t clipped = apply_polygonal_limits_to_footings();
+        status_bar_text_ = "Límite poligonal de cimentación L" + std::to_string(lim.id) +
+                           " (" + std::to_string(n_verts) + " vértices) creado. Zapatas recortadas: " +
+                           std::to_string(clipped) + ".";
         return true;
     }
     return false;
@@ -1377,10 +1562,11 @@ bool AppWindow::apply_world_point_to_active_receptor(
     }
 
     // -------------------------------------------------------------------------
-    // 3. LÁMINAS Y PAÑOS: introducción poligonal multiclic y borrado
+    // 3. LÁMINAS, PAÑOS Y LÍMITES DE CIMENTACIÓN: introducción poligonal multiclic y borrado
     // -------------------------------------------------------------------------
     if (tool == "lamef_nueva_lamina" || tool == "Lamina_Nueva" ||
-        tool == "nuevo_panyo" || tool == "Panyo_Nuevo") {
+        tool == "nuevo_panyo" || tool == "Panyo_Nuevo" ||
+        tool == "crear_limite_por_puntos") {
         // Si ya hay >= 3 vértices y el usuario hace clic sobre el primer vértice, cerrar el polígono
         if (drawing_state_.polygon_vertices.size() >= 3 &&
             (world_pt - drawing_state_.polygon_vertices.front()).norm() <= 0.25) {
@@ -1394,7 +1580,9 @@ bool AppWindow::apply_world_point_to_active_receptor(
         drawing_state_.polygon_vertices.push_back(world_pt);
         std::ostringstream oss;
         oss << std::fixed << std::setprecision(2)
-            << ((tool == "lamef_nueva_lamina" || tool == "Lamina_Nueva") ? "Nueva Lámina" : "Nuevo Paño")
+            << ((tool == "lamef_nueva_lamina" || tool == "Lamina_Nueva")
+                    ? "Nueva Lámina"
+                    : (tool == "crear_limite_por_puntos" ? "Límite de Cimentación" : "Nuevo Paño"))
             << ": vértice #" << drawing_state_.polygon_vertices.size() << " en ("
             << world_pt.x << ", " << world_pt.y << ", " << world_pt.z
             << ") m. (Clic en 1.er vértice, Enter o Clic derecho con >=3 vértices para cerrar).";
@@ -1784,6 +1972,545 @@ bool AppWindow::apply_world_point_to_active_receptor(
         return false;
     }
 
+    // -------------------------------------------------------------------------
+    // Fase 16 (A-043): Herramientas CAD Interactivas de Acotación 3D, Transformaciones
+    // Múltiples (Mover, Copiar, Girar, Simetría), Pilares/Vigas Directas, Piezas/Agrupaciones,
+    // Operaciones en Láminas/Paños y Selección de Nudo de Control Pushover / Fuego / Diafragmas
+    // -------------------------------------------------------------------------
+    if (tool == "Planos_Cotas_Anadir") {
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Añadir cota 3D: punto inicial fijado. Haga clic en el punto final.";
+            return true;
+        } else {
+            if ((world_pt - drawing_state_.step1_world_pos).norm() < 1e-4) {
+                status_bar_text_ = "Añadir cota 3D: el punto final debe ser distinto del punto inicial.";
+                return false;
+            }
+            const auto dim_id = dimensions_.add_dimension(
+                drawing_state_.step1_world_pos,
+                world_pt,
+                0.50,
+                {0.0, 0.0, 1.0},
+                obra_.datos_generales().sistema_unidades);
+            drawing_state_.has_step1_point = false;
+            drawing_state_.rubber_band_length_m = 0.0;
+            const auto* d = dimensions_.find_dimension(dim_id);
+            status_bar_text_ = "Cota 3D #" + std::to_string(dim_id) + " añadida: " +
+                               (d ? d->formatted_text : "");
+            return true;
+        }
+    }
+
+    if (tool == "Planos_Cotas_Borrar") {
+        std::uint32_t best_dim_id = 0;
+        double best_d = 1.50;
+        for (const auto& d : dimensions_.dimensions()) {
+            const double dist = (d.text_position - world_pt).norm();
+            if (dist <= best_d) {
+                best_d = dist;
+                best_dim_id = d.id;
+            }
+        }
+        if (best_dim_id == 0 && !dimensions_.dimensions().empty()) {
+            best_dim_id = dimensions_.dimensions().back().id;
+        }
+        if (best_dim_id != 0 && dimensions_.remove_dimension(best_dim_id)) {
+            status_bar_text_ = "Cota 3D #" + std::to_string(best_dim_id) + " eliminada.";
+            return true;
+        }
+        status_bar_text_ = "Planos_Cotas_Borrar: no hay cotas 3D cercanas para borrar.";
+        return false;
+    }
+
+    if (tool == "pilares_nuevo_top" || tool == "pilares_nuevo") {
+        push_obra_undo_snapshot("Nuevo Pilar H.A. en (" + FormatDoubleCompact(world_pt.x) + "," + FormatDoubleCompact(world_pt.y) + ")");
+        const double z0 = 0.0;
+        const double z1 = (!obra_.estructura().niveles.empty() && obra_.estructura().niveles.back().cota_z_m > 0.5)
+                              ? obra_.estructura().niveles.back().cota_z_m
+                              : 3.0;
+        const std::uint32_t n0 = find_or_create_nudo_at({world_pt.x, world_pt.y, z0}, 1e-3);
+        if (auto* nm = obra_.find_nudo_mut(n0); nm && nm->vinc_ext == model::VinculacionExterior::Libre) {
+            nm->vinc_ext = model::VinculacionExterior::Empotrado;
+        }
+        const std::uint32_t n1 = find_or_create_nudo_at({world_pt.x, world_pt.y, z1}, 1e-3);
+        const std::uint32_t bid = obra_.add_barra(n0, n1, "RECT 30x30", obra_.datos_generales().hormigon_pilares);
+        if (auto* b = obra_.find_barra_mut(bid)) {
+            b->tipo_estructural = model::TipoBarraEstructural::ColumnaPilar;
+        }
+        model::PilarEstructural pil{};
+        pil.referencia = "P" + std::to_string(obra_.estructura().pilares.size() + 1);
+        pil.pos_planta_xy = {world_pt.x, world_pt.y};
+        model::TramoPilarPlanta tr{};
+        tr.nivel_inferior_id = 0;
+        tr.nivel_superior_id = 1;
+        tr.cota_inf_m = z0;
+        tr.cota_sup_m = z1;
+        tr.ancho_x_m = 0.30;
+        tr.ancho_y_m = 0.30;
+        tr.barra_3d_id = bid;
+        pil.tramos.push_back(tr);
+        obra_.add_pilar_estructural(pil, false);
+        picker_.rebuild_index(obra_, build_category_filter());
+        status_bar_text_ = "Pilar H.A. " + pil.referencia + " (Barra B" + std::to_string(bid) +
+                           ", 30x30 cm, Z=" + FormatDoubleCompact(z0) + ".." + FormatDoubleCompact(z1) + " m) creado.";
+        return true;
+    }
+
+    if (tool == "pv_ed_nuevo_portico_top" || tool == "pv_ed_nuevo_portico") {
+        const std::uint32_t nid = find_or_create_nudo_at(world_pt, 1e-3);
+        const auto* n_obj = obra_.find_nudo(nid);
+        const core::Vec3d n_pos = n_obj ? n_obj->pos : world_pt;
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = nid;
+            drawing_state_.step1_world_pos = n_pos;
+            status_bar_text_ = "Nueva Viga H.A.: nudo inicial N" + std::to_string(nid) + " fijado. Indique nudo final.";
+            return true;
+        } else {
+            if (nid == drawing_state_.step1_nudo_id) {
+                return false;
+            }
+            push_obra_undo_snapshot("Nueva Viga H.A.");
+            const std::uint32_t bid = obra_.add_barra(
+                drawing_state_.step1_nudo_id, nid, "RECT 30x50", obra_.datos_generales().hormigon_vigas);
+            if (auto* b = obra_.find_barra_mut(bid)) {
+                b->tipo_estructural = model::TipoBarraEstructural::Viga;
+            }
+            model::PorticoVigasEstructural port{};
+            port.referencia = "Pórtico " + std::to_string(obra_.estructura().porticos_vigas.size() + 1);
+            model::VanoVigaHormigon vano{};
+            vano.id = 1;
+            vano.referencia = "V-" + std::to_string(100 + obra_.estructura().porticos_vigas.size() + 1);
+            vano.barra_3d_id = bid;
+            vano.ancho_alma_b_m = 0.30;
+            vano.canto_total_h_m = 0.50;
+            port.vanos.push_back(vano);
+            obra_.add_portico_vigas(port);
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Viga H.A. " + vano.referencia + " (Barra B" + std::to_string(bid) + ", 30x50 cm) creada.";
+            return true;
+        }
+    }
+
+    if (tool == "movimiento_multiple") {
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Mover elementos: punto base fijado. Indique punto destino de traslación.";
+            return true;
+        } else {
+            const core::Vec3d delta = world_pt - drawing_state_.step1_world_pos;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.rubber_band_length_m = 0.0;
+            if (delta.norm() < 1e-5) return false;
+            push_obra_undo_snapshot("Mover elementos 3D");
+            for (auto& n : obra_.estructura_mut().nudos) {
+                n.pos = n.pos + delta;
+            }
+            for (auto& l : obra_.estructura_mut().laminas) {
+                for (auto& v : l.vertices) v = v + delta;
+            }
+            for (auto& p : obra_.estructura_mut().panyos) {
+                for (auto& v : p.vertices) v = v + delta;
+            }
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Elementos trasladados Δ = (" + FormatDoubleCompact(delta.x) + ", " +
+                               FormatDoubleCompact(delta.y) + ", " + FormatDoubleCompact(delta.z) + ") m.";
+            return true;
+        }
+    }
+
+    if (tool == "copia_multiple") {
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Copiar elementos: punto base fijado. Indique punto destino para duplicar.";
+            return true;
+        } else {
+            const core::Vec3d delta = world_pt - drawing_state_.step1_world_pos;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.rubber_band_length_m = 0.0;
+            if (delta.norm() < 1e-4) return false;
+            push_obra_undo_snapshot("Copiar elementos 3D");
+            const auto orig_nudos = obra_.estructura().nudos;
+            const auto orig_barras = obra_.estructura().barras;
+            std::unordered_map<std::uint32_t, std::uint32_t> nudo_map;
+            for (const auto& n : orig_nudos) {
+                const std::uint32_t new_nid = find_or_create_nudo_at(n.pos + delta, 1e-3);
+                if (auto* nm = obra_.find_nudo_mut(new_nid)) {
+                    nm->vinc_ext = n.vinc_ext;
+                    nm->vinc_ext_datos = n.vinc_ext_datos;
+                }
+                nudo_map[n.id] = new_nid;
+            }
+            std::size_t copied_bars = 0;
+            for (const auto& b : orig_barras) {
+                const auto it_i = nudo_map.find(b.nudo_inicial_id);
+                const auto it_f = nudo_map.find(b.nudo_final_id);
+                if (it_i != nudo_map.end() && it_f != nudo_map.end() && it_i->second != it_f->second) {
+                    const std::uint32_t nbid = obra_.add_barra(it_i->second, it_f->second, b.perfil, b.material);
+                    if (auto* bm = obra_.find_barra_mut(nbid)) {
+                        bm->tipo_estructural = b.tipo_estructural;
+                    }
+                    ++copied_bars;
+                }
+            }
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Copia múltiple completada: " + std::to_string(copied_bars) +
+                               " barras duplicadas con Δ = (" + FormatDoubleCompact(delta.x) + ", " +
+                               FormatDoubleCompact(delta.y) + ", " + FormatDoubleCompact(delta.z) + ") m.";
+            return copied_bars > 0;
+        }
+    }
+
+    if (tool == "giro_multiple_plano_xy" || tool == "giro_multiple" || tool == "giro_multiple_3_ptos") {
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Girar elementos en plano XY: centro de giro fijado. Haga clic para aplicar giro (90° o dirección).";
+            return true;
+        } else {
+            const core::Vec3d center = drawing_state_.step1_world_pos;
+            const core::Vec3d dir = world_pt - center;
+            const double angle_rad = (std::hypot(dir.x, dir.y) > 1e-4)
+                                         ? std::atan2(dir.y, dir.x)
+                                         : (core::kPi * 0.5);
+            const double c = std::cos(angle_rad);
+            const double s = std::sin(angle_rad);
+            drawing_state_.has_step1_point = false;
+            drawing_state_.rubber_band_length_m = 0.0;
+            push_obra_undo_snapshot("Girar elementos en plano XY");
+            auto rot_pt = [&](core::Vec3d& p) {
+                const double dx = p.x - center.x;
+                const double dy = p.y - center.y;
+                p.x = center.x + dx * c - dy * s;
+                p.y = center.y + dx * s + dy * c;
+            };
+            for (auto& n : obra_.estructura_mut().nudos) rot_pt(n.pos);
+            for (auto& l : obra_.estructura_mut().laminas) {
+                for (auto& v : l.vertices) rot_pt(v);
+            }
+            for (auto& p : obra_.estructura_mut().panyos) {
+                for (auto& v : p.vertices) rot_pt(v);
+            }
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Elementos girados " + FormatDoubleCompact(angle_rad * 180.0 / core::kPi, 1) +
+                               "° alrededor de (" + FormatDoubleCompact(center.x) + ", " + FormatDoubleCompact(center.y) + ").";
+            return true;
+        }
+    }
+
+    if (tool == "simetria_multiple_plano_xy" || tool == "simetria_multiple") {
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Simetría de elementos: primer punto del eje de simetría fijado. Indique segundo punto.";
+            return true;
+        } else {
+            const core::Vec3d p0 = drawing_state_.step1_world_pos;
+            core::Vec3d axis = world_pt - p0;
+            axis.z = 0.0;
+            if (axis.norm() < 1e-4) axis = {0.0, 1.0, 0.0};
+            else axis = axis.normalized();
+            drawing_state_.has_step1_point = false;
+            drawing_state_.rubber_band_length_m = 0.0;
+            push_obra_undo_snapshot("Simetría de elementos 3D");
+            auto reflect_pt = [&](const core::Vec3d& p) -> core::Vec3d {
+                const core::Vec3d v{p.x - p0.x, p.y - p0.y, 0.0};
+                const core::Vec3d proj = axis * v.dot(axis);
+                const core::Vec3d perp = v - proj;
+                return {p0.x + proj.x - perp.x, p0.y + proj.y - perp.y, p.z};
+            };
+            const auto orig_nudos = obra_.estructura().nudos;
+            const auto orig_barras = obra_.estructura().barras;
+            std::unordered_map<std::uint32_t, std::uint32_t> nudo_map;
+            for (const auto& n : orig_nudos) {
+                const std::uint32_t new_nid = find_or_create_nudo_at(reflect_pt(n.pos), 1e-3);
+                if (auto* nm = obra_.find_nudo_mut(new_nid)) {
+                    nm->vinc_ext = n.vinc_ext;
+                    nm->vinc_ext_datos = n.vinc_ext_datos;
+                }
+                nudo_map[n.id] = new_nid;
+            }
+            std::size_t mirrored_bars = 0;
+            for (const auto& b : orig_barras) {
+                const auto it_i = nudo_map.find(b.nudo_inicial_id);
+                const auto it_f = nudo_map.find(b.nudo_final_id);
+                if (it_i != nudo_map.end() && it_f != nudo_map.end() && it_i->second != it_f->second) {
+                    obra_.add_barra(it_i->second, it_f->second, b.perfil, b.material);
+                    ++mirrored_bars;
+                }
+            }
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Simetría completada: " + std::to_string(mirrored_bars) + " barras reflejadas.";
+            return mirrored_bars > 0;
+        }
+    }
+
+    if (tool == "Barra_CrearPieza" || tool == "Barra_Agrupar" || tool == "Barra_Crear_grupo_flecha" ||
+        tool == "Barra_EmparejarArriostramientos") {
+        const std::uint32_t bid = find_barra_near(0.85);
+        if (bid == 0) {
+            status_bar_text_ = tool + ": haga clic sobre una barra.";
+            return false;
+        }
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = bid; // Reutilizamos step1_nudo_id para guardar la 1.ª barra
+            status_bar_text_ = tool + ": primera barra B" + std::to_string(bid) +
+                               " seleccionada. Haga clic sobre la segunda barra.";
+            return true;
+        } else {
+            const std::uint32_t b1 = drawing_state_.step1_nudo_id;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            push_obra_undo_snapshot(tool);
+            if (tool == "Barra_CrearPieza") {
+                const auto pid = obra_.crear_pieza((b1 == bid) ? std::vector<std::uint32_t>{b1}
+                                                               : std::vector<std::uint32_t>{b1, bid});
+                status_bar_text_ = "Pieza estructural #" + std::to_string(pid) + " creada.";
+                return pid != 0;
+            }
+            if (tool == "Barra_Agrupar") {
+                const auto gid = obra_.agrupar_barras((b1 == bid) ? std::vector<std::uint32_t>{b1}
+                                                                  : std::vector<std::uint32_t>{b1, bid});
+                status_bar_text_ = "Agrupación de barras #" + std::to_string(gid) + " creada.";
+                return gid != 0;
+            }
+            if (tool == "Barra_Crear_grupo_flecha") {
+                const auto fid = obra_.crear_grupo_flecha((b1 == bid) ? std::vector<std::uint32_t>{b1}
+                                                                      : std::vector<std::uint32_t>{b1, bid});
+                status_bar_text_ = "Grupo de flecha #" + std::to_string(fid) + " creado.";
+                return fid != 0;
+            }
+            if (tool == "Barra_EmparejarArriostramientos" && b1 != bid) {
+                const auto rec = obra_.emparejar_tirantes_recuadro(b1, bid, 0.20);
+                status_bar_text_ = "Pareja de arriostramiento / tirantes #" + std::to_string(rec.id) + " creada.";
+                return rec.id != 0;
+            }
+            return false;
+        }
+    }
+
+    if (tool == "Barra_Desagrupar") {
+        const std::uint32_t bid = find_barra_near(0.85);
+        if (bid != 0) {
+            if (const auto* b = obra_.find_barra(bid); b && b->agrupacion_id != 0) {
+                push_obra_undo_snapshot("Desagrupar barra");
+                const std::uint32_t ag_id = b->agrupacion_id;
+                obra_.desagrupar_barras(ag_id);
+                status_bar_text_ = "Agrupación #" + std::to_string(ag_id) + " desagrupada.";
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (tool == "Barra_mover_extremo") {
+        if (!drawing_state_.has_step1_point) {
+            const std::uint32_t bid = find_barra_near(0.85);
+            if (bid == 0) return false;
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = bid;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Mover extremo de Barra B" + std::to_string(bid) + ": haga clic en la nueva posición del extremo.";
+            return true;
+        } else {
+            const std::uint32_t bid = drawing_state_.step1_nudo_id;
+            const auto* b = obra_.find_barra(bid);
+            if (!b) return false;
+            const auto* ni = obra_.find_nudo(b->nudo_inicial_id);
+            const auto* nf = obra_.find_nudo(b->nudo_final_id);
+            const bool move_ini = (ni && nf)
+                                      ? ((drawing_state_.step1_world_pos - ni->pos).norm() <= (drawing_state_.step1_world_pos - nf->pos).norm())
+                                      : true;
+            push_obra_undo_snapshot("Mover extremo de barra");
+            const std::uint32_t new_nid = find_or_create_nudo_at(world_pt, 1e-3);
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            const bool ok = obra_.move_extremo_barra(bid, move_ini, new_nid);
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Barra B" + std::to_string(bid) + ": extremo conectado a N" + std::to_string(new_nid) + ".";
+            return ok;
+        }
+    }
+
+    if (tool == "Barra_Receptor_Informacion" || tool == "Obra_Buscar" || tool == "Obra_Referencia" ||
+        tool == "informacion") {
+        const std::uint32_t bid = find_barra_near(1.0);
+        if (bid != 0) {
+            if (const auto* b = obra_.find_barra(bid)) {
+                std::ostringstream oss;
+                oss << std::fixed << std::setprecision(2)
+                    << "Información Barra B" << b->id << ": Perfil=" << b->perfil
+                    << " | Material=" << b->material
+                    << " | Nudos N" << b->nudo_inicial_id << "->N" << b->nudo_final_id
+                    << " | L=" << obra_.longitud_barra_m(b->id) << " m";
+                status_bar_text_ = oss.str();
+                return true;
+            }
+        }
+        const std::uint32_t nid = find_nudo_near(1.0);
+        if (nid != 0) {
+            if (const auto* n = obra_.find_nudo(nid)) {
+                std::ostringstream oss;
+                oss << std::fixed << std::setprecision(2)
+                    << "Información Nudo N" << n->id << ": (" << n->pos.x << ", " << n->pos.y << ", " << n->pos.z << ") m";
+                status_bar_text_ = oss.str();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (tool == "lamef_dividir" || tool == "lamef_invertir_eje_z" || tool == "lamef_discretizacion" ||
+        tool == "lamef_desc_seccion" || tool == "lamef_material") {
+        const std::uint32_t lid = find_lamina_near(3.0);
+        if (lid == 0) return false;
+        push_obra_undo_snapshot(tool);
+        if (tool == "lamef_dividir") {
+            const auto* l = obra_.find_lamina(lid);
+            if (l && l->vertices.size() >= 4) {
+                const auto pair_ids = obra_.dividir_lamina(lid, 0, 2);
+                status_bar_text_ = "Lámina L" + std::to_string(lid) + " dividida en L" +
+                                   std::to_string(pair_ids.first) + " y L" + std::to_string(pair_ids.second) + ".";
+                return pair_ids.first != 0;
+            }
+        }
+        if (tool == "lamef_invertir_eje_z") {
+            if (auto* lm = obra_.find_lamina_mut(lid)) {
+                std::reverse(lm->vertices.begin(), lm->vertices.end());
+                status_bar_text_ = "Lámina L" + std::to_string(lid) + ": sentido del eje local Z invertido.";
+                return true;
+            }
+        }
+        if (tool == "lamef_discretizacion") {
+            const auto n_tri = obra_.discretizar_todas_las_laminas(1.0);
+            status_bar_text_ = "Discretización MEF de láminas actualizada: " + std::to_string(n_tri) + " triángulos.";
+            return true;
+        }
+        if (auto* lm = obra_.find_lamina_mut(lid)) {
+            lm->espesor_m = drawing_state_.active_shell_thickness_m;
+            lm->material = drawing_state_.active_shell_material;
+            status_bar_text_ = "Lámina L" + std::to_string(lid) + ": espesor e=" +
+                               FormatDoubleCompact(lm->espesor_m) + " m, material=" + lm->material + ".";
+            return true;
+        }
+    }
+
+    if (tool == "dividir_panyo" || tool == "seleccionar_direcc_panyo" || tool == "editar_panyo") {
+        const std::uint32_t pid = find_panyo_near(3.0);
+        if (pid == 0) return false;
+        push_obra_undo_snapshot(tool);
+        if (tool == "dividir_panyo") {
+            const auto* p = obra_.find_panyo(pid);
+            if (p && p->vertices.size() >= 4) {
+                const auto pair_ids = obra_.dividir_panyo(pid, 0, 2);
+                status_bar_text_ = "Paño P" + std::to_string(pid) + " dividido en P" +
+                                   std::to_string(pair_ids.first) + " y P" + std::to_string(pair_ids.second) + ".";
+                return pair_ids.first != 0;
+            }
+        }
+        if (tool == "seleccionar_direcc_panyo") {
+            if (auto* pm = obra_.find_panyo_mut(pid)) {
+                const core::Vec3d cur = pm->direccion_reparto;
+                const core::Vec3d next_dir = (std::abs(cur.x) >= std::abs(cur.y))
+                                                 ? core::Vec3d{0.0, 1.0, 0.0}
+                                                 : core::Vec3d{1.0, 0.0, 0.0};
+                obra_.set_direccion_reparto_panyo(pid, next_dir);
+                obra_.actualizar_reparto_cargas_panyos_a_barras();
+                status_bar_text_ = "Paño P" + std::to_string(pid) + ": dirección de reparto conmutada y cargas repartidas.";
+                return true;
+            }
+        }
+        return open_panyo_dialog_for_active_receptor(pid);
+    }
+
+    if (tool == "Obra_GenerarNudosYBarras") {
+        push_obra_undo_snapshot("Generar nudos y dividir barras en cruces");
+        const auto creados = obra_.generar_nudos_y_dividir_barras_en_cruces(1e-3);
+        picker_.rebuild_index(obra_, build_category_filter());
+        status_bar_text_ = "Generación en cruces: " + std::to_string(creados) + " nudos de intersección generados.";
+        return true;
+    }
+
+    if (tool == "PO_SelNuCtrl") {
+        const std::uint32_t nid = find_nudo_near(1.0);
+        if (nid != 0) {
+            dlg_pushover_capacidad_.set_nudo_control_id(nid);
+            return open_pushover_capacidad_dialog();
+        }
+        return false;
+    }
+
+    if (tool == "PO_comp_rotulas" || tool == "Barra_rotulas_plasticas") {
+        return open_pushover_capacidad_dialog();
+    }
+
+    if (tool == "Resistencia_Fuego_Datos_Comprobacion" ||
+        tool == "Resistencia_Fuego_Exposicion_Caras" ||
+        tool == "Resistencia_Fuego_Espesor_Revestimiento") {
+        const std::uint32_t bid = find_barra_near(1.0);
+        return open_resistencia_fuego_dialog(bid);
+    }
+
+    if (tool == "mod_ed_diafragma_nudo" || tool == "Nudo_Ligaduras") {
+        const std::uint32_t nid = find_nudo_near(1.0);
+        if (nid == 0) return false;
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = nid;
+            status_bar_text_ = "Ligadura / Diafragma: primer nudo N" + std::to_string(nid) + " seleccionado. Seleccione segundo nudo.";
+            return true;
+        } else {
+            const std::uint32_t n1 = drawing_state_.step1_nudo_id;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            if (n1 == nid) return false;
+            push_obra_undo_snapshot("Crear ligadura de nudos");
+            const auto lid = obra_.add_ligadura_nudos("Ligadura N" + std::to_string(n1) + "-N" + std::to_string(nid), {n1, nid}, true, true, false);
+            status_bar_text_ = "Ligadura #" + std::to_string(lid) + " creada entre N" + std::to_string(n1) + " y N" + std::to_string(nid) + ".";
+            return lid != 0;
+        }
+    }
+
+    // Fase 16 (A-045): Receptores de Límites de Cimentación, Igualar, Mover y Ángulo en Solapa Cimentación
+    if (tool == "borrar_limite") {
+        if (!obra_.cimentacion().limites.empty()) {
+            push_obra_undo_snapshot("Borrar límite de cimentación");
+            const auto id_borrado = obra_.cimentacion().limites.back().id;
+            obra_.cimentacion_mut().limites.pop_back();
+            apply_polygonal_limits_to_footings();
+            status_bar_text_ = "Límite de cimentación L" + std::to_string(id_borrado) + " eliminado y zapatas restauradas.";
+            return true;
+        }
+        return false;
+    }
+
+    if (tool == "igualar_elemento") {
+        if (last_foundation_model_.zapatas.size() >= 2) {
+            push_obra_undo_snapshot("Igualar zapatas de cimentación");
+            const auto& master = last_foundation_model_.zapatas.front();
+            for (std::size_t i = 1; i < last_foundation_model_.zapatas.size(); ++i) {
+                last_foundation_model_.zapatas[i].ancho_x_m = master.ancho_x_m;
+                last_foundation_model_.zapatas[i].ancho_y_m = master.ancho_y_m;
+                last_foundation_model_.zapatas[i].canto_total_m = master.canto_total_m;
+                last_foundation_model_.zapatas[i].parrilla_inferior = master.parrilla_inferior;
+            }
+            foundation::FoundationEngine::check_all_foundation(last_foundation_model_, obra_.datos_generales());
+            status_bar_text_ = "Zapatas igualadas a " + master.referencia + " (" +
+                               FormatDoubleCompact(master.ancho_x_m) + "x" + FormatDoubleCompact(master.ancho_y_m) + "x" +
+                               FormatDoubleCompact(master.canto_total_m) + " m).";
+            return true;
+        }
+        return false;
+    }
+
     return false;
 }
 
@@ -1818,7 +2545,8 @@ bool AppWindow::handle_viewport_right_click() {
         return false;
     }
     if ((active_receptor_id_ == "lamef_nueva_lamina" || active_receptor_id_ == "Lamina_Nueva" ||
-         active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo") &&
+         active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo" ||
+         active_receptor_id_ == "crear_limite_por_puntos") &&
         drawing_state_.polygon_vertices.size() >= 3) {
         return close_active_polygon_receptor();
     }
@@ -2830,6 +3558,224 @@ std::optional<cad::LecturaCursorBarra3d> AppWindow::update_bar_cursor_from_viewp
     return query_bar_cursor_at_abscissa(best_bid, best_t * best_len_m);
 }
 
+// -----------------------------------------------------------------------------
+// Fase 16 (A-042 a A-045): Submenús desplegables del Ribbon, Undo/Redo de Obra
+// y Diálogos Modales de Rejilla 3D, Pushover N2, Resistencia al Fuego y Cimentación
+// -----------------------------------------------------------------------------
+
+bool AppWindow::toggle_ribbon_submenu(std::string_view parent_command_id, int anchor_x, int anchor_y) {
+    if (open_ribbon_submenu_.visible && open_ribbon_submenu_.parent_command_id == parent_command_id) {
+        open_ribbon_submenu_.visible = false;
+        return false;
+    }
+    const auto* item = ribbon_.find_command(parent_command_id);
+    if (!item || item->children.empty()) {
+        open_ribbon_submenu_.visible = false;
+        return false;
+    }
+    open_ribbon_submenu_.visible = true;
+    open_ribbon_submenu_.parent_command_id = std::string(parent_command_id);
+    open_ribbon_submenu_.parent_title = item->label;
+    open_ribbon_submenu_.anchor_x = anchor_x;
+    open_ribbon_submenu_.anchor_y = anchor_y;
+    open_ribbon_submenu_.items = item->children;
+    status_bar_text_ = "Submenú desplegable: " + item->label + " (" +
+                       std::to_string(item->children.size()) + " opciones).";
+    return true;
+}
+
+bool AppWindow::execute_ribbon_submenu_item(std::size_t index) {
+    if (!open_ribbon_submenu_.visible || index >= open_ribbon_submenu_.items.size()) {
+        return false;
+    }
+    const std::string cmd_id = open_ribbon_submenu_.items[index].id;
+    open_ribbon_submenu_.visible = false;
+    return execute_command(cmd_id);
+}
+
+void AppWindow::push_obra_undo_snapshot(std::string_view description) {
+    if (!obra_.abierta()) {
+        return;
+    }
+    io::BinaryWriter writer;
+    obra_.write_binary(writer);
+    if (obra_undo_snapshots_.size() >= 32) {
+        obra_undo_snapshots_.erase(obra_undo_snapshots_.begin());
+    }
+    obra_undo_snapshots_.push_back({std::string(description), writer.take_buffer()});
+    obra_redo_snapshots_.clear();
+}
+
+bool AppWindow::undo_last_action() {
+    if (!obra_undo_snapshots_.empty()) {
+        io::BinaryWriter curr_writer;
+        obra_.write_binary(curr_writer);
+        const auto snap = std::move(obra_undo_snapshots_.back());
+        obra_undo_snapshots_.pop_back();
+        obra_redo_snapshots_.push_back({snap.description, curr_writer.take_buffer()});
+
+        io::BinaryReader reader(snap.payload);
+        if (obra_.read_binary(reader)) {
+            obra_.set_abierta(true);
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Deshacer (Ctrl+Z): " + snap.description;
+            return true;
+        }
+    }
+    if (obra_.undo_redo().can_undo()) {
+        const std::string desc = obra_.undo_redo().undo_description();
+        if (obra_.undo_redo().undo()) {
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Deshacer (Ctrl+Z): " + desc;
+            return true;
+        }
+    }
+    status_bar_text_ = "Deshacer: no hay operaciones pendientes en la pila.";
+    return false;
+}
+
+bool AppWindow::redo_last_action() {
+    if (!obra_redo_snapshots_.empty()) {
+        io::BinaryWriter curr_writer;
+        obra_.write_binary(curr_writer);
+        const auto snap = std::move(obra_redo_snapshots_.back());
+        obra_redo_snapshots_.pop_back();
+        obra_undo_snapshots_.push_back({snap.description, curr_writer.take_buffer()});
+
+        io::BinaryReader reader(snap.payload);
+        if (obra_.read_binary(reader)) {
+            obra_.set_abierta(true);
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Rehacer (Ctrl+Y): " + snap.description;
+            return true;
+        }
+    }
+    if (obra_.undo_redo().can_redo()) {
+        const std::string desc = obra_.undo_redo().redo_description();
+        if (obra_.undo_redo().redo()) {
+            picker_.rebuild_index(obra_, build_category_filter());
+            status_bar_text_ = "Rehacer (Ctrl+Y): " + desc;
+            return true;
+        }
+    }
+    status_bar_text_ = "Rehacer: no hay operaciones pendientes en la pila.";
+    return false;
+}
+
+bool AppWindow::open_rejilla_trabajo_dialog() {
+    dlg_rejilla_trabajo_.load_from_obra(obra_);
+    active_modal_ = ActiveModalDialog::RejillaTrabajo;
+    status_bar_text_ = "Configuración de Rejilla 3D: " + dlg_rejilla_trabajo_.resumen_lineas();
+    return true;
+}
+
+bool AppWindow::confirm_rejilla_trabajo_dialog() {
+    if (active_modal_ != ActiveModalDialog::RejillaTrabajo) {
+        return false;
+    }
+    push_obra_undo_snapshot("Editar Rejilla 3D");
+    const bool ok = dlg_rejilla_trabajo_.apply_to_obra(obra_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Rejilla 3D actualizada: " + dlg_rejilla_trabajo_.resumen_lineas();
+    return ok;
+}
+
+bool AppWindow::open_pushover_capacidad_dialog() {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_pushover_capacidad_.sync_and_calculate(obra_, last_solver_summary_);
+    active_modal_ = ActiveModalDialog::PushoverCapacidad;
+    status_bar_text_ = dlg_pushover_capacidad_.diagnostico_en_vivo();
+    return true;
+}
+
+bool AppWindow::confirm_pushover_capacidad_dialog() {
+    if (active_modal_ != ActiveModalDialog::PushoverCapacidad) {
+        return false;
+    }
+    dlg_pushover_capacidad_.sync_and_calculate(obra_, last_solver_summary_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Análisis Pushover N2 confirmado: " + dlg_pushover_capacidad_.diagnostico_en_vivo();
+    return true;
+}
+
+bool AppWindow::open_resistencia_fuego_dialog(std::uint32_t barra_id) {
+    dlg_resistencia_fuego_.load_from_obra(obra_, barra_id);
+    active_modal_ = ActiveModalDialog::ResistenciaFuego;
+    status_bar_text_ = "Configuración de Resistencia al Fuego (" +
+                       dlg_resistencia_fuego_.clase_resistencia() + " — " +
+                       dlg_resistencia_fuego_.tipo_revestimiento() + ")";
+    return true;
+}
+
+bool AppWindow::confirm_resistencia_fuego_dialog() {
+    if (active_modal_ != ActiveModalDialog::ResistenciaFuego) {
+        return false;
+    }
+    push_obra_undo_snapshot("Configurar Resistencia al Fuego");
+    const bool ok = dlg_resistencia_fuego_.apply_to_obra(obra_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Resistencia al fuego aplicada (" +
+                       dlg_resistencia_fuego_.clase_resistencia() + ", " +
+                       std::to_string(dlg_resistencia_fuego_.caras_expuestas()) + " caras, " +
+                       dlg_resistencia_fuego_.tipo_revestimiento() + ").";
+    return ok;
+}
+
+bool AppWindow::open_opciones_cimentacion_dialog(std::size_t tab_index) {
+    if (last_foundation_model_.zapatas.empty() && last_foundation_model_.encepados.empty() &&
+        !obra_.estructura().nudos.empty()) {
+        last_foundation_model_ = foundation::FoundationEngine::generate_automatic_foundation(
+            obra_, &last_solver_summary_, false, true);
+    }
+    dlg_opciones_cimentacion_.load_from_model(obra_, last_foundation_model_);
+    dlg_opciones_cimentacion_.set_active_tab_index(tab_index);
+    active_modal_ = ActiveModalDialog::OpcionesCimentacion;
+    status_bar_text_ = "Opciones y Tablas de Armado de Cimentación abiertas.";
+    return true;
+}
+
+bool AppWindow::confirm_opciones_cimentacion_dialog() {
+    if (active_modal_ != ActiveModalDialog::OpcionesCimentacion) {
+        return false;
+    }
+    push_obra_undo_snapshot("Opciones de Cimentación");
+    const bool ok = dlg_opciones_cimentacion_.apply_to_model(obra_, last_foundation_model_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Opciones de cimentación aplicadas y comprobación actualizada.";
+    return ok;
+}
+
+std::size_t AppWindow::apply_polygonal_limits_to_footings() {
+    if (last_foundation_model_.zapatas.empty() && !obra_.estructura().nudos.empty()) {
+        last_foundation_model_ = foundation::FoundationEngine::generate_automatic_foundation(
+            obra_, &last_solver_summary_, false, true);
+    }
+    last_foundation_model_.limites = obra_.cimentacion().limites;
+    std::size_t clipped_count = 0;
+    for (auto& zp : last_foundation_model_.zapatas) {
+        auto poly = foundation::FoundationEngine::build_footing_rectangle_polygon(zp);
+        const double orig_area = foundation::FoundationEngine::compute_polygon_area_m2(poly);
+        for (const auto& lim : obra_.cimentacion().limites) {
+            if (lim.vertices.size() >= 3) {
+                auto clipped = foundation::FoundationEngine::clip_polygon_against_limit(poly, lim);
+                if (clipped.size() >= 3) {
+                    poly = std::move(clipped);
+                }
+            }
+        }
+        const double new_area = foundation::FoundationEngine::compute_polygon_area_m2(poly);
+        zp.contorno_recortado_planta_m = std::move(poly);
+        if (new_area + 1e-4 < orig_area) {
+            ++clipped_count;
+        }
+    }
+    foundation::FoundationEngine::check_all_foundation(last_foundation_model_, obra_.datos_generales());
+    last_foundation_model_.medicion = foundation::FoundationEngine::compute_foundation_takeoff(last_foundation_model_);
+    return clipped_count;
+}
+
 std::string AppWindow::window_title() const {
     if (!obra_.abierta()) {
         return "CYPE 3D v2027.a (CypeClon C++20)";
@@ -3151,7 +4097,21 @@ enum class GuiEditField {
     UnionColsTornillos,
     UnionGargantaSoldMm,
     Ed3RutaFichero,
-    Ed3DescripcionObra
+    Ed3DescripcionObra,
+    // Fase 16 (A-043, A-044, A-045): Campos numéricos de Rejilla 3D, Pushover N2, Fuego y Opciones de Cimentación
+    RejillaPasoXM,
+    RejillaPasoYM,
+    RejillaNumLineasX,
+    RejillaNumLineasY,
+    PushoverNudoCtrlId,
+    PushoverNumPasos,
+    PushoverDespMaxM,
+    FuegoEspesorRevMm,
+    FuegoTempCriticaBarraC,
+    OpcCimRecInfMm,
+    OpcCimRecLatMm,
+    OpcCimLimpiezaM,
+    OpcCimMermaPct
 };
 
 enum class GuiDropdownId {
@@ -3201,7 +4161,10 @@ enum class GuiDropdownId {
     Res3dMagnitudLamina,
     ExportFormatoFichero,
     // Fase 15 (A-040): Desplegable de diámetro de tornillos en Editor de Uniones
-    UnionDiametroTornillo
+    UnionDiametroTornillo,
+    // Fase 16 (A-044): Desplegables de Resistencia al Fuego
+    FuegoClaseResistencia,
+    FuegoTipoRevestimiento
 };
 
 struct ClickableRegion {
@@ -3254,21 +4217,6 @@ struct Win32GuiContext {
     int hover_mouse_x{-1};
     int hover_mouse_y{-1};
 };
-
-std::string FormatDoubleCompact(double val, int max_dec = 2) {
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(max_dec) << val;
-    std::string s = oss.str();
-    if (s.find('.') != std::string::npos) {
-        while (s.size() > 1 && s.back() == '0') {
-            s.pop_back();
-        }
-        if (!s.empty() && s.back() == '.') {
-            s.push_back('0');
-        }
-    }
-    return s;
-}
 
 std::array<double, 16> Mat4ToOpenGLColMajor(const core::Mat4d& mat) noexcept {
     std::array<double, 16> out{};
@@ -3909,6 +4857,37 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         glPointSize(1.0f);
         glLineWidth(1.0f);
     }
+
+    // 9.5 Fase 16 (A-043 / A-045): Renderizado 3D en OpenGL de Cotas Lineales (`DimensionSystem`) y Límites de Cimentación (`LimiteCimentacion`)
+    if (ctx->app->dimensions().global_visibility() && !ctx->app->dimensions().dimensions().empty()) {
+        glLineWidth(1.8f);
+        glColor3f(0.15f, 0.90f, 0.55f);
+        glBegin(GL_LINES);
+        for (const auto& dim : ctx->app->dimensions().dimensions()) {
+            if (!dim.visible) continue;
+            glVertex3d(dim.witness1_start.x, dim.witness1_start.y, dim.witness1_start.z);
+            glVertex3d(dim.witness1_end.x,   dim.witness1_end.y,   dim.witness1_end.z);
+            glVertex3d(dim.witness2_start.x, dim.witness2_start.y, dim.witness2_start.z);
+            glVertex3d(dim.witness2_end.x,   dim.witness2_end.y,   dim.witness2_end.z);
+            glVertex3d(dim.dim_line_start.x, dim.dim_line_start.y, dim.dim_line_start.z);
+            glVertex3d(dim.dim_line_end.x,   dim.dim_line_end.y,   dim.dim_line_end.z);
+        }
+        glEnd();
+        glLineWidth(1.0f);
+    }
+    if (!obra.cimentacion().limites.empty()) {
+        glLineWidth(2.4f);
+        glColor3f(0.95f, 0.35f, 0.15f);
+        for (const auto& lim : obra.cimentacion().limites) {
+            if (lim.vertices.size() < 2) continue;
+            glBegin(lim.cerrado ? GL_LINE_LOOP : GL_LINE_STRIP);
+            for (const auto& v : lim.vertices) {
+                glVertex3d(v.x, v.y, 0.02);
+            }
+            glEnd();
+        }
+        glLineWidth(1.0f);
+    }
     glEnable(GL_DEPTH_TEST);
 
     SwapBuffers(ctx->gl_hdc);
@@ -3986,7 +4965,10 @@ void RefreshAllWindows(Win32GuiContext* ctx) {
     if (ctx->hwnd_area_dibujo) {
         const bool show_gl = ctx->app->obra().abierta() &&
                              ctx->app->active_modal_dialog() == ActiveModalDialog::None &&
-                             !ctx->show_report_modal;
+                             !ctx->show_report_modal &&
+                             ctx->open_dropdown == GuiDropdownId::None &&
+                             !ctx->app->open_ribbon_submenu().visible &&
+                             !ctx->app->context_menu_3d().visible;
         ShowWindow(ctx->hwnd_area_dibujo, show_gl ? SW_SHOW : SW_HIDE);
         if (show_gl) {
             InvalidateRect(ctx->hwnd_area_dibujo, nullptr, FALSE);
@@ -4187,22 +5169,24 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
 
     struct QuickBtn { const char* id; const char* label; int w; };
     const QuickBtn qbtns[] = {
-        {"Archivo_Nuevo",               "Nuevo...",          62},
-        {"Archivo_GestionArchivos",     "Archivos .ed3",     86},
-        {"BTN_FILE_SAVE_ED3",           "Guardar .ed3",      84},
-        {"QAT_Welcome",                 "Bienvenida",        76},
-        {"QAT_DemoNave",                "Demo Nave 3D",      90},
-        {"Obra_GeneradorPorticos",      "Gen. Pórticos",     90},
-        {"Obra_DatosGenerales",         "Datos Gen.",        80},
-        {"Calculo_calcular",            "Calcular (F5)",     88},
-        {"pilares_armaduras",           "Pilares H.A.",      82},
-        {"pv_ed_editar_todos_portico",  "Vigas H.A.",        78},
-        {"ued_editar",                  "Uniones 3D",        80},
-        {"mar3dbarra_esfuerzos_en_posicion", "Cursor Esf.",  80},
-        {"Archivo_ExportarFichero",     "Exportar...",       78},
-        {"QAT_ToggleTheme",             ctx->app->is_dark_mode() ? "Tema: Oscuro" : "Tema: Claro", 88}
+        {"Archivo_Nuevo",               "Nuevo...",          58},
+        {"Archivo_GestionArchivos",     "Archivos .ed3",     82},
+        {"BTN_FILE_SAVE_ED3",           "Guardar .ed3",      80},
+        {"Edicion_Deshacer",            "Deshacer (Ctrl+Z)", 102},
+        {"Edicion_Rehacer",             "Rehacer (Ctrl+Y)",  98},
+        {"QAT_Welcome",                 "Bienvenida",        70},
+        {"QAT_DemoNave",                "Demo Nave 3D",      84},
+        {"Obra_GeneradorPorticos",      "Gen. Pórticos",     84},
+        {"Obra_DatosGenerales",         "Datos Gen.",        74},
+        {"Calculo_calcular",            "Calcular (F5)",     84},
+        {"pilares_armaduras",           "Pilares H.A.",      78},
+        {"pv_ed_editar_todos_portico",  "Vigas H.A.",        74},
+        {"ued_editar",                  "Uniones 3D",        76},
+        {"PO_curva_capacidad",          "Pushover N2",       80},
+        {"Archivo_ExportarFichero",     "Exportar...",       74},
+        {"QAT_ToggleTheme",             ctx->app->is_dark_mode() ? "Tema: Oscuro" : "Tema: Claro", 84}
     };
-    int qx = std::max(400, win_w - 1240);
+    int qx = std::max(320, win_w - 1400);
     for (const auto& qb : qbtns) {
         if (qx + qb.w > win_w - 6) break;
         RectPx br{qx, 3, qb.w, 20};
@@ -4248,19 +5232,37 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                              ? ctx->app->ribbon().current_estructura_tab().groups
                              : ctx->app->ribbon().cimentacion_groups();
 
+    // Contar botones visibles en la pestaña activa para compactar el ancho de botón si hay muchos comandos
+    std::size_t total_vis_btns = 0;
+    for (const auto& g : groups) {
+        for (const auto& it : g.items) {
+            if (it.kind != RibbonButtonKind::Separador && it.kind != RibbonButtonKind::ExtensorDerecha) {
+                ++total_vis_btns;
+            }
+        }
+    }
+    const int btn_w = (total_vis_btns > 24) ? std::clamp((win_w - 80) / static_cast<int>(total_vis_btns) - 2, 38, 56) : 56;
+    const int btn_step = btn_w + 2;
+
     int gx = 8;
     for (const auto& grp : groups) {
-        if (gx >= win_w - 40) break;
+        if (gx >= win_w - 36) break;
         const int grp_start_x = gx;
-        int bx = gx + 4;
+        int bx = gx + 3;
 
         auto render_ribbon_cmd = [&](const RibbonCommandItem& item) {
             if (item.kind == RibbonButtonKind::Separador || item.kind == RibbonButtonKind::ExtensorDerecha) {
                 return;
             }
-            if (bx + 58 > win_w - 8) return;
-            RectPx btn_rc{bx, 55, 56, 68};
-            const bool is_active = (ctx->app->active_receptor_id() == item.id) || item.toggled;
+            if (bx + btn_w > win_w - 6) return;
+            RectPx btn_rc{bx, 55, btn_w, 68};
+            const bool is_submenu = (item.kind == RibbonButtonKind::SubmenuDesplegable ||
+                                     item.kind == RibbonButtonKind::SubmenuModeless) &&
+                                    !item.children.empty();
+            const bool is_active = (ctx->app->active_receptor_id() == item.id) ||
+                                   item.toggled ||
+                                   (is_submenu && ctx->app->open_ribbon_submenu().visible &&
+                                    ctx->app->open_ribbon_submenu().parent_command_id == item.id);
             const bool is_hover = btn_rc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
 
             if (is_active) {
@@ -4272,33 +5274,29 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
             }
 
             const auto& icon_desc = ctx->app->palette().imagen_carga_recurso("", item.source_tag, item.icon_resource);
-            DrawProceduralIcon(hdc, {bx + 17, 59, 22, 22}, icon_desc.accent_rgb, item.id);
-            DrawTextUtf8(hdc, {bx + 2, 83, 52, 38}, item.label, pal.panel_texto_primario,
+            DrawProceduralIcon(hdc, {bx + (btn_w - 20) / 2, 58, 20, 20}, icon_desc.accent_rgb, item.id);
+            const std::string lbl = is_submenu ? (item.label + " v") : item.label;
+            DrawTextUtf8(hdc, {bx + 1, 80, btn_w - 2, 41}, lbl, pal.panel_texto_primario,
                          DT_CENTER | DT_TOP | DT_WORDBREAK, ctx->font_small);
 
-            ctx->hit_regions.push_back({btn_rc, "CMD:" + item.id, item.label});
-            bx += 58;
+            if (is_submenu) {
+                ctx->hit_regions.push_back({btn_rc, "RIBBON_SUBMENU:" + item.id, item.label});
+            } else {
+                ctx->hit_regions.push_back({btn_rc, "CMD:" + item.id, item.label});
+            }
+            bx += btn_step;
         };
 
         for (const auto& item : grp.items) {
-            if ((item.kind == RibbonButtonKind::SubmenuDesplegable || item.kind == RibbonButtonKind::SubmenuModeless) &&
-                !item.children.empty()) {
-                // Mostrar los primeros subcomandos directamente para acceso con 1 clic
-                const std::size_t max_sub = std::min<std::size_t>(item.children.size(), 3);
-                for (std::size_t k = 0; k < max_sub; ++k) {
-                    render_ribbon_cmd(item.children[k]);
-                }
-            } else {
-                render_ribbon_cmd(item);
-            }
+            render_ribbon_cmd(item);
         }
 
-        const int grp_w = std::max(72, bx - grp_start_x + 4);
+        const int grp_w = std::max(54, bx - grp_start_x + 2);
         RectPx grp_title_rc{grp_start_x, 125, grp_w, 16};
         FillRectColor(hdc, {grp_start_x + grp_w, 55, 1, 84}, pal.ribbon_grupo_borde);
         DrawTextUtf8(hdc, grp_title_rc, grp.title, pal.ribbon_grupo_titulo_texto,
                      DT_CENTER | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
-        gx = grp_start_x + grp_w + 6;
+        gx = grp_start_x + grp_w + 5;
     }
 
     // 4. Barra Superior CAD (Capturas 3D + Modos de Renderizado y Consulta Gráfica de Resultados)
@@ -7397,6 +8395,366 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + mw - 344, my + mh - 36, 116, 24}, "Abrir .ed3",   "ED3_CONFIRM_OPEN");
         draw_cype_button({mx + mw - 220, my + mh - 36, 112, 24}, "Guardar .ed3", "ED3_CONFIRM_SAVE", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88,  24}, "Cerrar",       "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::RejillaTrabajo) {
+        // ====================================================================
+        // Fase 16 (A-043): Diálogo Modal de Rejilla 3D de Trabajo (`Planos_Rejilla`)
+        // ====================================================================
+        const auto& dlg = ctx->app->dlg_rejilla_trabajo();
+        const int mw = DialogoRejillaTrabajo::kWidthPx;
+        const int mh = DialogoRejillaTrabajo::kHeightPx;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(40, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Configuración de Rejilla Espacial 3D (Planos_Rejilla)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        RectPx grp{mx + 14, my + 36, mw - 28, mh - 86};
+        draw_cype_group_box(grp, "Parámetros de Ejes X e Y de la Rejilla de Trabajo");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 28, 180, 22}, "Separación ejes ΔX (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 200, grp.y + 27, 90, 24}, GuiEditField::RejillaPasoXM,
+                           FormatDoubleCompact(dlg.paso_x_m(), 2), "EDIT_REJ_PASO_X");
+
+        DrawTextUtf8(hdc, {grp.x + 310, grp.y + 28, 160, 22}, "Número de líneas X:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 475, grp.y + 27, 80, 24}, GuiEditField::RejillaNumLineasX,
+                           std::to_string(dlg.num_lineas_x()), "EDIT_REJ_NUM_X");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 64, 180, 22}, "Separación ejes ΔY (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 200, grp.y + 63, 90, 24}, GuiEditField::RejillaPasoYM,
+                           FormatDoubleCompact(dlg.paso_y_m(), 2), "EDIT_REJ_PASO_Y");
+
+        DrawTextUtf8(hdc, {grp.x + 310, grp.y + 64, 160, 22}, "Número de líneas Y:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 475, grp.y + 63, 80, 24}, GuiEditField::RejillaNumLineasY,
+                           std::to_string(dlg.num_lineas_y()), "EDIT_REJ_NUM_Y");
+
+        draw_cype_checkbox({grp.x + 14, grp.y + 100, 340, 22}, dlg.visible(),
+                           "Dibujar rejilla visible en el lienzo 3D", "CHK_REJ_VISIBLE");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 132, grp.width - 28, 22},
+                     dlg.resumen_lineas(), {20, 65, 130},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        // Vista previa gráfica 2D de la rejilla X-Y
+        RectPx prev_rc{grp.x + 14, grp.y + 162, grp.width - 28, grp.height - 174};
+        FillRectColor(hdc, prev_rc, {15, 23, 42});
+        DrawBorderRect(hdc, prev_rc, {71, 85, 105});
+        const int nx = static_cast<int>(std::min<std::uint32_t>(dlg.num_lineas_x(), 12));
+        const int ny = static_cast<int>(std::min<std::uint32_t>(dlg.num_lineas_y(), 12));
+        HPEN gpen = CreatePen(PS_SOLID, 1, RGB(56, 189, 248));
+        HGDIOBJ old_p = SelectObject(hdc, gpen);
+        for (int i = 0; i < nx; ++i) {
+            const int px = prev_rc.x + 24 + (nx > 1 ? i * (prev_rc.width - 48) / (nx - 1) : 0);
+            MoveToEx(hdc, px, prev_rc.y + 14, nullptr);
+            LineTo(hdc, px, prev_rc.bottom() - 14);
+        }
+        for (int j = 0; j < ny; ++j) {
+            const int py = prev_rc.y + 14 + (ny > 1 ? j * (prev_rc.height - 28) / (ny - 1) : 0);
+            MoveToEx(hdc, prev_rc.x + 24, py, nullptr);
+            LineTo(hdc, prev_rc.right() - 24, py);
+        }
+        SelectObject(hdc, old_p);
+        DeleteObject(gpen);
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "REJ_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::PushoverCapacidad) {
+        // ====================================================================
+        // Fase 16 (A-044): Diálogo Modal de Curva de Capacidad Pushover N2,
+        // Espectro ADRS y Estado de Rótulas Plásticas (`PO_curva_capacidad`)
+        // ====================================================================
+        const auto& dlg = ctx->app->dlg_pushover_capacidad();
+        const auto& res = dlg.resultado();
+        const int mw = DialogoPushoverCapacidad::kWidthPx;
+        const int mh = DialogoPushoverCapacidad::kHeightPx;
+        const int mx = std::max(30, (win_w - mw) / 2);
+        const int my = std::max(30, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Análisis Sísmico No Lineal Pushover N2 — Curva de Capacidad y Rótulas Plásticas (pushover.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        RectPx grp_cfg{mx + 12, my + 34, 340, mh - 82};
+        draw_cype_group_box(grp_cfg, "1. Parámetros y Punto de Desempeño N2");
+
+        DrawTextUtf8(hdc, {grp_cfg.x + 12, grp_cfg.y + 26, 170, 22}, "Nudo de control ID:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_cfg.x + 190, grp_cfg.y + 25, 130, 22}, GuiEditField::PushoverNudoCtrlId,
+                           std::to_string(dlg.nudo_control_id()), "EDIT_PO_NUDO_CTRL");
+
+        DrawTextUtf8(hdc, {grp_cfg.x + 12, grp_cfg.y + 56, 170, 22}, "Número de escalones:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_cfg.x + 190, grp_cfg.y + 55, 130, 22}, GuiEditField::PushoverNumPasos,
+                           std::to_string(dlg.num_pasos()), "EDIT_PO_PASOS");
+
+        DrawTextUtf8(hdc, {grp_cfg.x + 12, grp_cfg.y + 86, 170, 22}, "Despl. objetivo máx (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_cfg.x + 190, grp_cfg.y + 85, 130, 22}, GuiEditField::PushoverDespMaxM,
+                           FormatDoubleCompact(dlg.desplazamiento_objetivo_max_m(), 3), "EDIT_PO_DESP_MAX");
+
+        draw_cype_button({grp_cfg.x + 12, grp_cfg.y + 118, 150, 24}, "Empuje +X (1,0,0)", "BTN_PO_DIR_X", dlg.direccion_empuje().x >= 0.5);
+        draw_cype_button({grp_cfg.x + 170, grp_cfg.y + 118, 150, 24}, "Empuje +Y (0,1,0)", "BTN_PO_DIR_Y", dlg.direccion_empuje().y >= 0.5);
+        draw_cype_button({grp_cfg.x + 12, grp_cfg.y + 150, 308, 26}, "Recalcular Curva Pushover N2", "BTN_PO_RECALC", true);
+
+        int py_res = grp_cfg.y + 188;
+        auto draw_po_kv = [&](std::string_view k, std::string_view v) {
+            DrawTextUtf8(hdc, {grp_cfg.x + 12, py_res, 185, 20}, k, {55, 65, 81}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            DrawTextUtf8(hdc, {grp_cfg.x + 198, py_res, 126, 20}, v, {15, 23, 42}, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            py_res += 22;
+        };
+        draw_po_kv("Cortante fluencia Vy:", FormatDoubleCompact(res.cortante_fluencia_vy_kn, 1) + " kN");
+        draw_po_kv("Despl. fluencia dy:", FormatDoubleCompact(res.desplazamiento_fluencia_dy_m * 1000.0, 2) + " mm");
+        draw_po_kv("Cortante máximo Vmax:", FormatDoubleCompact(res.cortante_maximo_vmax_kn, 1) + " kN");
+        draw_po_kv("Despl. último du:", FormatDoubleCompact(res.desplazamiento_ultimo_du_m * 1000.0, 2) + " mm");
+        draw_po_kv("Ductilidad disp. μ:", FormatDoubleCompact(res.ductilidad_disponible_mu, 2));
+        draw_po_kv("Periodo efectivo T_eff:", FormatDoubleCompact(res.periodo_efectivo_teff_s, 3) + " s");
+        draw_po_kv("Pto. Desempeño V_p:", FormatDoubleCompact(res.cortante_basal_desempeno_kn, 1) + " kN");
+        draw_po_kv("Pto. Desempeño d_p:", FormatDoubleCompact(res.desplazamiento_desempeno_m * 1000.0, 2) + " mm");
+        if (!res.curva_capacidad.empty()) {
+            const auto& last_st = res.curva_capacidad.back();
+            draw_po_kv("Rótulas (IO / LS / CP):",
+                       std::to_string(last_st.num_rotulas_io) + " / " +
+                       std::to_string(last_st.num_rotulas_ls) + " / " +
+                       std::to_string(last_st.num_rotulas_cp));
+        }
+
+        // Gráfica 2D de la Curva de Capacidad V_base (kN) vs Desplazamiento de Techo (mm) + Bilinealización + Punto de Desempeño
+        RectPx grp_plot{mx + 362, my + 34, mw - 374, mh - 82};
+        draw_cype_group_box(grp_plot, "2. Gráfica Curva de Capacidad V_base (kN) - δ_control (mm), Bilineal N2 y Rótulas (IO/LS/CP)");
+        RectPx canvas{grp_plot.x + 14, grp_plot.y + 26, grp_plot.width - 28, grp_plot.height - 76};
+        FillRectColor(hdc, canvas, {15, 23, 42});
+        DrawBorderRect(hdc, canvas, {71, 85, 105});
+
+        const double max_d_m = std::max(0.01, res.desplazamiento_ultimo_du_m * 1.12);
+        const double max_v_kn = std::max(10.0, res.cortante_maximo_vmax_kn * 1.15);
+        auto map_po_pt = [&](double d_m, double v_kn) -> POINT {
+            const double fx = std::clamp(d_m / max_d_m, 0.0, 1.0);
+            const double fy = std::clamp(v_kn / max_v_kn, 0.0, 1.0);
+            return POINT{
+                canvas.x + 36 + static_cast<int>(fx * (canvas.width - 54)),
+                canvas.bottom() - 28 - static_cast<int>(fy * (canvas.height - 46))
+            };
+        };
+
+        // Ejes del gráfico
+        HPEN ax_pen = CreatePen(PS_SOLID, 1, RGB(100, 116, 139));
+        HGDIOBJ old_po_pen = SelectObject(hdc, ax_pen);
+        MoveToEx(hdc, canvas.x + 36, canvas.y + 14, nullptr);
+        LineTo(hdc, canvas.x + 36, canvas.bottom() - 28);
+        LineTo(hdc, canvas.right() - 14, canvas.bottom() - 28);
+
+        // Bilinealización FEMA 356 / EC8 Anexo B (línea discontinua ámbar)
+        HPEN bilin_pen = CreatePen(PS_DASH, 1, RGB(250, 204, 21));
+        SelectObject(hdc, bilin_pen);
+        const POINT p0 = map_po_pt(0.0, 0.0);
+        const POINT py = map_po_pt(res.desplazamiento_fluencia_dy_m, res.cortante_fluencia_vy_kn);
+        const POINT pu = map_po_pt(res.desplazamiento_ultimo_du_m, res.cortante_maximo_vmax_kn);
+        MoveToEx(hdc, p0.x, p0.y, nullptr);
+        LineTo(hdc, py.x, py.y);
+        LineTo(hdc, pu.x, pu.y);
+
+        // Curva de capacidad Pushover (verde cian continuo)
+        HPEN cap_pen = CreatePen(PS_SOLID, 2, RGB(34, 197, 94));
+        SelectObject(hdc, cap_pen);
+        if (!res.curva_capacidad.empty()) {
+            const POINT s0 = map_po_pt(res.curva_capacidad.front().desplazamiento_control_m,
+                                       res.curva_capacidad.front().cortante_basal_kn);
+            MoveToEx(hdc, s0.x, s0.y, nullptr);
+            for (const auto& st : res.curva_capacidad) {
+                const POINT sp = map_po_pt(st.desplazamiento_control_m, st.cortante_basal_kn);
+                LineTo(hdc, sp.x, sp.y);
+            }
+        }
+
+        // Punto de desempeño (Performance Point) en rojo/magenta brillante
+        if (res.tiene_punto_desempeno) {
+            const POINT pp = map_po_pt(res.desplazamiento_desempeno_m, res.cortante_basal_desempeno_kn);
+            FillRectColor(hdc, {pp.x - 5, pp.y - 5, 10, 10}, {244, 63, 94});
+            DrawBorderRect(hdc, {pp.x - 5, pp.y - 5, 10, 10}, {255, 255, 255});
+        }
+
+        SelectObject(hdc, old_po_pen);
+        DeleteObject(cap_pen);
+        DeleteObject(bilin_pen);
+        DeleteObject(ax_pen);
+
+        DrawTextUtf8(hdc, {grp_plot.x + 14, canvas.bottom() + 6, grp_plot.width - 28, 36},
+                     dlg.diagnostico_en_vivo(), {20, 65, 130},
+                     DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_small);
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "PO_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cerrar",  "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::ResistenciaFuego) {
+        // ====================================================================
+        // Fase 16 (A-044): Diálogo Modal de Resistencia al Fuego (`rstfuego.dll`)
+        // ====================================================================
+        const auto& dlg = ctx->app->dlg_resistencia_fuego();
+        const int mw = DialogoResistenciaFuego::kWidthPx;
+        const int mh = DialogoResistenciaFuego::kHeightPx;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(40, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Comprobación de Resistencia al Fuego y Revestimiento Ignífugo (rstfuego.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        RectPx grp{mx + 14, my + 36, mw - 28, mh - 86};
+        draw_cype_group_box(grp, "Datos de Comprobación, Exposición de Caras y Protección");
+
+        draw_cype_checkbox({grp.x + 14, grp.y + 26, 420, 22}, dlg.comprobar_fuego_activo(),
+                           "Comprobar resistencia al fuego (curva normalizada ISO 834)", "CHK_FUEGO_ACTIVO");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 60, 210, 22}, "Resistencia requerida (R):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({grp.x + 230, grp.y + 59, 180, 24}, GuiDropdownId::FuegoClaseResistencia,
+                        dlg.clase_resistencia(), "DD_OPEN_FUEGO_CLASE");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 96, 210, 22}, "Tipo de revestimiento:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({grp.x + 230, grp.y + 95, 340, 24}, GuiDropdownId::FuegoTipoRevestimiento,
+                        dlg.tipo_revestimiento(), "DD_OPEN_FUEGO_REV");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 132, 210, 22}, "Exposición al fuego:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_radio({grp.x + 230, grp.y + 132, 160, 22}, dlg.caras_expuestas() == 4,
+                        "4 caras expuestas", "RAD_FUEGO_4CARAS");
+        draw_cype_radio({grp.x + 400, grp.y + 132, 185, 22}, dlg.caras_expuestas() == 3,
+                        "3 caras (bajo forjado)", "RAD_FUEGO_3CARAS");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 168, 210, 22}, "Espesor revestimiento (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 230, grp.y + 167, 110, 24}, GuiEditField::FuegoEspesorRevMm,
+                           FormatDoubleCompact(dlg.espesor_revestimiento_mm(), 2), "EDIT_FUEGO_ESP_MM");
+
+        DrawTextUtf8(hdc, {grp.x + 14, grp.y + 204, 210, 22}, "Temperatura crítica (°C):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp.x + 230, grp.y + 203, 110, 24}, GuiEditField::FuegoTempCriticaBarraC,
+                           FormatDoubleCompact(dlg.temperatura_critica_c(), 1), "EDIT_FUEGO_TEMP_C");
+
+        draw_cype_checkbox({grp.x + 14, grp.y + 244, 460, 22}, dlg.aplicar_a_toda_la_obra(),
+                           "Aplicar configuración a todas las barras de la estructura", "CHK_FUEGO_ALL_BARS");
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "FUEGO_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::OpcionesCimentacion) {
+        // ====================================================================
+        // Fase 16 (A-045): Diálogo Modal de Opciones y Tablas de Armado de Cimentación
+        // ====================================================================
+        const auto& dlg = ctx->app->dlg_opciones_cimentacion();
+        const auto& opc = dlg.opciones();
+        const int mw = DialogoOpcionesCimentacion::kWidthPx;
+        const int mh = DialogoOpcionesCimentacion::kHeightPx;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(40, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Opciones Generales y Tablas de Armado de Cimentación (planocim.dll / zptipos.dll / vigacim.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        // Pestañas superiores del diálogo
+        draw_cype_button({mx + 14,  my + 34, 240, 26}, "1. Opciones de Cálculo",     "OPCCIM_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 258, my + 34, 240, 26}, "2. Tabla Armado Zapatas",    "OPCCIM_TAB_1", dlg.active_tab_index() == 1);
+        draw_cype_button({mx + 502, my + 34, 260, 26}, "3. Tabla Vigas y Pilotes",   "OPCCIM_TAB_2", dlg.active_tab_index() == 2);
+
+        const RgbColor txt_dark{20, 22, 26};
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Recubrimientos, Hormigón de Limpieza, Mermas de Acero y Fisuración");
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 30, 250, 22}, "Recubrimiento inferior (mm):", txt_dark,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 275, grp.y + 29, 110, 24}, GuiEditField::OpcCimRecInfMm,
+                               FormatDoubleCompact(opc.recubrimiento_inferior_mm, 1), "EDIT_OPCCIM_REC_INF");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 66, 250, 22}, "Recubrimiento lateral / superior (mm):", txt_dark,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 275, grp.y + 65, 110, 24}, GuiEditField::OpcCimRecLatMm,
+                               FormatDoubleCompact(opc.recubrimiento_lateral_mm, 1), "EDIT_OPCCIM_REC_LAT");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 102, 250, 22}, "Espesor hormigón de limpieza (m):", txt_dark,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 275, grp.y + 101, 110, 24}, GuiEditField::OpcCimLimpiezaM,
+                               FormatDoubleCompact(opc.espesor_hormigon_limpieza_m, 2), "EDIT_OPCCIM_LIMP");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 138, 250, 22}, "Porcentaje de mermas de acero (%):", txt_dark,
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 275, grp.y + 137, 110, 24}, GuiEditField::OpcCimMermaPct,
+                               FormatDoubleCompact(opc.porcentaje_mermas_acero, 1), "EDIT_OPCCIM_MERMA");
+
+            draw_cype_checkbox({grp.x + 14, grp.y + 178, 480, 22}, opc.comprobar_fisuracion,
+                               "Comprobar estado límite de fisuración en zapatas y encepados (w_max = 0.30 mm)",
+                               "CHK_OPCCIM_FISURACION");
+        } else if (dlg.active_tab_index() == 1) {
+            draw_cype_group_box(grp, "Tabla Normalizada de Parrillas de Armado de Zapatas (tbzapata_aislada)");
+            int ty = grp.y + 28;
+            for (std::size_t i = 0; i < dlg.tabla_zapatas().size() && i < 11; ++i) {
+                const auto& e = dlg.tabla_zapatas()[i];
+                RectPx row{grp.x + 14, ty, grp.width - 28, 26};
+                FillRectColor(hdc, row, (i % 2 == 0) ? RgbColor{255, 255, 255} : RgbColor{245, 247, 250});
+                DrawBorderRect(hdc, row, {205, 210, 218});
+                DrawTextUtf8(hdc, {row.x + 10, row.y, row.width - 20, row.height},
+                             "Entrada #" + std::to_string(i + 1) + ":  " + e.etiqueta +
+                             "   |   Diámetro = Ø" + FormatDoubleCompact(e.diametro_mm, 0) +
+                             " mm   |   Separación = " + FormatDoubleCompact(e.separacion_m * 100.0, 0) +
+                             " cm   |   Cuantía = " + FormatDoubleCompact(e.cuantia_cm2_m, 2) + " cm²/m",
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ty += 30;
+            }
+        } else {
+            draw_cype_group_box(grp, "Catálogo de Secciones de Vigas de Atado, Centradoras y Pilotes (tbvigcim / ezbibplt)");
+            int ty = grp.y + 28;
+            for (std::size_t i = 0; i < dlg.tabla_vigas().size() && i < 8; ++i) {
+                const auto& v = dlg.tabla_vigas()[i];
+                RectPx row{grp.x + 14, ty, grp.width - 28, 26};
+                FillRectColor(hdc, row, (i % 2 == 0) ? RgbColor{255, 255, 255} : RgbColor{245, 247, 250});
+                DrawBorderRect(hdc, row, {205, 210, 218});
+                DrawTextUtf8(hdc, {row.x + 10, row.y, row.width - 20, row.height},
+                             v.codigo + " (" + (v.es_centradora ? "Viga Centradora" : "Viga de Atado") + "): " +
+                             FormatDoubleCompact(v.ancho_b_m * 100.0, 0) + "x" + FormatDoubleCompact(v.canto_h_m * 100.0, 0) +
+                             " cm | Sup: " + std::to_string(v.num_barras_sup) + "Ø" + FormatDoubleCompact(v.diametro_sup_mm, 0) +
+                             " | Inf: " + std::to_string(v.num_barras_inf) + "Ø" + FormatDoubleCompact(v.diametro_inf_mm, 0) +
+                             " | Estr: Ø" + FormatDoubleCompact(v.diametro_estribos_mm, 0) + "c/" + FormatDoubleCompact(v.separacion_estribos_m * 100.0, 0),
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ty += 30;
+            }
+        }
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "OPCCIM_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+
+    // 8.75 Fase 16 (A-042): Popup de Submenú Desplegable del Ribbon (`open_ribbon_submenu`)
+    if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
+        const auto& sm = ctx->app->open_ribbon_submenu();
+        const int item_h = 26;
+        const int menu_w = 270;
+        const int menu_h = static_cast<int>(sm.items.size()) * item_h + 28;
+        const int menu_x = std::clamp(sm.anchor_x, 8, std::max(8, win_w - menu_w - 8));
+        const int menu_y = std::clamp(sm.anchor_y, 52, std::max(52, win_h - menu_h - 24));
+        RectPx menu_rc{menu_x, menu_y, menu_w, menu_h};
+        FillRectColor(hdc, menu_rc, {250, 251, 254});
+        FillRectColor(hdc, {menu_x, menu_y, menu_w, 22}, {30, 58, 138});
+        DrawTextUtf8(hdc, {menu_x + 8, menu_y, menu_w - 16, 22}, sm.parent_title, {255, 255, 255},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawBorderRect(hdc, menu_rc, {36, 114, 200});
+        for (std::size_t i = 0; i < sm.items.size(); ++i) {
+            RectPx irc{menu_x + 3, menu_y + 24 + static_cast<int>(i) * item_h, menu_w - 6, item_h};
+            const bool hov = irc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+            if (hov) {
+                FillRectColor(hdc, irc, {36, 114, 200});
+            }
+            DrawTextUtf8(hdc, {irc.x + 10, irc.y, irc.width - 16, irc.height},
+                         sm.items[i].label,
+                         hov ? RgbColor{255, 255, 255} : RgbColor{20, 24, 32},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            ctx->hit_regions.push_back({irc, "RIBBON_SUBITEM_" + std::to_string(i), sm.items[i].label});
+        }
     }
 
     // 8.8 Fase 15 (A-041): Menú Contextual Emergente del Lienzo 3D (`context_menu_3d`)
@@ -7570,6 +8928,12 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                 break;
             case GuiDropdownId::UnionDiametroTornillo:
                 items = DialogoEditorUnionMetalica::diametros_tornillos_disponibles();
+                break;
+            case GuiDropdownId::FuegoClaseResistencia:
+                items = DialogoResistenciaFuego::clases_resistencia_disponibles();
+                break;
+            case GuiDropdownId::FuegoTipoRevestimiento:
+                items = DialogoResistenciaFuego::revestimientos_disponibles();
                 break;
             default:
                 break;
@@ -8546,6 +9910,70 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
         case GuiEditField::Ed3DescripcionObra:
             app.dlg_gestion_archivos_ed3().set_descripcion_obra(val);
             break;
+        case GuiEditField::RejillaPasoXM: {
+            auto& dr = app.dlg_rejilla_trabajo();
+            dr.set_pasos_m(parse_pos_double(val, dr.paso_x_m()), dr.paso_y_m());
+            break;
+        }
+        case GuiEditField::RejillaPasoYM: {
+            auto& dr = app.dlg_rejilla_trabajo();
+            dr.set_pasos_m(dr.paso_x_m(), parse_pos_double(val, dr.paso_y_m()));
+            break;
+        }
+        case GuiEditField::RejillaNumLineasX: {
+            auto& dr = app.dlg_rejilla_trabajo();
+            try { dr.set_num_lineas(static_cast<std::uint32_t>(std::stoul(val)), dr.num_lineas_y()); } catch (...) {}
+            break;
+        }
+        case GuiEditField::RejillaNumLineasY: {
+            auto& dr = app.dlg_rejilla_trabajo();
+            try { dr.set_num_lineas(dr.num_lineas_x(), static_cast<std::uint32_t>(std::stoul(val))); } catch (...) {}
+            break;
+        }
+        case GuiEditField::PushoverNudoCtrlId: {
+            try { app.dlg_pushover_capacidad().set_nudo_control_id(static_cast<std::uint32_t>(std::stoul(val))); } catch (...) {}
+            break;
+        }
+        case GuiEditField::PushoverNumPasos: {
+            try { app.dlg_pushover_capacidad().set_num_pasos(static_cast<std::uint32_t>(std::stoul(val))); } catch (...) {}
+            break;
+        }
+        case GuiEditField::PushoverDespMaxM: {
+            app.dlg_pushover_capacidad().set_desplazamiento_objetivo_max_m(
+                parse_pos_double(val, app.dlg_pushover_capacidad().desplazamiento_objetivo_max_m()));
+            break;
+        }
+        case GuiEditField::FuegoEspesorRevMm: {
+            app.dlg_resistencia_fuego().set_espesor_revestimiento_mm(
+                parse_pos_double(val, app.dlg_resistencia_fuego().espesor_revestimiento_mm()));
+            break;
+        }
+        case GuiEditField::FuegoTempCriticaBarraC: {
+            app.dlg_resistencia_fuego().set_temperatura_critica_c(
+                parse_pos_double(val, app.dlg_resistencia_fuego().temperatura_critica_c()));
+            break;
+        }
+        case GuiEditField::OpcCimRecInfMm: {
+            app.dlg_opciones_cimentacion().opciones_mut().recubrimiento_inferior_mm =
+                parse_pos_double(val, app.dlg_opciones_cimentacion().opciones().recubrimiento_inferior_mm);
+            break;
+        }
+        case GuiEditField::OpcCimRecLatMm: {
+            const double v = parse_pos_double(val, app.dlg_opciones_cimentacion().opciones().recubrimiento_lateral_mm);
+            app.dlg_opciones_cimentacion().opciones_mut().recubrimiento_lateral_mm = v;
+            app.dlg_opciones_cimentacion().opciones_mut().recubrimiento_superior_mm = v;
+            break;
+        }
+        case GuiEditField::OpcCimLimpiezaM: {
+            app.dlg_opciones_cimentacion().opciones_mut().espesor_hormigon_limpieza_m =
+                parse_pos_double(val, app.dlg_opciones_cimentacion().opciones().espesor_hormigon_limpieza_m);
+            break;
+        }
+        case GuiEditField::OpcCimMermaPct: {
+            app.dlg_opciones_cimentacion().opciones_mut().porcentaje_mermas_acero =
+                parse_pos_double(val, app.dlg_opciones_cimentacion().opciones().porcentaje_mermas_acero);
+            break;
+        }
         default:
             break;
     }
@@ -8824,6 +10252,20 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
                 }
                 break;
             }
+            case GuiDropdownId::FuegoClaseResistencia: {
+                const auto& clases = DialogoResistenciaFuego::clases_resistencia_disponibles();
+                if (idx < clases.size()) {
+                    app.dlg_resistencia_fuego().set_clase_resistencia(clases[idx]);
+                }
+                break;
+            }
+            case GuiDropdownId::FuegoTipoRevestimiento: {
+                const auto& revs = DialogoResistenciaFuego::revestimientos_disponibles();
+                if (idx < revs.size()) {
+                    app.dlg_resistencia_fuego().set_tipo_revestimiento(revs[idx]);
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -8884,6 +10326,20 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "DD_OPEN_RES3D_MAG_LAM") { toggle_dropdown(GuiDropdownId::Res3dMagnitudLamina); return; }
     if (action == "DD_OPEN_EXP_FORMATO")   { toggle_dropdown(GuiDropdownId::ExportFormatoFichero); return; }
     if (action == "DD_OPEN_UNI_DIAM")      { toggle_dropdown(GuiDropdownId::UnionDiametroTornillo); return; }
+    if (action == "DD_OPEN_FUEGO_CLASE")   { toggle_dropdown(GuiDropdownId::FuegoClaseResistencia); return; }
+    if (action == "DD_OPEN_FUEGO_REV")     { toggle_dropdown(GuiDropdownId::FuegoTipoRevestimiento); return; }
+
+    if (action.rfind("RIBBON_SUBMENU:", 0) == 0) {
+        app.toggle_ribbon_submenu(action.substr(15), hit_rc.x, hit_rc.bottom() + 2);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("RIBBON_SUBITEM_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.execute_ribbon_submenu_item(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
 
     ctx->open_dropdown = GuiDropdownId::None;
 
@@ -9455,6 +10911,40 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     }
     if (action == "ED3_CONFIRM_OPEN") { app.confirm_gestion_archivos_ed3_open(); RefreshAllWindows(ctx); return; }
     if (action == "ED3_CONFIRM_SAVE") { app.confirm_gestion_archivos_ed3_save(); RefreshAllWindows(ctx); return; }
+
+    // Fase 16 (A-043, A-044, A-045): Acciones interactivas de Rejilla 3D, Pushover N2, Fuego y Opciones de Cimentación
+    if (action == "EDIT_REJ_PASO_X") { BeginEditField(ctx, GuiEditField::RejillaPasoXM, FormatDoubleCompact(app.dlg_rejilla_trabajo().paso_x_m(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_REJ_PASO_Y") { BeginEditField(ctx, GuiEditField::RejillaPasoYM, FormatDoubleCompact(app.dlg_rejilla_trabajo().paso_y_m(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_REJ_NUM_X")  { BeginEditField(ctx, GuiEditField::RejillaNumLineasX, std::to_string(app.dlg_rejilla_trabajo().num_lineas_x())); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_REJ_NUM_Y")  { BeginEditField(ctx, GuiEditField::RejillaNumLineasY, std::to_string(app.dlg_rejilla_trabajo().num_lineas_y())); RefreshAllWindows(ctx); return; }
+    if (action == "CHK_REJ_VISIBLE") { app.dlg_rejilla_trabajo().set_visible(!app.dlg_rejilla_trabajo().visible()); RefreshAllWindows(ctx); return; }
+    if (action == "REJ_CONFIRM_OK")  { app.confirm_rejilla_trabajo_dialog(); RefreshAllWindows(ctx); return; }
+
+    if (action == "EDIT_PO_NUDO_CTRL") { BeginEditField(ctx, GuiEditField::PushoverNudoCtrlId, std::to_string(app.dlg_pushover_capacidad().nudo_control_id())); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PO_PASOS")     { BeginEditField(ctx, GuiEditField::PushoverNumPasos, std::to_string(app.dlg_pushover_capacidad().num_pasos())); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PO_DESP_MAX")  { BeginEditField(ctx, GuiEditField::PushoverDespMaxM, FormatDoubleCompact(app.dlg_pushover_capacidad().desplazamiento_objetivo_max_m(), 3)); RefreshAllWindows(ctx); return; }
+    if (action == "BTN_PO_DIR_X")      { app.dlg_pushover_capacidad().set_direccion_empuje({1.0, 0.0, 0.0}); app.open_pushover_capacidad_dialog(); RefreshAllWindows(ctx); return; }
+    if (action == "BTN_PO_DIR_Y")      { app.dlg_pushover_capacidad().set_direccion_empuje({0.0, 1.0, 0.0}); app.open_pushover_capacidad_dialog(); RefreshAllWindows(ctx); return; }
+    if (action == "BTN_PO_RECALC")     { app.open_pushover_capacidad_dialog(); RefreshAllWindows(ctx); return; }
+    if (action == "PO_CONFIRM_OK")     { app.confirm_pushover_capacidad_dialog(); RefreshAllWindows(ctx); return; }
+
+    if (action == "CHK_FUEGO_ACTIVO")   { app.dlg_resistencia_fuego().set_comprobar_fuego_activo(!app.dlg_resistencia_fuego().comprobar_fuego_activo()); RefreshAllWindows(ctx); return; }
+    if (action == "RAD_FUEGO_4CARAS")   { app.dlg_resistencia_fuego().set_caras_expuestas(4); RefreshAllWindows(ctx); return; }
+    if (action == "RAD_FUEGO_3CARAS")   { app.dlg_resistencia_fuego().set_caras_expuestas(3); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_FUEGO_ESP_MM")  { BeginEditField(ctx, GuiEditField::FuegoEspesorRevMm, FormatDoubleCompact(app.dlg_resistencia_fuego().espesor_revestimiento_mm(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_FUEGO_TEMP_C")  { BeginEditField(ctx, GuiEditField::FuegoTempCriticaBarraC, FormatDoubleCompact(app.dlg_resistencia_fuego().temperatura_critica_c(), 1)); RefreshAllWindows(ctx); return; }
+    if (action == "CHK_FUEGO_ALL_BARS") { app.dlg_resistencia_fuego().set_aplicar_a_toda_la_obra(!app.dlg_resistencia_fuego().aplicar_a_toda_la_obra()); RefreshAllWindows(ctx); return; }
+    if (action == "FUEGO_CONFIRM_OK")   { app.confirm_resistencia_fuego_dialog(); RefreshAllWindows(ctx); return; }
+
+    if (action == "OPCCIM_TAB_0")          { app.dlg_opciones_cimentacion().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "OPCCIM_TAB_1")          { app.dlg_opciones_cimentacion().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "OPCCIM_TAB_2")          { app.dlg_opciones_cimentacion().set_active_tab_index(2); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_OPCCIM_REC_INF")   { BeginEditField(ctx, GuiEditField::OpcCimRecInfMm, FormatDoubleCompact(app.dlg_opciones_cimentacion().opciones().recubrimiento_inferior_mm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_OPCCIM_REC_LAT")   { BeginEditField(ctx, GuiEditField::OpcCimRecLatMm, FormatDoubleCompact(app.dlg_opciones_cimentacion().opciones().recubrimiento_lateral_mm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_OPCCIM_LIMP")      { BeginEditField(ctx, GuiEditField::OpcCimLimpiezaM, FormatDoubleCompact(app.dlg_opciones_cimentacion().opciones().espesor_hormigon_limpieza_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_OPCCIM_MERMA")     { BeginEditField(ctx, GuiEditField::OpcCimMermaPct, FormatDoubleCompact(app.dlg_opciones_cimentacion().opciones().porcentaje_mermas_acero, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "CHK_OPCCIM_FISURACION") { auto& o = app.dlg_opciones_cimentacion().opciones_mut(); o.comprobar_fisuracion = !o.comprobar_fisuracion; RefreshAllWindows(ctx); return; }
+    if (action == "OPCCIM_CONFIRM_OK")     { app.confirm_opciones_cimentacion_dialog(); RefreshAllWindows(ctx); return; }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -9671,6 +11161,14 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_editor_union_metalica_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::GestionArchivosEd3) {
             app.confirm_gestion_archivos_ed3_save();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::RejillaTrabajo) {
+            app.confirm_rejilla_trabajo_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::PushoverCapacidad) {
+            app.confirm_pushover_capacidad_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::ResistenciaFuego) {
+            app.confirm_resistencia_fuego_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::OpcionesCimentacion) {
+            app.confirm_opciones_cimentacion_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();
@@ -9836,6 +11334,14 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         ctx->show_report_modal = true;
         ctx->report_modal_title = "Exportación BIM / Fabricación Generada (" + cmd_id + ")";
         ctx->report_modal_body = app.last_exported_payload().substr(0, std::min<std::size_t>(1800, app.last_exported_payload().size()));
+    } else if (cmd_id == "Calculo_listado_modos_vibracion" ||
+               cmd_id == "Calculo_mostrar_errores" || cmd_id == "Calculo_MostrarErrores" ||
+               cmd_id == "uaut_consultar_incidencias") {
+        ctx->show_report_modal = true;
+        ctx->report_modal_title = (cmd_id == "Calculo_listado_modos_vibracion")
+                                      ? "Listado de Modos de Vibración y Masas Participativas (sismocal.dll)"
+                                      : "Visor de Incidencias y Comprobaciones E.L.U. / E.L.S.";
+        ctx->report_modal_body = app.last_exported_payload();
     }
 
     RefreshAllWindows(ctx);
@@ -9903,12 +11409,14 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                     }
                 }
 
-                // Clic fuera de controles activos cierra desplegables, menú contextual 3D y confirma edición en curso
+                // Clic fuera de controles activos cierra desplegables, submenús del Ribbon, menú contextual 3D y confirma edición en curso
                 if (ctx->open_dropdown != GuiDropdownId::None ||
                     ctx->active_edit_field != GuiEditField::None ||
-                    ctx->app->context_menu_3d().visible) {
+                    ctx->app->context_menu_3d().visible ||
+                    ctx->app->open_ribbon_submenu().visible) {
                     ctx->open_dropdown = GuiDropdownId::None;
                     ctx->app->close_viewport_context_menu();
+                    ctx->app->close_ribbon_submenu();
                     CommitActiveEditField(ctx);
                     RefreshAllWindows(ctx);
                 }
@@ -9977,11 +11485,37 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                     RefreshAllWindows(ctx);
                     return 0;
                 }
+                if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && ctx->active_edit_field == GuiEditField::None) {
+                    if (wparam == 'Z') {
+                        ctx->app->undo_last_action();
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                    if (wparam == 'Y') {
+                        ctx->app->redo_last_action();
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                    if (wparam == 'S') {
+                        ctx->app->execute_command("Archivo_Guardar");
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                    if (wparam == 'N') {
+                        ctx->app->execute_command("Archivo_Nuevo");
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
+                }
                 if (wparam == VK_F5) {
                     HandleHitAction(ctx, "Calculo_calcular");
                 } else if (wparam == VK_ESCAPE) {
                     if (ctx->open_dropdown != GuiDropdownId::None) {
                         ctx->open_dropdown = GuiDropdownId::None;
+                    } else if (ctx->app->open_ribbon_submenu().visible) {
+                        ctx->app->close_ribbon_submenu();
+                    } else if (ctx->app->context_menu_3d().visible) {
+                        ctx->app->close_viewport_context_menu();
                     } else {
                         ctx->show_report_modal = false;
                         ctx->app->cancel_modal_dialog();

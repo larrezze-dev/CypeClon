@@ -55,7 +55,23 @@ enum class ActiveModalDialog : std::uint8_t {
   EditorPilarHormigon = 24,    ///< Fase 15 (A-040): `pilares_armaduras` — Editor Avanzado de Pilares H.A. (diagrama N-My-Mz / Bresler)
   EditorVigaPorticoHormigon = 25, ///< Fase 15 (A-040): `pv_ed_editar_todos_portico` — Editor Avanzado de Pórticos/Vigas H.A. (As,nec vs As,disp)
   EditorUnionMetalica = 26,    ///< Fase 15 (A-040): `ued_editar` — Editor de Uniones Soldadas y Atornilladas (curva M-phi y despiece 3D)
-  GestionArchivosEd3 = 27      ///< Fase 15 (A-041): `Archivo_GestionArchivos` — Gestión interactiva de proyectos `.ed3`
+  GestionArchivosEd3 = 27,     ///< Fase 15 (A-041): `Archivo_GestionArchivos` — Gestión interactiva de proyectos `.ed3`
+  RejillaTrabajo = 28,         ///< Fase 16 (A-043): `Planos_Rejilla` — Configuración interactiva de Rejilla 3D de trabajo
+  PushoverCapacidad = 29,      ///< Fase 16 (A-044): `PO_curva_capacidad` — Curva de Capacidad Pushover N2, Espectro ADRS y Rótulas Plásticas
+  ResistenciaFuego = 30,       ///< Fase 16 (A-044): `Resistencia_Fuego_Datos_Comprobacion` — Configuración de Protección al Fuego
+  OpcionesCimentacion = 31     ///< Fase 16 (A-045): `opciones_*` / `tablas_armado_*` — Opciones y Tablas de Armado de Cimentación
+};
+
+/**
+ * @brief Estado del submenú desplegable activo del Ribbon (`SubmenuDesplegable` / `SubmenuModeless` — Fase 16 / A-042).
+ */
+struct OpenRibbonSubmenuState {
+  bool visible{false};
+  std::string parent_command_id;
+  std::string parent_title;
+  int anchor_x{0};
+  int anchor_y{0};
+  std::vector<RibbonCommandItem> items;
 };
 
 /**
@@ -319,6 +335,19 @@ public:
     return dlg_gestion_archivos_ed3_;
   }
 
+  // Fase 16 (A-043, A-044, A-045): Diálogos modales de Rejilla 3D, Pushover N2, Resistencia al Fuego y Opciones/Tablas de Cimentación
+  DialogoRejillaTrabajo &dlg_rejilla_trabajo() noexcept { return dlg_rejilla_trabajo_; }
+  const DialogoRejillaTrabajo &dlg_rejilla_trabajo() const noexcept { return dlg_rejilla_trabajo_; }
+
+  DialogoPushoverCapacidad &dlg_pushover_capacidad() noexcept { return dlg_pushover_capacidad_; }
+  const DialogoPushoverCapacidad &dlg_pushover_capacidad() const noexcept { return dlg_pushover_capacidad_; }
+
+  DialogoResistenciaFuego &dlg_resistencia_fuego() noexcept { return dlg_resistencia_fuego_; }
+  const DialogoResistenciaFuego &dlg_resistencia_fuego() const noexcept { return dlg_resistencia_fuego_; }
+
+  DialogoOpcionesCimentacion &dlg_opciones_cimentacion() noexcept { return dlg_opciones_cimentacion_; }
+  const DialogoOpcionesCimentacion &dlg_opciones_cimentacion() const noexcept { return dlg_opciones_cimentacion_; }
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -500,6 +529,31 @@ public:
       int viewport_w,
       int viewport_h);
 
+  // Fase 16 (A-042): Submenús desplegables del Ribbon (`SubmenuDesplegable` / `SubmenuModeless`) y Undo/Redo transaccional de Obra
+  const OpenRibbonSubmenuState &open_ribbon_submenu() const noexcept { return open_ribbon_submenu_; }
+  bool toggle_ribbon_submenu(std::string_view parent_command_id, int anchor_x = 120, int anchor_y = 124);
+  void close_ribbon_submenu() noexcept { open_ribbon_submenu_.visible = false; }
+  bool execute_ribbon_submenu_item(std::size_t index);
+
+  void push_obra_undo_snapshot(std::string_view description);
+  bool undo_last_action();
+  bool redo_last_action();
+  bool can_undo_action() const noexcept { return !obra_undo_snapshots_.empty(); }
+  bool can_redo_action() const noexcept { return !obra_redo_snapshots_.empty(); }
+  std::size_t undo_snapshot_count() const noexcept { return obra_undo_snapshots_.size(); }
+  std::size_t redo_snapshot_count() const noexcept { return obra_redo_snapshots_.size(); }
+
+  // Fase 16 (A-043, A-044, A-045): Apertura y confirmación de diálogos modales de Rejilla 3D, Pushover N2, Resistencia al Fuego y Opciones de Cimentación
+  bool open_rejilla_trabajo_dialog();
+  bool confirm_rejilla_trabajo_dialog();
+  bool open_pushover_capacidad_dialog();
+  bool confirm_pushover_capacidad_dialog();
+  bool open_resistencia_fuego_dialog(std::uint32_t barra_id = 0);
+  bool confirm_resistencia_fuego_dialog();
+  bool open_opciones_cimentacion_dialog(std::size_t tab_index = 0);
+  bool confirm_opciones_cimentacion_dialog();
+  std::size_t apply_polygonal_limits_to_footings();
+
   const solver::SolverSummary &last_solver_summary() const noexcept {
     return last_solver_summary_;
   }
@@ -617,6 +671,19 @@ private:
   bool cursor_lectura_barra_activo_{false};
   std::optional<cad::LecturaCursorBarra3d> last_bar_cursor_reading_{};
   std::string bar_cursor_tooltip_text_{};
+
+  // Fase 16 (A-042 a A-045): Instancias de Submenú del Ribbon, Pila de Instantáneas Undo/Redo y Diálogos de Rejilla, Pushover, Fuego y Cimentación
+  struct ObraBinarySnapshot {
+    std::string description;
+    std::vector<std::uint8_t> payload;
+  };
+  OpenRibbonSubmenuState open_ribbon_submenu_{};
+  std::vector<ObraBinarySnapshot> obra_undo_snapshots_{};
+  std::vector<ObraBinarySnapshot> obra_redo_snapshots_{};
+  DialogoRejillaTrabajo dlg_rejilla_trabajo_{};
+  DialogoPushoverCapacidad dlg_pushover_capacidad_{};
+  DialogoResistenciaFuego dlg_resistencia_fuego_{};
+  DialogoOpcionesCimentacion dlg_opciones_cimentacion_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

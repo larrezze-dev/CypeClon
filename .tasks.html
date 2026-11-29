@@ -118,8 +118,8 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 41 / 41 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-040 y A-041 (Fase 15: Editores Gráficos Modales H.A./Uniones, Gestión .ed3, Menú Contextual 3D y Cursor Puntual sobre Barras)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 45 / 45 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-042 a A-045 (Fase 16: Submenús Ribbon 100%, Undo/Redo en Vivo, Transformaciones CAD 3D, Pushover N2/Fuego y Opciones/Límites de Cimentación)</p>
     </div>
   </header>
 
@@ -127,13 +127,13 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">41 de 41 tareas atómicas completadas (Fases 0 a 15)</div>
+      <div class="kpi-sub">45 de 45 tareas atómicas completadas (Fases 0 a 16)</div>
       <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">16 / 16</div>
-      <div class="kpi-sub">Fases 0 a 15 finalizadas al 100%</div>
+      <div class="kpi-value">17 / 17</div>
+      <div class="kpi-sub">Fases 0 a 16 finalizadas al 100%</div>
       <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
     </div>
     <div class="kpi-card">
@@ -144,8 +144,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">16 / 16</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 15)</div>
+      <div class="kpi-value">17 / 17</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 16)</div>
       <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
     </div>
   </section>
@@ -169,6 +169,7 @@
       <div class="phase-row"><span>Fase 13: Listados, Planos y Exportación BIM/IFC (T-019)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 14: Interactividad GUI, Dibujo CAD 3D y Diálogos en Vivo (T-020 a T-024)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 15: Editores Gráficos Modales H.A./Uniones y Gestión .ed3 (T-025 a T-026)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 16: Cobertura Ribbon 100%, Transformaciones CAD 3D, Pushover/Fuego y Cimentación (T-027 a T-030)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -317,6 +318,34 @@
           <td>Fase 15 (P-16.2)</td>
           <td>Gestión Interactiva Completa de Proyectos <code>.ed3</code> (<code>Archivo_Guardar</code>, <code>Archivo_GuardarComo</code>, <code>Archivo_GestionArchivos</code>), Menú Contextual en Lienzo 3D y Cursor Puntual de Lectura sobre Barras (<code>mar3dbarra_esfuerzos_en_posicion</code>)</td>
           <td><code>e3dcomun.dll</code>, <code>ed3dlib.dll</code>, <code>modanres3d.dll</code>, <code>visesf3d.dll</code> / <code>test_editors_ed3_phase15.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-042</strong></td>
+          <td>Fase 16 (P-17.1)</td>
+          <td>Submenús Desplegables del Ribbon (<code>SubmenuDesplegable</code> / <code>SubmenuModeless</code>), Gestión de Superposición Win32/OpenGL en Diálogos Modales y <code>Undo/Redo</code> (<code>Ctrl+Z</code> / <code>Ctrl+Y</code> / <code>Ctrl+S</code>) en Vivo</td>
+          <td><code>ribbon.dll</code>, <code>entomenu.dll</code>, <code>undoredo.dll</code>, <code>paneldib.dll</code> / <code>test_ribbon_cad_pushover_phase16.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-043</strong></td>
+          <td>Fase 16 (P-17.2)</td>
+          <td>Herramientas CAD Interactivas de Transformación y Edición 3D (<code>Mover</code>, <code>Copiar</code>, <code>Girar</code>, <code>Simetría</code>, <code>Pieza/Agrupar</code>, <code>Pilar/Viga directa</code>, <code>Láminas/Paños</code>, <code>Acotación 3D</code> y <code>Rejilla</code>)</td>
+          <td><code>ed3dlib.dll</code>, <code>barra3d.dll</code>, <code>calcmef.dll</code>, <code>panyos3d.dll</code>, <code>cyplanobj.dll</code> / <code>test_ribbon_cad_pushover_phase16.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-044</strong></td>
+          <td>Fase 16 (P-17.3)</td>
+          <td>Diálogos Modales de Curva de Capacidad Pushover N2 (<code>PO_curva_capacidad</code> + espectro ADRS + rótulas plásticas), Listado de Modos de Vibración, Visor de Incidencias/Errores, Resistencia al Fuego y Diafragmas/Ligaduras</td>
+          <td><code>pushover.dll</code>, <code>sismocal.dll</code>, <code>rstfuego.dll</code>, <code>gestcomp.dll</code> / <code>test_ribbon_cad_pushover_phase16.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-045</strong></td>
+          <td>Fase 16 (P-17.4)</td>
+          <td>Diálogos de Opciones/Tablas de Armado de Cimentación e Introducción Interactiva de Límites Poligonales de Medianería (<code>crear_limite_por_puntos</code>), Igualar e Información en Solapa Cimentación</td>
+          <td><code>planocim.dll</code>, <code>zptipos.dll</code>, <code>encepado.dll</code>, <code>vigacim.dll</code> / <code>test_ribbon_cad_pushover_phase16.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>
