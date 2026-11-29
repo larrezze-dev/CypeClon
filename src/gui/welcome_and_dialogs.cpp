@@ -3124,6 +3124,890 @@ bool DialogoExportacionFichero::export_to_disk(
     return true;
 }
 
+// ============================================================================
+// FASE 15 (A-040 / P-16.1 / T-025): Diálogos Modales Interactivos de los
+// Editores Avanzados de Pilares H.A., Pórticos de Vigas H.A. y Uniones Metálicas
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. DialogoEditorPilarHormigon (`pilares_armaduras`)
+// ----------------------------------------------------------------------------
+
+void DialogoEditorPilarHormigon::ensure_default_pilar_exists(model::Obra& obra) {
+    if (!obra.estructura().pilares.empty()) {
+        return;
+    }
+    model::PilarEstructural pil{};
+    pil.id = obra.estructura().next_pilar_id;
+    pil.referencia = "P1";
+    pil.pos_planta_xy = {0.0, 0.0};
+    pil.con_vinculacion_exterior = true;
+
+    model::TramoPilarPlanta tr1{};
+    tr1.nivel_inferior_id = 0;
+    tr1.nivel_superior_id = 1;
+    tr1.cota_inf_m = 0.0;
+    tr1.cota_sup_m = 3.50;
+    tr1.tipo_seccion = model::TipoSeccionPilar::HormigonRectangular;
+    tr1.ancho_x_m = 0.35;
+    tr1.ancho_y_m = 0.35;
+    tr1.hormigon = obra.datos_generales().hormigon_pilares.empty()
+                       ? "C25/30"
+                       : obra.datos_generales().hormigon_pilares;
+    tr1.acero_barras = obra.datos_generales().acero_barras.empty()
+                           ? "B 500 S"
+                           : obra.datos_generales().acero_barras;
+
+    // Asociar a la primera barra vertical o a la primera barra existente si la hay
+    for (const auto& b : obra.estructura().barras) {
+        if (b.tipo_estructural == model::TipoBarraEstructural::ColumnaPilar) {
+            tr1.barra_3d_id = b.id;
+            if (const auto* ni = obra.find_nudo(b.nudo_inicial_id)) {
+                pil.pos_planta_xy = {ni->pos.x, ni->pos.y};
+                tr1.cota_inf_m = ni->pos.z;
+            }
+            if (const auto* nf = obra.find_nudo(b.nudo_final_id)) {
+                tr1.cota_sup_m = std::max(tr1.cota_inf_m + 2.5, nf->pos.z);
+            }
+            break;
+        }
+    }
+    if (tr1.barra_3d_id == 0 && !obra.estructura().barras.empty()) {
+        tr1.barra_3d_id = obra.estructura().barras.front().id;
+    }
+    pil.tramos.push_back(tr1);
+    obra.add_pilar_estructural(pil, tr1.barra_3d_id == 0);
+}
+
+void DialogoEditorPilarHormigon::load_from_obra(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::uint32_t pilar_id,
+    std::size_t tramo_index) {
+    ensure_default_pilar_exists(obra);
+    const auto& pilares = obra.estructura().pilares;
+
+    pilar_idx_ = 0;
+    if (pilar_id != 0) {
+        for (std::size_t i = 0; i < pilares.size(); ++i) {
+            if (pilares[i].id == pilar_id) {
+                pilar_idx_ = i;
+                break;
+            }
+            for (const auto& t : pilares[i].tramos) {
+                if (t.barra_3d_id == pilar_id) {
+                    pilar_idx_ = i;
+                    break;
+                }
+            }
+        }
+    }
+    pilar_draft_ = pilares[pilar_idx_];
+    if (pilar_draft_.tramos.empty()) {
+        model::TramoPilarPlanta tr{};
+        pilar_draft_.tramos.push_back(tr);
+    }
+    tramo_idx_ = std::min(tramo_index, pilar_draft_.tramos.size() - 1);
+    recalcular_en_vivo(obra, solver_results);
+}
+
+void DialogoEditorPilarHormigon::select_pilar_index(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::size_t idx) {
+    ensure_default_pilar_exists(obra);
+    const auto& pilares = obra.estructura().pilares;
+    if (pilares.empty()) return;
+    pilar_idx_ = std::min(idx, pilares.size() - 1);
+    pilar_draft_ = pilares[pilar_idx_];
+    if (pilar_draft_.tramos.empty()) {
+        pilar_draft_.tramos.push_back(model::TramoPilarPlanta{});
+    }
+    tramo_idx_ = 0;
+    recalcular_en_vivo(obra, solver_results);
+}
+
+void DialogoEditorPilarHormigon::select_tramo_index(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::size_t idx) {
+    if (pilar_draft_.tramos.empty()) {
+        pilar_draft_.tramos.push_back(model::TramoPilarPlanta{});
+    }
+    tramo_idx_ = std::min(idx, pilar_draft_.tramos.size() - 1);
+    recalcular_en_vivo(obra, solver_results);
+}
+
+model::TramoPilarPlanta& DialogoEditorPilarHormigon::tramo_activo_mut() noexcept {
+    if (pilar_draft_.tramos.empty()) {
+        pilar_draft_.tramos.push_back(model::TramoPilarPlanta{});
+        tramo_idx_ = 0;
+    }
+    if (tramo_idx_ >= pilar_draft_.tramos.size()) {
+        tramo_idx_ = pilar_draft_.tramos.size() - 1;
+    }
+    return pilar_draft_.tramos[tramo_idx_];
+}
+
+const model::TramoPilarPlanta& DialogoEditorPilarHormigon::tramo_activo() const noexcept {
+    return pilar_draft_.tramos[std::min(tramo_idx_, pilar_draft_.tramos.size() - 1)];
+}
+
+void DialogoEditorPilarHormigon::set_dimensiones_seccion_m(double ancho_x_m, double ancho_y_m) noexcept {
+    auto& tr = tramo_activo_mut();
+    if (ancho_x_m >= 0.15) tr.ancho_x_m = ancho_x_m;
+    if (ancho_y_m >= 0.15) tr.ancho_y_m = ancho_y_m;
+    tr.diametro_m = std::max(tr.ancho_x_m, tr.ancho_y_m);
+}
+
+void DialogoEditorPilarHormigon::set_armado_esquinas(
+    std::uint32_t num_barras, std::uint32_t diametro_mm) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.num_barras_esquina = std::max<std::uint32_t>(4, num_barras);
+    arm.diametro_esquina_mm = std::clamp<std::uint32_t>(diametro_mm, 8, 40);
+    arm.num_barras_circular = std::max<std::uint32_t>(6, num_barras);
+    arm.diametro_circular_mm = arm.diametro_esquina_mm;
+}
+
+void DialogoEditorPilarHormigon::set_armado_caras(
+    std::uint32_t num_cara_x, std::uint32_t diam_cara_x_mm,
+    std::uint32_t num_cara_y, std::uint32_t diam_cara_y_mm) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.num_barras_cara_x = num_cara_x;
+    arm.diametro_cara_x_mm = std::clamp<std::uint32_t>(diam_cara_x_mm, 8, 40);
+    arm.num_barras_cara_y = num_cara_y;
+    arm.diametro_cara_y_mm = std::clamp<std::uint32_t>(diam_cara_y_mm, 8, 40);
+}
+
+void DialogoEditorPilarHormigon::set_estribos(
+    std::uint32_t diametro_mm, double sep_central_cm,
+    double sep_critica_cm,
+    std::uint32_t num_ramas_x, std::uint32_t num_ramas_y) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.diametro_estribo_mm = std::clamp<std::uint32_t>(diametro_mm, 6, 16);
+    if (sep_central_cm >= 4.0) arm.separacion_zona_central_cm = sep_central_cm;
+    if (sep_critica_cm >= 4.0) arm.separacion_zona_critica_cm = sep_critica_cm;
+    arm.num_ramas_x = std::max<std::uint32_t>(2, num_ramas_x);
+    arm.num_ramas_y = std::max<std::uint32_t>(2, num_ramas_y);
+}
+
+void DialogoEditorPilarHormigon::rebuild_bresler_contour() noexcept {
+    contorno_bresler_.clear();
+    double my_max = std::max(15.0, resumen_tramo_.combinacion_pesima.my_rd_agotamiento_knm);
+    double mz_max = std::max(15.0, resumen_tramo_.combinacion_pesima.mz_rd_agotamiento_knm);
+    for (const auto& pt : resumen_tramo_.curva_interaccion_n_my) {
+        my_max = std::max(my_max, std::abs(pt.momento_resistente_my_rd_knm));
+    }
+    for (const auto& pt : resumen_tramo_.curva_interaccion_n_mz) {
+        mz_max = std::max(mz_max, std::abs(pt.momento_resistente_mz_rd_knm));
+    }
+    constexpr double alpha_bresler = 1.50;
+    constexpr std::size_t n_pts = 36;
+    for (std::size_t i = 0; i <= n_pts; ++i) {
+        const double th = (2.0 * 3.14159265358979323846 * static_cast<double>(i)) / static_cast<double>(n_pts);
+        const double c = std::cos(th);
+        const double s = std::sin(th);
+        const double r = 1.0 / std::pow(std::pow(std::abs(c), alpha_bresler) +
+                                        std::pow(std::abs(s), alpha_bresler),
+                                        1.0 / alpha_bresler);
+        contorno_bresler_.push_back(PuntoContornoBresler2d{th, my_max * r * c, mz_max * r * s});
+    }
+}
+
+bool DialogoEditorPilarHormigon::recalcular_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    if (pilar_draft_.tramos.empty()) {
+        pilar_draft_.tramos.push_back(model::TramoPilarPlanta{});
+    }
+    tramo_idx_ = std::min(tramo_idx_, pilar_draft_.tramos.size() - 1);
+    resumen_tramo_ = codes::ReinforcedConcreteEditorEngine::analizar_tramo_pilar_editor(
+        obra, pilar_draft_, tramo_idx_, solver_results);
+    rebuild_bresler_contour();
+    sync_diagnostico();
+    return resumen_tramo_.cumple_tramo;
+}
+
+bool DialogoEditorPilarHormigon::dimensionar_en_vivo(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    bool redimensionar_geometria) {
+    const bool prev_lock = pilar_draft_.bloqueado_armado;
+    pilar_draft_.bloqueado_armado = false;
+    auto res_vec = codes::ReinforcedConcreteEditorEngine::dimensionar_pilar_completo(
+        obra, pilar_draft_, solver_results, redimensionar_geometria);
+    pilar_draft_.bloqueado_armado = prev_lock;
+    if (!res_vec.empty()) {
+        tramo_idx_ = std::min(tramo_idx_, res_vec.size() - 1);
+        resumen_tramo_ = res_vec[tramo_idx_];
+    } else {
+        recalcular_en_vivo(obra, solver_results);
+    }
+    rebuild_bresler_contour();
+    sync_diagnostico();
+    return resumen_tramo_.cumple_tramo;
+}
+
+bool DialogoEditorPilarHormigon::apply_to_obra(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    ensure_default_pilar_exists(obra);
+    recalcular_en_vivo(obra, solver_results);
+    auto& pilares = obra.estructura_mut().pilares;
+    for (auto& p : pilares) {
+        if (p.id == pilar_draft_.id) {
+            p = pilar_draft_;
+            return true;
+        }
+    }
+    if (pilar_idx_ < pilares.size()) {
+        pilares[pilar_idx_] = pilar_draft_;
+        return true;
+    }
+    pilares.push_back(pilar_draft_);
+    return true;
+}
+
+void DialogoEditorPilarHormigon::sync_diagnostico() {
+    const auto& tr = tramo_activo();
+    const auto& arm = tr.armado;
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1);
+    oss << "Pilar " << pilar_draft_.referencia << " (Tramo " << (tramo_idx_ + 1) << ": "
+        << static_cast<int>(std::round(tr.ancho_x_m * 100.0)) << "x"
+        << static_cast<int>(std::round(tr.ancho_y_m * 100.0)) << " cm, " << tr.hormigon << ") | "
+        << arm.num_barras_esquina << "Ø" << arm.diametro_esquina_mm;
+    if (arm.num_barras_cara_x > 0 || arm.num_barras_cara_y > 0) {
+        oss << " + 2x" << arm.num_barras_cara_x << "Ø" << arm.diametro_cara_x_mm
+            << " + 2x" << arm.num_barras_cara_y << "Ø" << arm.diametro_cara_y_mm;
+    }
+    oss << " + Estr. Ø" << arm.diametro_estribo_mm << "c/" << arm.separacion_zona_central_cm << " cm | "
+        << "As=" << resumen_tramo_.area_acero_dispuesta_cm2 << " cm² ("
+        << resumen_tramo_.cuantia_geometrica_pct << "%) | "
+        << "Aprov. N-My-Mz (Bresler): " << resumen_tramo_.aprovechamiento_maximo_pct << "% ["
+        << (resumen_tramo_.cumple_tramo ? "CUMPLE" : "NO CUMPLE") << "]";
+    if (pilar_draft_.bloqueado_armado) {
+        oss << " [BLOQUEADO]";
+    }
+    diagnostico_en_vivo_ = oss.str();
+}
+
+// ----------------------------------------------------------------------------
+// 2. DialogoEditorVigaPorticoHormigon (`pv_ed_editar_todos_portico`)
+// ----------------------------------------------------------------------------
+
+void DialogoEditorVigaPorticoHormigon::ensure_default_portico_exists(model::Obra& obra) {
+    if (!obra.estructura().porticos_vigas.empty()) {
+        return;
+    }
+    model::PorticoVigasEstructural port{};
+    port.id = obra.estructura_mut().next_portico_id++;
+    port.referencia = "Pórtico 1";
+    port.nivel_planta_id = 1;
+
+    model::VanoVigaHormigon vano{};
+    vano.id = 1;
+    vano.referencia = "V-101";
+    vano.tipo_seccion = model::TipoSeccionViga::Rectangular;
+    vano.ancho_alma_b_m = 0.30;
+    vano.canto_total_h_m = 0.50;
+    vano.hormigon = obra.datos_generales().hormigon_vigas.empty()
+                        ? "C25/30"
+                        : obra.datos_generales().hormigon_vigas;
+    vano.acero_barras = obra.datos_generales().acero_barras.empty()
+                            ? "B 500 S"
+                            : obra.datos_generales().acero_barras;
+
+    for (const auto& b : obra.estructura().barras) {
+        if (b.tipo_estructural == model::TipoBarraEstructural::Viga) {
+            vano.barra_3d_id = b.id;
+            break;
+        }
+    }
+    if (vano.barra_3d_id == 0 && !obra.estructura().barras.empty()) {
+        vano.barra_3d_id = obra.estructura().barras.front().id;
+    }
+    port.vanos.push_back(vano);
+    obra.add_portico_vigas(port);
+}
+
+void DialogoEditorVigaPorticoHormigon::load_from_obra(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::uint32_t portico_id,
+    std::size_t vano_index) {
+    ensure_default_portico_exists(obra);
+    const auto& porticos = obra.estructura().porticos_vigas;
+
+    portico_idx_ = 0;
+    if (portico_id != 0) {
+        for (std::size_t i = 0; i < porticos.size(); ++i) {
+            if (porticos[i].id == portico_id) {
+                portico_idx_ = i;
+                break;
+            }
+            for (const auto& v : porticos[i].vanos) {
+                if (v.barra_3d_id == portico_id || v.id == portico_id) {
+                    portico_idx_ = i;
+                    break;
+                }
+            }
+        }
+    }
+    portico_draft_ = porticos[portico_idx_];
+    if (portico_draft_.vanos.empty()) {
+        portico_draft_.vanos.push_back(model::VanoVigaHormigon{});
+    }
+    vano_idx_ = std::min(vano_index, portico_draft_.vanos.size() - 1);
+    recalcular_en_vivo(obra, solver_results);
+}
+
+void DialogoEditorVigaPorticoHormigon::select_portico_index(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::size_t idx) {
+    ensure_default_portico_exists(obra);
+    const auto& porticos = obra.estructura().porticos_vigas;
+    if (porticos.empty()) return;
+    portico_idx_ = std::min(idx, porticos.size() - 1);
+    portico_draft_ = porticos[portico_idx_];
+    if (portico_draft_.vanos.empty()) {
+        portico_draft_.vanos.push_back(model::VanoVigaHormigon{});
+    }
+    vano_idx_ = 0;
+    recalcular_en_vivo(obra, solver_results);
+}
+
+void DialogoEditorVigaPorticoHormigon::select_vano_index(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::size_t idx) {
+    if (portico_draft_.vanos.empty()) {
+        portico_draft_.vanos.push_back(model::VanoVigaHormigon{});
+    }
+    vano_idx_ = std::min(idx, portico_draft_.vanos.size() - 1);
+    recalcular_en_vivo(obra, solver_results);
+}
+
+model::VanoVigaHormigon& DialogoEditorVigaPorticoHormigon::vano_activo_mut() noexcept {
+    if (portico_draft_.vanos.empty()) {
+        portico_draft_.vanos.push_back(model::VanoVigaHormigon{});
+        vano_idx_ = 0;
+    }
+    if (vano_idx_ >= portico_draft_.vanos.size()) {
+        vano_idx_ = portico_draft_.vanos.size() - 1;
+    }
+    return portico_draft_.vanos[vano_idx_];
+}
+
+const model::VanoVigaHormigon& DialogoEditorVigaPorticoHormigon::vano_activo() const noexcept {
+    return portico_draft_.vanos[std::min(vano_idx_, portico_draft_.vanos.size() - 1)];
+}
+
+void DialogoEditorVigaPorticoHormigon::set_dimensiones_seccion_m(
+    double ancho_b_m, double canto_h_m) noexcept {
+    auto& v = vano_activo_mut();
+    if (ancho_b_m >= 0.15) v.ancho_alma_b_m = ancho_b_m;
+    if (canto_h_m >= 0.20) v.canto_total_h_m = canto_h_m;
+}
+
+void DialogoEditorVigaPorticoHormigon::set_armadura_montaje(
+    std::uint32_t n_sup, std::uint32_t diam_sup_mm,
+    std::uint32_t n_inf, std::uint32_t diam_inf_mm) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.num_montaje_sup = std::max<std::uint32_t>(2, n_sup);
+    arm.diametro_montaje_sup_mm = std::clamp<std::uint32_t>(diam_sup_mm, 8, 32);
+    arm.num_montaje_inf = std::max<std::uint32_t>(2, n_inf);
+    arm.diametro_montaje_inf_mm = std::clamp<std::uint32_t>(diam_inf_mm, 8, 32);
+}
+
+void DialogoEditorVigaPorticoHormigon::set_refuerzos_negativos(
+    std::uint32_t n_izq, std::uint32_t diam_izq_mm, double long_izq_m,
+    std::uint32_t n_der, std::uint32_t diam_der_mm, double long_der_m) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.num_ref_sup_izq = n_izq;
+    arm.diametro_ref_sup_izq_mm = std::clamp<std::uint32_t>(diam_izq_mm, 8, 32);
+    if (long_izq_m >= 0.30) arm.longitud_ref_sup_izq_m = long_izq_m;
+    arm.num_ref_sup_der = n_der;
+    arm.diametro_ref_sup_der_mm = std::clamp<std::uint32_t>(diam_der_mm, 8, 32);
+    if (long_der_m >= 0.30) arm.longitud_ref_sup_der_m = long_der_m;
+}
+
+void DialogoEditorVigaPorticoHormigon::set_refuerzo_positivo_vano(
+    std::uint32_t n_vano, std::uint32_t diam_vano_mm) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.num_ref_inf_vano = n_vano;
+    arm.diametro_ref_inf_vano_mm = std::clamp<std::uint32_t>(diam_vano_mm, 8, 32);
+}
+
+void DialogoEditorVigaPorticoHormigon::set_armadura_piel(
+    std::uint32_t n_por_cara, std::uint32_t diam_piel_mm) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.num_barras_piel_por_cara = n_por_cara;
+    arm.diametro_piel_mm = std::clamp<std::uint32_t>(diam_piel_mm, 8, 25);
+}
+
+void DialogoEditorVigaPorticoHormigon::set_estribos(
+    std::uint32_t diam_mm, std::uint32_t num_ramas,
+    double sep_extremos_cm, double sep_central_cm) noexcept {
+    auto& arm = armado_activo_mut();
+    arm.diametro_estribo_mm = std::clamp<std::uint32_t>(diam_mm, 6, 16);
+    arm.num_ramas_estribo = std::max<std::uint32_t>(2, num_ramas);
+    if (sep_extremos_cm >= 4.0) {
+        arm.sep_extremo_izq_cm = sep_extremos_cm;
+        arm.sep_extremo_der_cm = sep_extremos_cm;
+    }
+    if (sep_central_cm >= 4.0) {
+        arm.sep_central_cm = sep_central_cm;
+    }
+}
+
+bool DialogoEditorVigaPorticoHormigon::recalcular_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    if (portico_draft_.vanos.empty()) {
+        portico_draft_.vanos.push_back(model::VanoVigaHormigon{});
+    }
+    vano_idx_ = std::min(vano_idx_, portico_draft_.vanos.size() - 1);
+    resumen_vano_ = codes::ReinforcedConcreteEditorEngine::analizar_vano_viga_editor(
+        obra, portico_draft_, portico_draft_.vanos[vano_idx_], solver_results, 21);
+    sync_diagnostico();
+    return resumen_vano_.cumple_vano;
+}
+
+bool DialogoEditorVigaPorticoHormigon::dimensionar_en_vivo(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    const bool prev_lock = portico_draft_.bloqueado_armado;
+    portico_draft_.bloqueado_armado = false;
+    auto res_vec = codes::ReinforcedConcreteEditorEngine::dimensionar_portico_vigas(
+        obra, portico_draft_, solver_results);
+    portico_draft_.bloqueado_armado = prev_lock;
+    if (!res_vec.empty()) {
+        vano_idx_ = std::min(vano_idx_, res_vec.size() - 1);
+        resumen_vano_ = res_vec[vano_idx_];
+    } else {
+        recalcular_en_vivo(obra, solver_results);
+    }
+    sync_diagnostico();
+    return resumen_vano_.cumple_vano;
+}
+
+bool DialogoEditorVigaPorticoHormigon::apply_to_obra(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    ensure_default_portico_exists(obra);
+    recalcular_en_vivo(obra, solver_results);
+    auto& porticos = obra.estructura_mut().porticos_vigas;
+    for (auto& pt : porticos) {
+        if (pt.id == portico_draft_.id) {
+            pt = portico_draft_;
+            return true;
+        }
+    }
+    if (portico_idx_ < porticos.size()) {
+        porticos[portico_idx_] = portico_draft_;
+        return true;
+    }
+    porticos.push_back(portico_draft_);
+    return true;
+}
+
+void DialogoEditorVigaPorticoHormigon::sync_diagnostico() {
+    const auto& v = vano_activo();
+    const auto& arm = v.armado;
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2);
+    oss << portico_draft_.referencia << " — " << v.referencia << " ("
+        << static_cast<int>(std::round(v.ancho_alma_b_m * 100.0)) << "x"
+        << static_cast<int>(std::round(v.canto_total_h_m * 100.0)) << " cm, L="
+        << resumen_vano_.luz_vano_m << " m) | "
+        << "Sup: " << arm.num_montaje_sup << "Ø" << arm.diametro_montaje_sup_mm
+        << "+" << arm.num_ref_sup_izq << "Ø" << arm.diametro_ref_sup_izq_mm
+        << " (" << resumen_vano_.as_sup_disp_izq_cm2 << "/" << resumen_vano_.as_sup_nec_max_izq_cm2 << " cm²) | "
+        << "Inf: " << arm.num_montaje_inf << "Ø" << arm.diametro_montaje_inf_mm
+        << "+" << arm.num_ref_inf_vano << "Ø" << arm.diametro_ref_inf_vano_mm
+        << " (" << resumen_vano_.as_inf_disp_vano_cm2 << "/" << resumen_vano_.as_inf_nec_max_vano_cm2 << " cm²) | "
+        << "wk=" << resumen_vano_.abertura_fisura_max_wk_mm << " mm | "
+        << "f_Branson=" << std::setprecision(1) << resumen_vano_.flecha_activa_mm << "/"
+        << resumen_vano_.flecha_activa_admisible_mm << " mm | "
+        << "Aprov: " << resumen_vano_.aprovechamiento_maximo_pct << "% ["
+        << (resumen_vano_.cumple_vano ? "CUMPLE" : "NO CUMPLE") << "]";
+    if (portico_draft_.bloqueado_armado) {
+        oss << " [BLOQUEADO]";
+    }
+    diagnostico_en_vivo_ = oss.str();
+}
+
+// ----------------------------------------------------------------------------
+// 3. DialogoEditorUnionMetalica (`ued_editar`)
+// ----------------------------------------------------------------------------
+
+const std::vector<std::string>& DialogoEditorUnionMetalica::diametros_tornillos_disponibles() {
+    static const std::vector<std::string> kDiametros = {
+        "M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"
+    };
+    return kDiametros;
+}
+
+void DialogoEditorUnionMetalica::ensure_subelements_initialized() noexcept {
+    if (union_draft_.chapas_y_rigidizadores.empty()) {
+        connections::ChapaRigidizadorUnion ch{};
+        ch.id = 1;
+        ch.nombre = "Chapa frontal";
+        ch.ancho_mm = 220.0;
+        ch.alto_mm = 420.0;
+        ch.espesor_mm = 18.0;
+        ch.acero = "S275";
+        ch.fy_mpa = 275.0;
+        union_draft_.chapas_y_rigidizadores.push_back(ch);
+    }
+    if (union_draft_.grupos_tornillos.empty()) {
+        connections::GrupoTornillosUnion gt{};
+        gt.id = 1;
+        gt.diametro_designacion = "M20";
+        gt.clase = connections::ClaseAceroTornillo::Clase_8_8;
+        gt.num_filas = 3;
+        gt.num_columnas = 2;
+        gt.paso_vertical_p1_mm = 90.0;
+        gt.paso_horizontal_p2_mm = 100.0;
+        union_draft_.grupos_tornillos.push_back(gt);
+    }
+    if (union_draft_.soldaduras.empty()) {
+        connections::CordonSoldaduraUnion s1{};
+        s1.id = 1;
+        s1.descripcion = "Soldadura en ángulo ala-chapa frontal";
+        s1.garganta_efectiva_a_mm = 7.0;
+        s1.longitud_efectiva_mm = 200.0;
+        union_draft_.soldaduras.push_back(s1);
+    }
+}
+
+void DialogoEditorUnionMetalica::load_from_connections(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::vector<connections::UnionEstructural3d>& connections,
+    std::uint32_t nudo_o_union_id) {
+    if (connections.empty()) {
+        connections = connections::ConnectionsEngine::detectar_y_generar_uniones_obra(obra, solver_results);
+    }
+    union_idx_ = 0;
+    if (nudo_o_union_id != 0) {
+        for (std::size_t i = 0; i < connections.size(); ++i) {
+            if (connections[i].id == nudo_o_union_id || connections[i].nudo_id == nudo_o_union_id) {
+                union_idx_ = i;
+                break;
+            }
+        }
+    }
+    if (!connections.empty()) {
+        union_draft_ = connections[union_idx_];
+    } else {
+        union_draft_ = connections::UnionEstructural3d{};
+        union_draft_.id = 1;
+        union_draft_.referencia = "U1";
+        union_draft_.nudo_id = obra.estructura().nudos.empty() ? 1 : obra.estructura().nudos.front().id;
+    }
+    ensure_subelements_initialized();
+    comprobar_en_vivo(obra, solver_results);
+}
+
+void DialogoEditorUnionMetalica::select_union_index(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    const std::vector<connections::UnionEstructural3d>& connections,
+    std::size_t idx) {
+    if (connections.empty()) return;
+    union_idx_ = std::min(idx, connections.size() - 1);
+    union_draft_ = connections[union_idx_];
+    ensure_subelements_initialized();
+    comprobar_en_vivo(obra, solver_results);
+}
+
+void DialogoEditorUnionMetalica::set_es_atornillada(bool atornillada) noexcept {
+    union_draft_.es_atornillada = atornillada;
+    if (union_draft_.tipologia == connections::TipologiaUnionEstructural::PilarVigaDintelSoldada && atornillada) {
+        union_draft_.tipologia = connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada;
+    } else if (union_draft_.tipologia == connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada && !atornillada) {
+        union_draft_.tipologia = connections::TipologiaUnionEstructural::PilarVigaDintelSoldada;
+    } else if (union_draft_.tipologia == connections::TipologiaUnionEstructural::CumbreraNaveSoldada && atornillada) {
+        union_draft_.tipologia = connections::TipologiaUnionEstructural::CumbreraNaveChapaFrontalAtornillada;
+    } else if (union_draft_.tipologia == connections::TipologiaUnionEstructural::CumbreraNaveChapaFrontalAtornillada && !atornillada) {
+        union_draft_.tipologia = connections::TipologiaUnionEstructural::CumbreraNaveSoldada;
+    }
+}
+
+void DialogoEditorUnionMetalica::set_chapa_frontal_mm(
+    double ancho_mm, double alto_mm, double espesor_mm) noexcept {
+    ensure_subelements_initialized();
+    auto& ch = union_draft_.chapas_y_rigidizadores.front();
+    if (ancho_mm >= 80.0) ch.ancho_mm = ancho_mm;
+    if (alto_mm >= 120.0) ch.alto_mm = alto_mm;
+    if (espesor_mm >= 6.0) ch.espesor_mm = espesor_mm;
+    ch.peso_kg = (ch.ancho_mm * ch.alto_mm * ch.espesor_mm * 1.0e-9) * 7850.0;
+}
+
+void DialogoEditorUnionMetalica::set_cartela_inferior(
+    bool activa, double longitud_mm, double canto_mm) noexcept {
+    union_draft_.lleva_cartela_inferior = activa;
+    if (activa) {
+        if (longitud_mm >= 100.0) union_draft_.longitud_cartela_mm = longitud_mm;
+        if (canto_mm >= 80.0) union_draft_.canto_cartela_mm = canto_mm;
+    } else {
+        union_draft_.longitud_cartela_mm = 0.0;
+        union_draft_.canto_cartela_mm = 0.0;
+    }
+}
+
+void DialogoEditorUnionMetalica::set_tornilleria(
+    std::string_view diametro_designacion,
+    connections::ClaseAceroTornillo clase,
+    std::uint32_t num_filas,
+    std::uint32_t num_columnas,
+    bool pretensados,
+    double paso_v_mm,
+    double paso_h_mm) noexcept {
+    ensure_subelements_initialized();
+    for (auto& gt : union_draft_.grupos_tornillos) {
+        if (!diametro_designacion.empty()) {
+            gt.diametro_designacion = std::string(diametro_designacion);
+        }
+        gt.clase = clase;
+        gt.num_filas = std::clamp<std::uint32_t>(num_filas, 1, 12);
+        gt.num_columnas = std::clamp<std::uint32_t>(num_columnas, 1, 6);
+        gt.pretensados = pretensados;
+        gt.serie = pretensados
+                       ? connections::SerieTornilleria::EN_14399_HV_Pretensable
+                       : connections::SerieTornilleria::ISO_4014_4017_Ordinario;
+        if (paso_v_mm >= 35.0) gt.paso_vertical_p1_mm = paso_v_mm;
+        if (paso_h_mm >= 40.0) gt.paso_horizontal_p2_mm = paso_h_mm;
+    }
+}
+
+void DialogoEditorUnionMetalica::set_garganta_soldadura_mm(double garganta_a_mm) noexcept {
+    ensure_subelements_initialized();
+    if (garganta_a_mm < 3.0) return;
+    for (auto& s : union_draft_.soldaduras) {
+        s.garganta_efectiva_a_mm = garganta_a_mm;
+        s.cateto_s_mm = garganta_a_mm * 1.41421356;
+    }
+}
+
+double DialogoEditorUnionMetalica::chapa_ancho_mm() const noexcept {
+    return union_draft_.chapas_y_rigidizadores.empty() ? 220.0 : union_draft_.chapas_y_rigidizadores.front().ancho_mm;
+}
+
+double DialogoEditorUnionMetalica::chapa_alto_mm() const noexcept {
+    return union_draft_.chapas_y_rigidizadores.empty() ? 420.0 : union_draft_.chapas_y_rigidizadores.front().alto_mm;
+}
+
+double DialogoEditorUnionMetalica::chapa_espesor_mm() const noexcept {
+    return union_draft_.chapas_y_rigidizadores.empty() ? 18.0 : union_draft_.chapas_y_rigidizadores.front().espesor_mm;
+}
+
+std::string DialogoEditorUnionMetalica::diametro_tornillo() const noexcept {
+    return union_draft_.grupos_tornillos.empty() ? "M20" : union_draft_.grupos_tornillos.front().diametro_designacion;
+}
+
+connections::ClaseAceroTornillo DialogoEditorUnionMetalica::clase_tornillo() const noexcept {
+    return union_draft_.grupos_tornillos.empty()
+               ? connections::ClaseAceroTornillo::Clase_8_8
+               : union_draft_.grupos_tornillos.front().clase;
+}
+
+std::uint32_t DialogoEditorUnionMetalica::filas_tornillos() const noexcept {
+    return union_draft_.grupos_tornillos.empty() ? 3 : union_draft_.grupos_tornillos.front().num_filas;
+}
+
+std::uint32_t DialogoEditorUnionMetalica::columnas_tornillos() const noexcept {
+    return union_draft_.grupos_tornillos.empty() ? 2 : union_draft_.grupos_tornillos.front().num_columnas;
+}
+
+bool DialogoEditorUnionMetalica::tornillos_pretensados() const noexcept {
+    return !union_draft_.grupos_tornillos.empty() && union_draft_.grupos_tornillos.front().pretensados;
+}
+
+double DialogoEditorUnionMetalica::garganta_soldadura_mm() const noexcept {
+    return union_draft_.soldaduras.empty() ? 6.0 : union_draft_.soldaduras.front().garganta_efectiva_a_mm;
+}
+
+const connections::AnalisisRigidezRotacionalUnion&
+DialogoEditorUnionMetalica::rigidez_rotacional_activa() const noexcept {
+    if (!union_draft_.rigideces_rotacionales.empty()) {
+        return union_draft_.rigideces_rotacionales.front();
+    }
+    return fallback_rigidez_;
+}
+
+bool DialogoEditorUnionMetalica::comprobar_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    ensure_subelements_initialized();
+    connections::ConnectionsEngine::comprobar_union_estructural(obra, union_draft_, solver_results);
+    sync_diagnostico();
+    return union_draft_.cumple_global;
+}
+
+bool DialogoEditorUnionMetalica::dimensionar_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    ensure_subelements_initialized();
+    const bool prev_lock = union_draft_.bloqueada;
+    union_draft_.bloqueada = false;
+    connections::ConnectionsEngine::dimensionar_union_estructural(obra, union_draft_, solver_results);
+    union_draft_.bloqueada = prev_lock;
+    sync_diagnostico();
+    return union_draft_.cumple_global;
+}
+
+bool DialogoEditorUnionMetalica::apply_to_connections(
+    model::Obra& obra,
+    std::vector<connections::UnionEstructural3d>& connections,
+    bool aplicar_rigidez_rotacional_a_obra) const {
+    bool updated = false;
+    for (auto& u : connections) {
+        if (u.id == union_draft_.id || u.nudo_id == union_draft_.nudo_id) {
+            u = union_draft_;
+            updated = true;
+            break;
+        }
+    }
+    if (!updated) {
+        connections.push_back(union_draft_);
+    }
+    if (aplicar_rigidez_rotacional_a_obra) {
+        std::vector<connections::UnionEstructural3d> single{union_draft_};
+        connections::ConnectionsEngine::aplicar_rigideces_rotacionales_propuestas_a_obra(obra, single);
+    }
+    return true;
+}
+
+void DialogoEditorUnionMetalica::sync_diagnostico() {
+    const auto& rig = rigidez_rotacional_activa();
+    const char* cls_str = (rig.clasificacion == connections::ClasificacionRigidezUnion::Rigida)
+                              ? "Rígida"
+                              : ((rig.clasificacion == connections::ClasificacionRigidezUnion::Semirrigida)
+                                     ? "Semirrígida"
+                                     : "Articulada");
+    const char* clase_t = (clase_tornillo() == connections::ClaseAceroTornillo::Clase_10_9) ? "10.9" : "8.8";
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1);
+    oss << "Unión " << union_draft_.referencia << " (Nudo N" << union_draft_.nudo_id << ", "
+        << (union_draft_.es_atornillada ? "Atornillada" : "Soldada") << ") | "
+        << "Chapa " << static_cast<int>(chapa_ancho_mm()) << "x" << static_cast<int>(chapa_alto_mm())
+        << "x" << static_cast<int>(chapa_espesor_mm()) << " mm | ";
+    if (union_draft_.es_atornillada) {
+        oss << filas_tornillos() << "x" << columnas_tornillos() << " " << diametro_tornillo()
+            << " (" << clase_t << (tornillos_pretensados() ? " HV" : "") << ") | ";
+    }
+    oss << "Sold. a=" << garganta_soldadura_mm() << " mm | "
+        << "Sj,ini=" << static_cast<int>(rig.rigidez_inicial_sj_ini_knm_rad)
+        << " / Sj=" << static_cast<int>(rig.rigidez_secante_propuesta_sj_knm_rad)
+        << " kN·m/rad (" << cls_str << ", Mj,Rd=" << rig.momento_resistente_mj_rd_knm << " kN·m) | "
+        << "Aprov: " << union_draft_.aprovechamiento_max_pct << "% ["
+        << (union_draft_.cumple_global ? "CUMPLE" : "NO CUMPLE") << "]";
+    diagnostico_en_vivo_ = oss.str();
+}
+
+// ============================================================================
+// FASE 15 (A-041 / P-16.2 / T-026): Implementación de DialogoGestionArchivosEd3
+// ============================================================================
+
+void DialogoGestionArchivosEd3::sync_from_obra_and_welcome(
+    const model::Obra& obra,
+    const WelcomeScreenModel& welcome) {
+    const auto& dg = obra.datos_generales();
+    if (!dg.clave.empty()) {
+        std::filesystem::path p = std::filesystem::path(dg.ruta_directorio) / dg.clave;
+        if (p.extension() != ".ed3" && p.extension() != ".ED3") {
+            p.replace_extension(".ed3");
+        }
+        ruta_fichero_ed3_ = p.string();
+    } else if (!welcome.ultimos_ficheros().empty()) {
+        ruta_fichero_ed3_ = welcome.ultimos_ficheros().front().display_path;
+    } else {
+        ruta_fichero_ed3_ = "Obra1.ed3";
+    }
+    descripcion_obra_ = dg.descripcion;
+    selected_recent_idx_ = 0;
+}
+
+void DialogoGestionArchivosEd3::set_ruta_fichero_ed3(std::string path) {
+    ruta_fichero_ed3_ = core::StringUtils::trim(path);
+    if (!ruta_fichero_ed3_.empty()) {
+        std::filesystem::path p(ruta_fichero_ed3_);
+        if (p.extension().empty()) {
+            p.replace_extension(".ed3");
+            ruta_fichero_ed3_ = p.string();
+        }
+    }
+}
+
+void DialogoGestionArchivosEd3::set_selected_recent_index(
+    const WelcomeScreenModel& welcome, std::size_t idx) {
+    const auto& rec = welcome.ultimos_ficheros();
+    if (idx < rec.size()) {
+        selected_recent_idx_ = idx;
+        ruta_fichero_ed3_ = rec[idx].display_path;
+        if (!rec[idx].description.empty()) {
+            descripcion_obra_ = rec[idx].description;
+        }
+    }
+}
+
+bool DialogoGestionArchivosEd3::save_project_to_disk(
+    model::Obra& obra, WelcomeScreenModel& welcome) {
+    if (ruta_fichero_ed3_.empty()) {
+        ultimo_mensaje_estado_ = "Error: Especifique una ruta de fichero .ed3 válida.";
+        return false;
+    }
+    std::filesystem::path p(ruta_fichero_ed3_);
+    if (p.extension().empty()) {
+        p.replace_extension(".ed3");
+        ruta_fichero_ed3_ = p.string();
+    }
+    std::error_code ec;
+    if (p.has_parent_path()) {
+        std::filesystem::create_directories(p.parent_path(), ec);
+        obra.datos_generales_mut().ruta_directorio = p.parent_path().string();
+    }
+    obra.datos_generales_mut().clave = p.stem().string();
+    if (!descripcion_obra_.empty()) {
+        obra.datos_generales_mut().descripcion = descripcion_obra_;
+    }
+    if (!obra.save_ed3(p)) {
+        ultimo_mensaje_estado_ = "Error: No se pudo guardar la obra en " + p.string();
+        return false;
+    }
+    welcome.add_recent_file(p.string(), obra.datos_generales().descripcion);
+    ultimo_mensaje_estado_ = "Obra guardada correctamente en: " + p.string();
+    return true;
+}
+
+bool DialogoGestionArchivosEd3::load_project_from_disk(
+    model::Obra& obra, WelcomeScreenModel& welcome) {
+    if (ruta_fichero_ed3_.empty()) {
+        ultimo_mensaje_estado_ = "Error: Especifique un fichero .ed3 a abrir.";
+        return false;
+    }
+    const std::filesystem::path p(ruta_fichero_ed3_);
+    if (!obra.load_ed3(p)) {
+        ultimo_mensaje_estado_ = "Error: No se pudo abrir el fichero .ed3: " + p.string();
+        return false;
+    }
+    obra.set_abierta(true);
+    if (p.has_parent_path()) {
+        obra.datos_generales_mut().ruta_directorio = p.parent_path().string();
+    }
+    if (!p.stem().empty()) {
+        obra.datos_generales_mut().clave = p.stem().string();
+    }
+    descripcion_obra_ = obra.datos_generales().descripcion;
+    welcome.add_recent_file(p.string(), obra.datos_generales().descripcion);
+    ultimo_mensaje_estado_ = "Obra abierta correctamente: " + p.string();
+    return true;
+}
+
 } // namespace cypeclon::gui
 
 

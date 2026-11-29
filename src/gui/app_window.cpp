@@ -197,7 +197,8 @@ bool AppWindow::confirm_dialogo_datos_generales() {
     dlg_datos_generales_.set_submodal_activo(SubmodalDatosGenerales::Ninguno);
     dlg_datos_generales_.apply_to_obra(obra_);
     obra_.set_abierta(true);
-    welcome_.add_recent_file(dlg_nueva_obra_.full_ed3_path().string(), obra_.datos_generales().descripcion);
+    active_ed3_path_ = dlg_nueva_obra_.full_ed3_path();
+    welcome_.add_recent_file(active_ed3_path_.string(), obra_.datos_generales().descripcion);
     active_modal_ = ActiveModalDialog::None;
     sync_status_bar();
     return true;
@@ -249,6 +250,19 @@ bool AppWindow::execute_command(std::string_view command_id) {
     if (command_id == "Archivo_Nuevo" || command_id == "archivo_nuevo") {
         begin_nueva_obra_flow();
         return true;
+    }
+    if (command_id == "Archivo_GestionArchivos" || command_id == "archivo_abrir" ||
+        command_id == "Archivo_Abrir") {
+        return open_gestion_archivos_ed3_dialog();
+    }
+    if (command_id == "Archivo_Guardar" || command_id == "archivo_guardar") {
+        return save_active_obra_ed3();
+    }
+    if (command_id == "Archivo_GuardarComo" || command_id == "archivo_guardar_como") {
+        if (!active_ed3_path_.empty()) {
+            return save_active_obra_ed3_as(active_ed3_path_);
+        }
+        return open_gestion_archivos_ed3_dialog();
     }
     if (command_id == "Archivo_Cerrar") {
         close_active_obra();
@@ -302,9 +316,21 @@ bool AppWindow::execute_command(std::string_view command_id) {
     if (command_id == "Archivo_ImportarIFC" || command_id == "Obra_ImportarIFC") {
         return open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra::IntroduccionAutomaticaIFC);
     }
-    // Fase 14 (A-039): Comandos de apertura de diálogos modales de Consulta 3D, Edición de Zapatas/Placas y Exportación a Disco
+    // Fase 14 (A-039) & Fase 15 (A-041): Comandos de apertura de diálogos modales de Consulta 3D, Cursor Puntual de Barras, Edición de Zapatas/Placas y Exportación a Disco
     if (command_id == "Calculo_ConsultaResultados3D" || command_id == "Consulta_Resultados_3D") {
         return open_consulta_resultados_3d_dialog();
+    }
+    if (command_id == "mar3dbarra_esfuerzos_en_posicion" || command_id == "Calculo_CursorEsfuerzosBarra") {
+        if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+            last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+        }
+        cursor_lectura_barra_activo_ = true;
+        active_receptor_id_ = "mar3dbarra_esfuerzos_en_posicion";
+        if (!obra_.estructura().barras.empty()) {
+            const auto& b0 = obra_.estructura().barras.front();
+            query_bar_cursor_at_abscissa(b0.id, 0.5 * obra_.longitud_barra_m(b0.id));
+        }
+        return true;
     }
     if (command_id == "editar_zapata") {
         active_receptor_id_ = "editar_zapata";
@@ -584,48 +610,28 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
     if (command_id == "pilares_armaduras") {
-        if (last_solver_summary_.envolventes_barras.empty() && !obra_.estructura().barras.empty()) {
-            last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
-        }
-        std::size_t redim = 0;
-        for (auto& p : obra_.estructura_mut().pilares) {
-            if (!p.bloqueado_armado) {
-                const auto tramos_res = codes::ReinforcedConcreteEditorEngine::dimensionar_pilar_completo(
-                    obra_, p, last_solver_summary_);
-                redim += tramos_res.size();
-            }
-        }
-        status_bar_text_ = "Editor de armaduras de pilares H.A.: " + std::to_string(redim) + " tramos dimensionados.";
-        return true;
+        active_receptor_id_ = "pilares_armaduras";
+        return open_editor_pilar_hormigon_dialog(0, 0);
     }
     if (command_id == "pilares_bloquear" || command_id == "pilares_desbloquear") {
         const bool bloq = (command_id == "pilares_bloquear");
         for (auto& p : obra_.estructura_mut().pilares) {
             p.bloqueado_armado = bloq;
         }
+        dlg_editor_pilar_hormigon_.set_bloqueado_armado(bloq);
         status_bar_text_ = bloq ? "Armaduras de pilares bloqueadas." : "Armaduras de pilares desbloqueadas.";
         return true;
     }
     if (command_id == "pv_ed_editar_todos_portico") {
-        if (last_solver_summary_.envolventes_barras.empty() && !obra_.estructura().barras.empty()) {
-            last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
-        }
-        std::size_t redim = 0;
-        for (auto& port : obra_.estructura_mut().porticos_vigas) {
-            if (!port.bloqueado_armado) {
-                const auto vanos_res = codes::ReinforcedConcreteEditorEngine::dimensionar_portico_vigas(
-                    obra_, port, last_solver_summary_);
-                redim += vanos_res.size();
-            }
-        }
-        status_bar_text_ = "Editor de pórticos de vigas H.A.: " + std::to_string(redim) + " vanos dimensionados.";
-        return true;
+        active_receptor_id_ = "pv_ed_editar_todos_portico";
+        return open_editor_viga_hormigon_dialog(0, 0);
     }
     if (command_id == "pv_ed_bloquear" || command_id == "pv_ed_desbloquear") {
         const bool bloq = (command_id == "pv_ed_bloquear");
         for (auto& port : obra_.estructura_mut().porticos_vigas) {
             port.bloqueado_armado = bloq;
         }
+        dlg_editor_viga_hormigon_.set_bloqueado_armado(bloq);
         status_bar_text_ = bloq ? "Armaduras de pórticos de vigas bloqueadas."
                                 : "Armaduras de pórticos de vigas desbloqueadas.";
         return true;
@@ -672,8 +678,9 @@ bool AppWindow::execute_command(std::string_view command_id) {
         }
         last_bar_diagrams_ = cad::ResultsVisualizationEngine::generar_diagramas_esfuerzos_barras(
             obra_, last_solver_summary_, cad::ComponenteEsfuerzoBarra::Flector_My, true);
+        cursor_lectura_barra_activo_ = true;
         status_bar_text_ = "Diagramas 3D de esfuerzos y envolventes en barras generados (" +
-                           std::to_string(last_bar_diagrams_.size()) + " barras).";
+                           std::to_string(last_bar_diagrams_.size()) + " barras). Cursor puntual activo.";
         return true;
     }
     if (command_id == "Calculo_esfuerzos3D" || command_id == "PO_esfuerzos3D") {
@@ -689,10 +696,23 @@ bool AppWindow::execute_command(std::string_view command_id) {
             obra_, last_solver_summary_, last_design_summary_,
             last_deformed_scene_, last_bar_diagrams_, last_shell_isovalues_,
             last_support_reactions_, last_utilization_colors_);
+        cursor_lectura_barra_activo_ = true;
         active_modal_ = ActiveModalDialog::ConsultaResultados3d;
         status_bar_text_ = "Vista 3D de Isovalores y Deformada generada (" +
                            std::to_string(last_shell_isovalues_.triangulos.size()) + " triángulos, " +
                            std::to_string(last_shell_isovalues_.isolineas.size()) + " isolíneas).";
+        return true;
+    }
+    if (command_id == "mar3dbarra_esfuerzos_en_posicion" || command_id == "Calculo_CursorEsfuerzosBarra") {
+        if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+            last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+        }
+        cursor_lectura_barra_activo_ = true;
+        active_receptor_id_ = "mar3dbarra_esfuerzos_en_posicion";
+        if (!obra_.estructura().barras.empty()) {
+            const auto& b0 = obra_.estructura().barras.front();
+            query_bar_cursor_at_abscissa(b0.id, 0.5 * obra_.longitud_barra_m(b0.id));
+        }
         return true;
     }
 
@@ -743,6 +763,19 @@ bool AppWindow::execute_command(std::string_view command_id) {
         }
         if (last_connections_.empty() || command_id == "ued_generar" || command_id == "uaut_analizar" || command_id == "uniones_ed_calc") {
             last_connections_ = connections::ConnectionsEngine::detectar_y_generar_uniones_obra(obra_, last_solver_summary_);
+        }
+        if (command_id == "ued_editar" || command_id == "ued_nueva" || command_id == "uaut_consulta_uniones") {
+            active_receptor_id_ = std::string(command_id);
+            return open_editor_union_metalica_dialog(0);
+        }
+        if (command_id == "ued_bloquear" || command_id == "ued_desbloquear") {
+            const bool bloq = (command_id == "ued_bloquear");
+            for (auto& u : last_connections_) {
+                u.bloqueada = bloq;
+            }
+            dlg_editor_union_metalica_.set_bloqueada(bloq);
+            status_bar_text_ = bloq ? "Uniones bloqueadas." : "Uniones desbloqueadas.";
+            return true;
         }
         if (command_id == "ued_analisis_rigidez_rotacional" || command_id == "uaut_analisis_rigidez_rotacional") {
             const auto n_act = connections::ConnectionsEngine::aplicar_rigideces_rotacionales_propuestas_a_obra(obra_, last_connections_);
@@ -980,6 +1013,13 @@ cad::SnapResult AppWindow::update_viewport_cursor(int screen_x, int screen_y, in
     oss << " | Nudos: " << obra_.estructura().nudos.size()
         << " | Barras: " << obra_.estructura().barras.size();
     status_bar_text_ = oss.str();
+
+    // Fase 15 (A-041): Si el cursor de lectura puntual sobre barras está activo (o hay diagramas de esfuerzos),
+    // actualizar automáticamente la lectura `mar3dbarra_esfuerzos_en_posicion` sobre la barra bajo el cursor
+    if (cursor_lectura_barra_activo_ || !last_bar_diagrams_.empty() ||
+        active_receptor_id_ == "mar3dbarra_esfuerzos_en_posicion") {
+        update_bar_cursor_from_viewport(screen_x, screen_y, viewport_w, viewport_h);
+    }
     return drawing_state_.current_snap;
 }
 
@@ -1715,6 +1755,35 @@ bool AppWindow::apply_world_point_to_active_receptor(
         return open_edicion_cimentacion_dialog(ModoElementoCimentacionModal::Zapata, nid);
     }
 
+    // Fase 15 (A-040 / A-041): Selección en lienzo 3D de Pilares H.A., Vigas/Pórticos H.A., Uniones Metálicas y Cursor de Barras
+    if (tool == "pilares_armaduras") {
+        const std::uint32_t bid = find_barra_near(1.0);
+        return open_editor_pilar_hormigon_dialog(bid, 0);
+    }
+    if (tool == "pv_ed_editar_todos_portico") {
+        const std::uint32_t bid = find_barra_near(1.0);
+        return open_editor_viga_hormigon_dialog(bid, 0);
+    }
+    if (tool == "ued_editar" || tool == "ued_nueva" || tool == "uaut_consulta_uniones") {
+        const std::uint32_t nid = find_nudo_near(1.0);
+        return open_editor_union_metalica_dialog(nid);
+    }
+    if (tool == "mar3dbarra_esfuerzos_en_posicion" || tool == "Calculo_CursorEsfuerzosBarra") {
+        const std::uint32_t bid = find_barra_near(1.2);
+        if (bid != 0) {
+            const auto* b = obra_.find_barra(bid);
+            const auto* ni = b ? obra_.find_nudo(b->nudo_inicial_id) : nullptr;
+            const auto* nf = b ? obra_.find_nudo(b->nudo_final_id) : nullptr;
+            if (ni && nf) {
+                const core::Vec3d ab = nf->pos - ni->pos;
+                const double len = ab.norm();
+                const double t = (len > 1e-9) ? std::clamp((world_pt - ni->pos).dot(ab) / (len * len), 0.0, 1.0) : 0.5;
+                return query_bar_cursor_at_abscissa(bid, t * len).has_value();
+            }
+        }
+        return false;
+    }
+
     return false;
 }
 
@@ -2372,6 +2441,395 @@ bool AppWindow::confirm_exportacion_fichero_dialog() {
     return ok;
 }
 
+// -----------------------------------------------------------------------------
+// Fase 15 (A-040 / P-16.1 / T-025): Apertura y confirmación de Editores Modales
+// de Pilares H.A., Vigas/Pórticos H.A. y Uniones Metálicas
+// -----------------------------------------------------------------------------
+
+bool AppWindow::open_editor_pilar_hormigon_dialog(std::uint32_t pilar_o_barra_id, std::size_t tramo_idx) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_editor_pilar_hormigon_.load_from_obra(obra_, last_solver_summary_, pilar_o_barra_id, tramo_idx);
+    active_modal_ = ActiveModalDialog::EditorPilarHormigon;
+    status_bar_text_ = "Editor Avanzado de Pilares H.A.: " + dlg_editor_pilar_hormigon_.diagnostico_en_vivo();
+    return true;
+}
+
+bool AppWindow::confirm_editor_pilar_hormigon_dialog() {
+    if (active_modal_ != ActiveModalDialog::EditorPilarHormigon) {
+        return false;
+    }
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    const bool ok = dlg_editor_pilar_hormigon_.apply_to_obra(obra_, last_solver_summary_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Armado de pilar H.A. actualizado: " + dlg_editor_pilar_hormigon_.diagnostico_en_vivo();
+    return ok;
+}
+
+bool AppWindow::open_editor_viga_hormigon_dialog(std::uint32_t portico_o_barra_id, std::size_t vano_idx) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_editor_viga_hormigon_.load_from_obra(obra_, last_solver_summary_, portico_o_barra_id, vano_idx);
+    active_modal_ = ActiveModalDialog::EditorVigaPorticoHormigon;
+    status_bar_text_ = "Editor Avanzado de Pórticos/Vigas H.A.: " + dlg_editor_viga_hormigon_.diagnostico_en_vivo();
+    return true;
+}
+
+bool AppWindow::confirm_editor_viga_hormigon_dialog() {
+    if (active_modal_ != ActiveModalDialog::EditorVigaPorticoHormigon) {
+        return false;
+    }
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    const bool ok = dlg_editor_viga_hormigon_.apply_to_obra(obra_, last_solver_summary_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Armado de pórtico/viga H.A. actualizado: " + dlg_editor_viga_hormigon_.diagnostico_en_vivo();
+    return ok;
+}
+
+bool AppWindow::open_editor_union_metalica_dialog(std::uint32_t nudo_o_union_id) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_editor_union_metalica_.load_from_connections(obra_, last_solver_summary_, last_connections_, nudo_o_union_id);
+    active_modal_ = ActiveModalDialog::EditorUnionMetalica;
+    status_bar_text_ = "Editor de Uniones Soldadas y Atornilladas: " + dlg_editor_union_metalica_.diagnostico_en_vivo();
+    return true;
+}
+
+bool AppWindow::confirm_editor_union_metalica_dialog() {
+    if (active_modal_ != ActiveModalDialog::EditorUnionMetalica) {
+        return false;
+    }
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_editor_union_metalica_.comprobar_en_vivo(obra_, last_solver_summary_);
+    const bool ok = dlg_editor_union_metalica_.apply_to_connections(obra_, last_connections_, true);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Unión metálica guardada y rigidez Sj aplicada: " + dlg_editor_union_metalica_.diagnostico_en_vivo();
+    return ok;
+}
+
+// -----------------------------------------------------------------------------
+// Fase 15 (A-041 / P-16.2 / T-026): Gestión Interactiva de Proyectos `.ed3`,
+// Menú Contextual en Lienzo 3D y Cursor Puntual de Lectura sobre Barras
+// -----------------------------------------------------------------------------
+
+bool AppWindow::open_gestion_archivos_ed3_dialog() {
+    dlg_gestion_archivos_ed3_.sync_from_obra_and_welcome(obra_, welcome_);
+    if (!active_ed3_path_.empty()) {
+        dlg_gestion_archivos_ed3_.set_ruta_fichero_ed3(active_ed3_path_.string());
+    }
+    active_modal_ = ActiveModalDialog::GestionArchivosEd3;
+    status_bar_text_ = "Gestión de archivos de proyecto (.ed3): " + dlg_gestion_archivos_ed3_.ruta_fichero_ed3();
+    return true;
+}
+
+bool AppWindow::confirm_gestion_archivos_ed3_open() {
+    if (active_modal_ != ActiveModalDialog::GestionArchivosEd3) {
+        return false;
+    }
+    clear_calculated_results();
+    const bool ok = dlg_gestion_archivos_ed3_.load_project_from_disk(obra_, welcome_);
+    status_bar_text_ = dlg_gestion_archivos_ed3_.ultimo_mensaje_estado();
+    if (ok) {
+        active_ed3_path_ = dlg_gestion_archivos_ed3_.ruta_fichero_ed3();
+        active_modal_ = ActiveModalDialog::None;
+    }
+    return ok;
+}
+
+bool AppWindow::confirm_gestion_archivos_ed3_save() {
+    if (active_modal_ != ActiveModalDialog::GestionArchivosEd3) {
+        return false;
+    }
+    const bool ok = dlg_gestion_archivos_ed3_.save_project_to_disk(obra_, welcome_);
+    status_bar_text_ = dlg_gestion_archivos_ed3_.ultimo_mensaje_estado();
+    if (ok) {
+        active_ed3_path_ = dlg_gestion_archivos_ed3_.ruta_fichero_ed3();
+        active_modal_ = ActiveModalDialog::None;
+    }
+    return ok;
+}
+
+bool AppWindow::save_active_obra_ed3(const std::filesystem::path& target_path) {
+    std::filesystem::path p = target_path;
+    if (p.empty()) {
+        if (!active_ed3_path_.empty()) {
+            p = active_ed3_path_;
+        } else {
+            const std::string clave = obra_.datos_generales().clave.empty() ? "Obra1" : obra_.datos_generales().clave;
+            p = std::filesystem::path(clave + ".ed3");
+        }
+    }
+    return save_active_obra_ed3_as(p);
+}
+
+bool AppWindow::save_active_obra_ed3_as(const std::filesystem::path& target_path) {
+    if (target_path.empty()) {
+        return false;
+    }
+    dlg_gestion_archivos_ed3_.set_ruta_fichero_ed3(target_path.string());
+    dlg_gestion_archivos_ed3_.set_descripcion_obra(obra_.datos_generales().descripcion);
+    const bool ok = dlg_gestion_archivos_ed3_.save_project_to_disk(obra_, welcome_);
+    status_bar_text_ = dlg_gestion_archivos_ed3_.ultimo_mensaje_estado();
+    if (ok) {
+        active_ed3_path_ = dlg_gestion_archivos_ed3_.ruta_fichero_ed3();
+    }
+    return ok;
+}
+
+bool AppWindow::load_obra_ed3_from_path(const std::filesystem::path& source_path) {
+    if (source_path.empty()) {
+        return false;
+    }
+    clear_calculated_results();
+    dlg_gestion_archivos_ed3_.set_ruta_fichero_ed3(source_path.string());
+    const bool ok = dlg_gestion_archivos_ed3_.load_project_from_disk(obra_, welcome_);
+    status_bar_text_ = dlg_gestion_archivos_ed3_.ultimo_mensaje_estado();
+    if (ok) {
+        active_ed3_path_ = dlg_gestion_archivos_ed3_.ruta_fichero_ed3();
+    }
+    return ok;
+}
+
+bool AppWindow::open_viewport_context_menu(int screen_x, int screen_y, int viewport_w, int viewport_h) {
+    if (!obra_.abierta()) {
+        return false;
+    }
+    context_menu_3d_ = {};
+    context_menu_3d_.visible = true;
+    context_menu_3d_.screen_x = screen_x;
+    context_menu_3d_.screen_y = screen_y;
+
+    if (const auto* av = mdi_manager_.active_view()) {
+        const auto cat_filter = build_category_filter();
+        picker_.rebuild_index(obra_, cat_filter);
+        context_menu_3d_.target_entity = picker_.pick_entity(
+            obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 18.0, cat_filter);
+    }
+
+    if (context_menu_3d_.target_entity.has_value()) {
+        const auto& hit = *context_menu_3d_.target_entity;
+        if (hit.kind == cad::EntityKind::Barra) {
+            const std::string bid_s = std::to_string(hit.entity_id);
+            context_menu_3d_.items = {
+                {"Barra_Describir", "Describir perfil y material (Barra B" + bid_s + ")", true},
+                {"Barra_DescribirEnrase", "Describir disposición y ajuste (B" + bid_s + ")", true},
+                {"Barra_Pandeo", "Coeficientes de pandeo β (B" + bid_s + ")", true},
+                {"Barra_Flecha_Limite", "Flecha límite L/N (B" + bid_s + ")", true},
+                {"Carga_barra_nueva_carga", "Introducir carga sobre barra (B" + bid_s + ")", true},
+                {"mar3dbarra_esfuerzos_en_posicion", "Consultar esfuerzos en abscisa x (B" + bid_s + ")", true},
+                {"pilares_armaduras", "Editor Avanzado de Pilar H.A. (B" + bid_s + ")", true},
+                {"pv_ed_editar_todos_portico", "Editor Avanzado de Viga/Pórtico H.A. (B" + bid_s + ")", true},
+                {"Barra_Borrar", "Borrar barra B" + bid_s, true}
+            };
+        } else if (hit.kind == cad::EntityKind::Nudo) {
+            const std::string nid_s = std::to_string(hit.entity_id);
+            context_menu_3d_.items = {
+                {"Nudo_Describir_Vinc_Ext", "Vinculación exterior (Nudo N" + nid_s + ")", true},
+                {"Nudo_Describir_Vinc_Int", "Vinculación interior (Nudo N" + nid_s + ")", true},
+                {"Carga_nudo_nueva_carga", "Introducir carga puntual en nudo (N" + nid_s + ")", true},
+                {"ued_editar", "Editar unión metálica en nudo (N" + nid_s + ")", true},
+                {"Placas_Anclaje_editar", "Editar placa de anclaje en nudo (N" + nid_s + ")", true},
+                {"editar_zapata", "Editar zapata / encepado en nudo (N" + nid_s + ")", true},
+                {"Nudo_Borrar", "Borrar nudo N" + nid_s, true}
+            };
+        } else if (hit.kind == cad::EntityKind::Lamina) {
+            const std::string lid_s = std::to_string(hit.entity_id);
+            context_menu_3d_.items = {
+                {"nueva_carga_lamina", "Introducir carga sobre lámina L" + lid_s, true},
+                {"Calculo_esfuerzos3D", "Consultar isovalores MEF en láminas", true},
+                {"Lamina_Borrar", "Borrar lámina L" + lid_s, true}
+            };
+        } else if (hit.kind == cad::EntityKind::Panyo) {
+            const std::string pid_s = std::to_string(hit.entity_id);
+            context_menu_3d_.items = {
+                {"nueva_superficie_carga", "Introducir carga superficial en paño P" + pid_s, true},
+                {"Panyo_Borrar", "Borrar paño P" + pid_s, true}
+            };
+        }
+    }
+
+    if (context_menu_3d_.items.empty()) {
+        context_menu_3d_.items = {
+            {"Nudo_Nuevo", "Nuevo nudo...", true},
+            {"Barra_Nueva", "Nueva barra...", true},
+            {"Calculo_calcular", "Calcular estructura (F5)", true},
+            {"Calculo_esfuerzos3D", "Consulta de resultados 3D...", true},
+            {"pilares_armaduras", "Editor Avanzado de Pilares H.A...", true},
+            {"pv_ed_editar_todos_portico", "Editor Avanzado de Pórticos de Vigas H.A...", true},
+            {"ued_editar", "Editor de Uniones Soldadas y Atornilladas...", true},
+            {"Archivo_Guardar", "Guardar obra (.ed3)", true}
+        };
+    }
+    status_bar_text_ = "Menú contextual 3D abierto (" + std::to_string(context_menu_3d_.items.size()) + " opciones).";
+    return true;
+}
+
+bool AppWindow::execute_context_menu_item(std::size_t index) {
+    if (!context_menu_3d_.visible || index >= context_menu_3d_.items.size()) {
+        return false;
+    }
+    const std::string cmd = context_menu_3d_.items[index].command_id;
+    const auto target = context_menu_3d_.target_entity;
+    context_menu_3d_.visible = false;
+
+    if (target.has_value()) {
+        if (target->kind == cad::EntityKind::Barra) {
+            const std::uint32_t bid = target->entity_id;
+            if (cmd == "Barra_Describir" || cmd == "Barra_DescribirEnrase" ||
+                cmd == "Barra_Pandeo" || cmd == "Barra_Flecha_Limite" ||
+                cmd == "Carga_barra_nueva_carga") {
+                active_receptor_id_ = cmd;
+                return open_barra_dialog_for_active_receptor(bid);
+            }
+            if (cmd == "mar3dbarra_esfuerzos_en_posicion") {
+                cursor_lectura_barra_activo_ = true;
+                return query_bar_cursor_at_abscissa(bid, 0.5 * obra_.longitud_barra_m(bid)).has_value();
+            }
+            if (cmd == "pilares_armaduras") {
+                return open_editor_pilar_hormigon_dialog(bid, 0);
+            }
+            if (cmd == "pv_ed_editar_todos_portico") {
+                return open_editor_viga_hormigon_dialog(bid, 0);
+            }
+            if (cmd == "Barra_Borrar") {
+                return obra_.delete_barra(bid);
+            }
+        } else if (target->kind == cad::EntityKind::Nudo) {
+            const std::uint32_t nid = target->entity_id;
+            if (cmd == "Nudo_Describir_Vinc_Ext" || cmd == "Nudo_Describir_Vinc_Int" ||
+                cmd == "Carga_nudo_nueva_carga") {
+                active_receptor_id_ = cmd;
+                return open_nudo_dialog_for_active_receptor(nid);
+            }
+            if (cmd == "ued_editar") {
+                return open_editor_union_metalica_dialog(nid);
+            }
+            if (cmd == "Placas_Anclaje_editar") {
+                return open_edicion_placa_anclaje_dialog(nid);
+            }
+            if (cmd == "editar_zapata") {
+                return open_edicion_cimentacion_dialog(ModoElementoCimentacionModal::Zapata, nid);
+            }
+            if (cmd == "Nudo_Borrar") {
+                return obra_.delete_nudo(nid, true);
+            }
+        }
+    }
+    return execute_command(cmd);
+}
+
+std::optional<cad::LecturaCursorBarra3d> AppWindow::query_bar_cursor_at_abscissa(
+    std::uint32_t barra_id,
+    double abscisa_x_m) {
+    if (!obra_.find_barra(barra_id)) {
+        return std::nullopt;
+    }
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    const bool es_comb = (dlg_consulta_resultados_3d_.origen_caso() == cad::ModoOrigenDeformada::Combinacion);
+    const std::uint32_t caso_id = dlg_consulta_resultados_3d_.caso_o_combinacion_id();
+    const auto lectura = cad::ResultsVisualizationEngine::consultar_cursor_barra_en_abscisa(
+        obra_, last_solver_summary_, barra_id, abscisa_x_m, caso_id, es_comb);
+    last_bar_cursor_reading_ = lectura;
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2);
+    oss << "Barra B" << lectura.barra_id
+        << " | x = " << lectura.abscisa_x_m << " m (" << (lectura.x_rel * 100.0) << "%)"
+        << " | N = " << lectura.n_kn << " kN"
+        << ", Ty = " << lectura.ty_kn << " kN"
+        << ", Tz = " << lectura.tz_kn << " kN"
+        << ", Mt = " << lectura.mt_knm << " kN·m"
+        << ", My = " << lectura.my_knm << " kN·m"
+        << ", Mz = " << lectura.mz_knm << " kN·m"
+        << " | u = (" << lectura.desp_global_mm.x << ", "
+        << lectura.desp_global_mm.y << ", " << lectura.desp_global_mm.z << ") mm";
+    bar_cursor_tooltip_text_ = oss.str();
+    status_bar_text_ = bar_cursor_tooltip_text_;
+    return last_bar_cursor_reading_;
+}
+
+std::optional<cad::LecturaCursorBarra3d> AppWindow::update_bar_cursor_from_viewport(
+    int screen_x,
+    int screen_y,
+    int viewport_w,
+    int viewport_h) {
+    const auto* av = mdi_manager_.active_view();
+    if (!av || viewport_w <= 0 || viewport_h <= 0 || obra_.estructura().barras.empty()) {
+        return std::nullopt;
+    }
+
+    // Proyectar cada barra a pantalla y localizar el punto más cercano al cursor (screen_x, screen_y)
+    std::uint32_t best_bid = 0;
+    double best_px_dist = 28.0; // Radio máximo de captura en píxeles
+    double best_t = 0.5;
+    double best_len_m = 0.0;
+
+    for (const auto& b : obra_.estructura().barras) {
+        const auto* ni = obra_.find_nudo(b.nudo_inicial_id);
+        const auto* nf = obra_.find_nudo(b.nudo_final_id);
+        if (!ni || !nf) continue;
+
+        const core::Vec3d s0 = av->camera.world_to_screen(ni->pos, viewport_w, viewport_h);
+        const core::Vec3d s1 = av->camera.world_to_screen(nf->pos, viewport_w, viewport_h);
+        const double dx = s1.x - s0.x;
+        const double dy = s1.y - s0.y;
+        const double seg_len_sq = dx * dx + dy * dy;
+        double t = 0.5;
+        if (seg_len_sq > 1e-6) {
+            t = ((static_cast<double>(screen_x) - s0.x) * dx +
+                 (static_cast<double>(screen_y) - s0.y) * dy) / seg_len_sq;
+            t = std::clamp(t, 0.0, 1.0);
+        }
+        const double cx = s0.x + t * dx;
+        const double cy = s0.y + t * dy;
+        const double dist_px = std::hypot(static_cast<double>(screen_x) - cx,
+                                          static_cast<double>(screen_y) - cy);
+        if (dist_px <= best_px_dist) {
+            best_px_dist = dist_px;
+            best_bid = b.id;
+            best_t = t;
+            best_len_m = (nf->pos - ni->pos).norm();
+        }
+    }
+
+    if (best_bid == 0) {
+        // Fallback por distancia 3D al punto capturado del cursor
+        const core::Vec3d& wpt = drawing_state_.current_cursor_world;
+        double best_d3 = 1.25;
+        for (const auto& b : obra_.estructura().barras) {
+            const auto* ni = obra_.find_nudo(b.nudo_inicial_id);
+            const auto* nf = obra_.find_nudo(b.nudo_final_id);
+            if (!ni || !nf) continue;
+            const core::Vec3d ab = nf->pos - ni->pos;
+            const double lsq = ab.norm_sq();
+            const double t = (lsq > 1e-12) ? std::clamp((wpt - ni->pos).dot(ab) / lsq, 0.0, 1.0) : 0.5;
+            const double d = (wpt - (ni->pos + ab * t)).norm();
+            if (d <= best_d3) {
+                best_d3 = d;
+                best_bid = b.id;
+                best_t = t;
+                best_len_m = std::sqrt(lsq);
+            }
+        }
+    }
+
+    if (best_bid == 0) {
+        return last_bar_cursor_reading_;
+    }
+    return query_bar_cursor_at_abscissa(best_bid, best_t * best_len_m);
+}
+
 std::string AppWindow::window_title() const {
     if (!obra_.abierta()) {
         return "CYPE 3D v2027.a (CypeClon C++20)";
@@ -2656,7 +3114,44 @@ enum class GuiEditField {
     PlacaSoldAlasMm,
     PlacaSoldAlmaMm,
     ExportRutaFichero,
-    ExportEscalaPlano
+    ExportEscalaPlano,
+    // Fase 15 (A-040 / A-041): Campos numéricos de Editores de Pilares H.A., Vigas H.A., Uniones Metálicas y Gestión `.ed3`
+    PilarAnchoXM,
+    PilarAnchoYM,
+    PilarNumEsquinas,
+    PilarDiamEsquinaMm,
+    PilarNumCaraX,
+    PilarDiamCaraXMm,
+    PilarNumCaraY,
+    PilarDiamCaraYMm,
+    PilarDiamEstriboMm,
+    PilarSepCentralCm,
+    PilarSepCriticaCm,
+    VigaAnchoBM,
+    VigaCantoHM,
+    VigaNumMontajeSup,
+    VigaDiamMontajeSupMm,
+    VigaNumMontajeInf,
+    VigaDiamMontajeInfMm,
+    VigaNumRefSupIzq,
+    VigaDiamRefSupIzqMm,
+    VigaNumRefSupDer,
+    VigaDiamRefSupDerMm,
+    VigaNumRefInfVano,
+    VigaDiamRefInfVanoMm,
+    VigaNumPielCara,
+    VigaDiamPielMm,
+    VigaDiamEstriboMm,
+    VigaSepExtremosCm,
+    VigaSepCentralCm,
+    UnionChapaAnchoMm,
+    UnionChapaAltoMm,
+    UnionChapaEspesorMm,
+    UnionFilasTornillos,
+    UnionColsTornillos,
+    UnionGargantaSoldMm,
+    Ed3RutaFichero,
+    Ed3DescripcionObra
 };
 
 enum class GuiDropdownId {
@@ -2704,7 +3199,9 @@ enum class GuiDropdownId {
     GenPortAsperezaViento,
     // Fase 14 (A-039 / P-15.5 / T-024): Desplegables de Consulta 3D y Exportación a Disco
     Res3dMagnitudLamina,
-    ExportFormatoFichero
+    ExportFormatoFichero,
+    // Fase 15 (A-040): Desplegable de diámetro de tornillos en Editor de Uniones
+    UnionDiametroTornillo
 };
 
 struct ClickableRegion {
@@ -3386,6 +3883,32 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         }
         glLineWidth(1.0f);
     }
+
+    // 9.4 Fase 15 (A-041): Marcador 3D del Cursor Puntual de Lectura sobre Barras (`mar3dbarra_esfuerzos_en_posicion`)
+    if (ctx->app->last_bar_cursor_reading().has_value()) {
+        const auto& cur = *ctx->app->last_bar_cursor_reading();
+        const double px_scale = av->camera.world_units_per_pixel(width, height);
+        const double r = std::max(0.18, px_scale * 10.0);
+        const core::Vec3d right_v = av->camera.right_dir() * r;
+        const core::Vec3d up_v = av->camera.up_dir() * r;
+        const core::Vec3d& p = cur.coordenada_3d_m;
+
+        glLineWidth(2.6f);
+        glColor3f(1.0f, 0.18f, 0.55f);
+        glBegin(GL_LINE_LOOP);
+        glVertex3d(p.x - right_v.x, p.y - right_v.y, p.z - right_v.z);
+        glVertex3d(p.x - up_v.x,    p.y - up_v.y,    p.z - up_v.z);
+        glVertex3d(p.x + right_v.x, p.y + right_v.y, p.z + right_v.z);
+        glVertex3d(p.x + up_v.x,    p.y + up_v.y,    p.z + up_v.z);
+        glEnd();
+        glPointSize(9.0f);
+        glBegin(GL_POINTS);
+        glColor3f(1.0f, 0.90f, 0.10f);
+        glVertex3d(p.x, p.y, p.z);
+        glEnd();
+        glPointSize(1.0f);
+        glLineWidth(1.0f);
+    }
     glEnable(GL_DEPTH_TEST);
 
     SwapBuffers(ctx->gl_hdc);
@@ -3533,11 +4056,20 @@ LRESULT CALLBACK CypeAreaDibujoWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             const int my = static_cast<short>(HIWORD(lparam));
             ctx->last_mouse_x = mx;
             ctx->last_mouse_y = my;
-            if (ctx && ctx->app && !ctx->app->active_receptor_id().empty()) {
-                // En herramientas poligonales o encadenamiento continuo de barras, clic derecho cierra polígono o corta cadena
-                ctx->app->handle_viewport_right_click();
-                RefreshAllWindows(ctx);
-                return 0;
+            if (ctx && ctx->app) {
+                if (!ctx->app->active_receptor_id().empty()) {
+                    // En herramientas poligonales o encadenamiento continuo de barras, clic derecho cierra polígono o corta cadena
+                    ctx->app->handle_viewport_right_click();
+                    RefreshAllWindows(ctx);
+                    return 0;
+                }
+                if ((wparam & MK_SHIFT) == 0) {
+                    RECT rc{};
+                    GetClientRect(hwnd, &rc);
+                    ctx->app->open_viewport_context_menu(mx, my, rc.right - rc.left, rc.bottom - rc.top);
+                    RefreshAllWindows(ctx);
+                    return 0;
+                }
             }
             SetCapture(hwnd);
             ctx->dragging_pan = true;
@@ -3655,19 +4187,20 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
 
     struct QuickBtn { const char* id; const char* label; int w; };
     const QuickBtn qbtns[] = {
-        {"Archivo_Nuevo",               "Nuevo...",          68},
-        {"QAT_Welcome",                 "Bienvenida",        80},
-        {"QAT_DemoNave",                "Demo Nave 3D",      94},
-        {"Obra_GeneradorPorticos",      "Gen. Pórticos",     96},
-        {"Obra_DatosGenerales",         "Datos Generales",  108},
-        {"Acciones_EstadosLimite",      "Estados Límite",   100},
-        {"Calculo_calcular",            "Calcular (F5)",     92},
-        {"Calculo_comprueba_elementos", "Comprobar ELU",     98},
-        {"Ayuda_MemoriaCalculo",        "Listados / HTML",  104},
-        {"Archivo_Planos",              "Planos DXF",        82},
-        {"exportar_bim",                "Exportar IFC4",     94},
-        {"Exportacion_A_Tekla",         "Exportar Tekla",    98},
-        {"QAT_ToggleTheme",             ctx->app->is_dark_mode() ? "Tema: Oscuro" : "Tema: Claro", 92}
+        {"Archivo_Nuevo",               "Nuevo...",          62},
+        {"Archivo_GestionArchivos",     "Archivos .ed3",     86},
+        {"BTN_FILE_SAVE_ED3",           "Guardar .ed3",      84},
+        {"QAT_Welcome",                 "Bienvenida",        76},
+        {"QAT_DemoNave",                "Demo Nave 3D",      90},
+        {"Obra_GeneradorPorticos",      "Gen. Pórticos",     90},
+        {"Obra_DatosGenerales",         "Datos Gen.",        80},
+        {"Calculo_calcular",            "Calcular (F5)",     88},
+        {"pilares_armaduras",           "Pilares H.A.",      82},
+        {"pv_ed_editar_todos_portico",  "Vigas H.A.",        78},
+        {"ued_editar",                  "Uniones 3D",        80},
+        {"mar3dbarra_esfuerzos_en_posicion", "Cursor Esf.",  80},
+        {"Archivo_ExportarFichero",     "Exportar...",       78},
+        {"QAT_ToggleTheme",             ctx->app->is_dark_mode() ? "Tema: Oscuro" : "Tema: Claro", 88}
     };
     int qx = std::max(400, win_w - 1240);
     for (const auto& qb : qbtns) {
@@ -4114,10 +4647,27 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         // Cabecera del marco MDI sobre el viewport OpenGL
         FillRectColor(hdc, {lay.cype_mdi_frame.x, lay.cype_mdi_frame.y, lay.cype_mdi_frame.width, 20}, pal.panel_dock_barra_titulo);
         const std::string mdi_caption = (ctx->app->active_solapa() == model::SolapaActiva::Estructura)
-            ? "Vista 3D Interactiva — Estructura [METAL3D_ESTRUCTURA] (Arrastrar: Orbitar | Botón Der./Shift: Encuadrar | Rueda: Zoom | Clic: Seleccionar)"
+            ? "Vista 3D Interactiva — Estructura [METAL3D_ESTRUCTURA] (Arrastrar: Orbitar | Clic Der.: Menú Contextual | Rueda: Zoom | Clic: Seleccionar)"
             : "Vista 3D Interactiva — Cimentación [ID_CIMENTACION] (Zapatas H.A., Vigas de Atado y Armaduras 3D)";
         DrawTextUtf8(hdc, {lay.cype_mdi_frame.x + 8, lay.cype_mdi_frame.y, lay.cype_mdi_frame.width - 16, 20},
                      mdi_caption, pal.panel_texto_primario, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        // Fase 15 (A-041): Banda flotante / tooltip de Lectura Puntual de Esfuerzos y Desplazamientos sobre Barras (`mar3dbarra_esfuerzos_en_posicion`)
+        if (ctx->app->last_bar_cursor_reading().has_value() &&
+            !ctx->app->bar_cursor_tooltip_text().empty() &&
+            (ctx->app->cursor_lectura_barra_activo() || !ctx->app->last_bar_diagrams().empty())) {
+            RectPx tip_rc{
+                lay.cype_mdi_frame.x + 30,
+                lay.cype_mdi_frame.y + 1,
+                std::min(920, lay.cype_mdi_frame.width - 36),
+                18
+            };
+            FillRectColor(hdc, tip_rc, {15, 23, 42});
+            DrawBorderRect(hdc, tip_rc, {56, 189, 248});
+            DrawTextUtf8(hdc, {tip_rc.x + 8, tip_rc.y, tip_rc.width - 16, tip_rc.height},
+                         "Cursor Barra 3D [mar3dbarra]: " + ctx->app->bar_cursor_tooltip_text(),
+                         {224, 242, 254}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        }
     }
 
     // 8. Diálogos Modales Interactivos de CYPE 3D
@@ -6229,6 +6779,649 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
 
         draw_cype_button({mx + mw - 216, my + mh - 36, 108, 24}, "Exportar", "EXP_CONFIRM_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24},  "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::EditorPilarHormigon) {
+        // ====================================================================
+        // Fase 15 (A-040): Diálogo Modal Interactivo del Editor Avanzado de Pilares H.A.
+        // (`pilares_armaduras` — Diagrama N-My-Mz / Contorno de Bresler + Edición de Armaduras)
+        // ====================================================================
+        auto& dlg = ctx->app->dlg_editor_pilar_hormigon();
+        const auto& tr = dlg.tramo_activo();
+        const auto& arm = dlg.armado_activo();
+        const auto& res = dlg.resumen_tramo();
+        const int mw = DialogoEditorPilarHormigon::kWidthPx;
+        const int mh = std::min(DialogoEditorPilarHormigon::kHeightPx, win_h - 36);
+        const int mx = std::max(20, (win_w - mw) / 2);
+        const int my = std::max(20, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Editor Avanzado de Pilares de Hormigón Armado — " +
+                                 dlg.pilar_draft().referencia + " (pilares.dll / visesfpil.dll / comphorm.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        const int left_x = mx + 12;
+        const int left_w = 450;
+        const int right_x = mx + 472;
+        const int right_w = mw - 484;
+
+        // 1. Selección de Pilar/Tramo, Geometría y Bloqueo de Armadura
+        RectPx grp_geo{left_x, my + 36, left_w, 128};
+        draw_cype_group_box(grp_geo, "1. Selección de Pilar / Tramo, Dimensiones y Bloqueo");
+
+        draw_cype_button({left_x + 12,  grp_geo.y + 24, 90, 22}, "< Pilar Ant.", "PIL_PREV");
+        draw_cype_button({left_x + 108, grp_geo.y + 24, 90, 22}, "Pilar Sig. >", "PIL_NEXT");
+        draw_cype_checkbox({left_x + 212, grp_geo.y + 24, 226, 22}, dlg.bloqueado_armado(),
+                           "Bloquear armadura del pilar", "PIL_TOGGLE_LOCK");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 58, 120, 22}, "Ancho bx (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 135, grp_geo.y + 57, 74, 22}, GuiEditField::PilarAnchoXM,
+                           FormatDoubleCompact(tr.ancho_x_m, 2), "EDIT_PIL_BX");
+        DrawTextUtf8(hdc, {left_x + 225, grp_geo.y + 58, 120, 22}, "Ancho by (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 348, grp_geo.y + 57, 74, 22}, GuiEditField::PilarAnchoYM,
+                           FormatDoubleCompact(tr.ancho_y_m, 2), "EDIT_PIL_BY");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_geo.y + 92, left_w - 24, 20},
+                     "Cota tramo: " + FormatDoubleCompact(tr.cota_inf_m, 2) + " -> " +
+                     FormatDoubleCompact(tr.cota_sup_m, 2) + " m | Hormigón: " + tr.hormigon +
+                     " | Acero: " + tr.acero_barras,
+                     {60, 68, 82}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        // 2. Armadura Longitudinal (Esquinas y Caras X, Y)
+        RectPx grp_long{left_x, my + 172, left_w, 138};
+        draw_cype_group_box(grp_long, "2. Armadura Longitudinal (Esquinas y Caras X / Y)");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_long.y + 28, 130, 22}, "Barras esquinas (Nº):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 150, grp_long.y + 27, 62, 22}, GuiEditField::PilarNumEsquinas,
+                           std::to_string(arm.num_barras_esquina), "EDIT_PIL_NESQ");
+        DrawTextUtf8(hdc, {left_x + 230, grp_long.y + 28, 125, 22}, "Diámetro Ø (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 360, grp_long.y + 27, 62, 22}, GuiEditField::PilarDiamEsquinaMm,
+                           std::to_string(arm.diametro_esquina_mm), "EDIT_PIL_DESQ");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_long.y + 62, 130, 22}, "Caras X (Nº/cara):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 150, grp_long.y + 61, 62, 22}, GuiEditField::PilarNumCaraX,
+                           std::to_string(arm.num_barras_cara_x), "EDIT_PIL_NCX");
+        DrawTextUtf8(hdc, {left_x + 230, grp_long.y + 62, 125, 22}, "Diámetro ØX (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 360, grp_long.y + 61, 62, 22}, GuiEditField::PilarDiamCaraXMm,
+                           std::to_string(arm.diametro_cara_x_mm), "EDIT_PIL_DCX");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_long.y + 96, 130, 22}, "Caras Y (Nº/cara):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 150, grp_long.y + 95, 62, 22}, GuiEditField::PilarNumCaraY,
+                           std::to_string(arm.num_barras_cara_y), "EDIT_PIL_NCY");
+        DrawTextUtf8(hdc, {left_x + 230, grp_long.y + 96, 125, 22}, "Diámetro ØY (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 360, grp_long.y + 95, 62, 22}, GuiEditField::PilarDiamCaraYMm,
+                           std::to_string(arm.diametro_cara_y_mm), "EDIT_PIL_DCY");
+
+        // 3. Armadura Transversal (Estribos) y Botones de Recálculo en Vivo
+        RectPx grp_est{left_x, my + 318, left_w, 126};
+        draw_cype_group_box(grp_est, "3. Armadura Transversal (Estribos) y Recálculo en Vivo");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_est.y + 28, 120, 22}, "Ø Estribo (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 132, grp_est.y + 27, 56, 22}, GuiEditField::PilarDiamEstriboMm,
+                           std::to_string(arm.diametro_estribo_mm), "EDIT_PIL_DEST");
+        DrawTextUtf8(hdc, {left_x + 200, grp_est.y + 28, 140, 22}, "Sep. central (cm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 344, grp_est.y + 27, 68, 22}, GuiEditField::PilarSepCentralCm,
+                           FormatDoubleCompact(arm.separacion_zona_central_cm, 1), "EDIT_PIL_SEPC");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_est.y + 62, 165, 22}, "Sep. zona crítica (cm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 180, grp_est.y + 61, 64, 22}, GuiEditField::PilarSepCriticaCm,
+                           FormatDoubleCompact(arm.separacion_zona_critica_cm, 1), "EDIT_PIL_SEPCRIT");
+        draw_cype_button({left_x + 258, grp_est.y + 60, 88, 24}, "Comprobar",   "PIL_BTN_CHECK_LIVE");
+        draw_cype_button({left_x + 352, grp_est.y + 60, 88, 24}, "Rearmar",     "PIL_BTN_DESIGN_LIVE", true);
+
+        DrawTextUtf8(hdc, {left_x + 12, my + 452, left_w, 86},
+                     dlg.diagnostico_en_vivo(),
+                     res.cumple_tramo ? RgbColor{15, 118, 60} : RgbColor{195, 28, 28},
+                     DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_bold);
+
+        // 4. Panel Gráfico Derecho: Diagrama de Interacción N - My y Contorno de Bresler (My - Mz)
+        RectPx grp_plot{right_x, my + 36, right_w, mh - 84};
+        draw_cype_group_box(grp_plot, "Diagrama de Interacción N-My-Mz y Contorno de Bresler");
+
+        // 4.1 Gráfica Superior: Curva de Interacción N - My
+        RectPx plot_nm{right_x + 10, my + 60, right_w - 20, 225};
+        FillRectColor(hdc, plot_nm, {15, 23, 42});
+        DrawBorderRect(hdc, plot_nm, {100, 116, 139});
+        DrawTextUtf8(hdc, {plot_nm.x + 8, plot_nm.y + 4, plot_nm.width - 16, 18},
+                     "Curva de Interacción Última N_Rd (kN) vs. M_y,Rd (kN·m)",
+                     {226, 232, 240}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        const int ox_nm = plot_nm.x + 38;
+        const int oy_nm = plot_nm.y + plot_nm.height - 28;
+        const int pw_nm = plot_nm.width - 54;
+        const int ph_nm = plot_nm.height - 54;
+
+        double max_n_rd = 500.0;
+        double min_n_rd = -200.0;
+        double max_m_rd = 50.0;
+        for (const auto& pt : res.curva_interaccion_n_my) {
+            max_n_rd = std::max(max_n_rd, pt.axil_resistente_n_rd_kn);
+            min_n_rd = std::min(min_n_rd, pt.axil_resistente_n_rd_kn);
+            max_m_rd = std::max(max_m_rd, std::abs(pt.momento_resistente_my_rd_knm));
+        }
+        max_m_rd = std::max(max_m_rd, std::abs(res.combinacion_pesima.my_ed_amplificado_knm) * 1.15);
+
+        HPEN pen_axis = CreatePen(PS_SOLID, 1, RGB(100, 116, 139));
+        HGDIOBJ old_p = SelectObject(hdc, pen_axis);
+        MoveToEx(hdc, ox_nm, plot_nm.y + 24, nullptr);
+        LineTo(hdc, ox_nm, oy_nm);
+        MoveToEx(hdc, ox_nm, oy_nm, nullptr);
+        LineTo(hdc, ox_nm + pw_nm, oy_nm);
+
+        if (!res.curva_interaccion_n_my.empty()) {
+            HPEN pen_curve = CreatePen(PS_SOLID, 2, RGB(56, 189, 248));
+            SelectObject(hdc, pen_curve);
+            const double span_n = std::max(1.0, max_n_rd - min_n_rd);
+            for (std::size_t i = 0; i < res.curva_interaccion_n_my.size(); ++i) {
+                const auto& pt = res.curva_interaccion_n_my[i];
+                const int px = ox_nm + static_cast<int>((std::abs(pt.momento_resistente_my_rd_knm) / max_m_rd) * pw_nm);
+                const int py = oy_nm - static_cast<int>(((pt.axil_resistente_n_rd_kn - min_n_rd) / span_n) * ph_nm);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+            // Punto solicitante pésimo (N_Ed, My_Ed amplificado por 2.º orden e2)
+            const int sx_ed = ox_nm + static_cast<int>(std::clamp(std::abs(res.combinacion_pesima.my_ed_amplificado_knm) / max_m_rd, 0.0, 1.0) * pw_nm);
+            const int sy_ed = oy_nm - static_cast<int>(std::clamp((res.combinacion_pesima.ned_compresion_kn - min_n_rd) / span_n, 0.0, 1.0) * ph_nm);
+            FillRectColor(hdc, {sx_ed - 4, sy_ed - 4, 8, 8}, res.cumple_tramo ? RgbColor{34, 197, 94} : RgbColor{239, 68, 68});
+            SelectObject(hdc, pen_axis);
+            DeleteObject(pen_curve);
+        }
+
+        // 4.2 Gráfica Inferior: Contorno Biaxial de Bresler (My vs Mz) + Sección Armada
+        RectPx plot_br{right_x + 10, my + 294, right_w - 20, 212};
+        FillRectColor(hdc, plot_br, {15, 23, 42});
+        DrawBorderRect(hdc, plot_br, {100, 116, 139});
+        DrawTextUtf8(hdc, {plot_br.x + 8, plot_br.y + 4, plot_br.width - 16, 18},
+                     "Contorno Biaxial de Bresler (My_Rd vs. Mz_Rd) y Despiece de Sección",
+                     {226, 232, 240}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        const int cx_br = plot_br.x + plot_br.width / 2;
+        const int cy_br = plot_br.y + plot_br.height / 2 + 8;
+        const int rad_br = std::min(plot_br.width, plot_br.height) / 2 - 26;
+        MoveToEx(hdc, cx_br - rad_br - 10, cy_br, nullptr);
+        LineTo(hdc, cx_br + rad_br + 10, cy_br);
+        MoveToEx(hdc, cx_br, cy_br - rad_br - 10, nullptr);
+        LineTo(hdc, cx_br, cy_br + rad_br + 10);
+
+        const auto& bres = dlg.contorno_bresler_activo();
+        if (!bres.empty()) {
+            double max_bm = 20.0;
+            for (const auto& bp : bres) {
+                max_bm = std::max({max_bm, std::abs(bp.my_rd_knm), std::abs(bp.mz_rd_knm)});
+            }
+            HPEN pen_br = CreatePen(PS_SOLID, 2, RGB(74, 222, 128));
+            SelectObject(hdc, pen_br);
+            for (std::size_t i = 0; i < bres.size(); ++i) {
+                const int px = cx_br + static_cast<int>((bres[i].my_rd_knm / max_bm) * rad_br);
+                const int py = cy_br - static_cast<int>((bres[i].mz_rd_knm / max_bm) * rad_br);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+            SelectObject(hdc, pen_axis);
+            DeleteObject(pen_br);
+        }
+        SelectObject(hdc, old_p);
+        DeleteObject(pen_axis);
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "PIL_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::EditorVigaPorticoHormigon) {
+        // ====================================================================
+        // Fase 15 (A-040): Diálogo Modal Interactivo del Editor Avanzado de Vigas / Pórticos H.A.
+        // (`pv_ed_editar_todos_portico` — Gráfica As,nec(x) vs As,disp(x), Fisuración wk y Branson)
+        // ====================================================================
+        auto& dlg = ctx->app->dlg_editor_viga_hormigon();
+        const auto& v = dlg.vano_activo();
+        const auto& arm = dlg.armado_activo();
+        const auto& res = dlg.resumen_vano();
+        const int mw = DialogoEditorVigaPorticoHormigon::kWidthPx;
+        const int mh = std::min(DialogoEditorVigaPorticoHormigon::kHeightPx, win_h - 36);
+        const int mx = std::max(20, (win_w - mw) / 2);
+        const int my = std::max(20, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Editor Avanzado de Vigas y Pórticos de Hormigón Armado — " +
+                                 dlg.portico_draft().referencia + " / " + v.referencia +
+                                 " (porvigas.dll / seccviga.dll / comphorm.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        const int left_x = mx + 12;
+        const int left_w = 450;
+        const int right_x = mx + 472;
+        const int right_w = mw - 484;
+
+        // 1. Sección Transversal y Armadura de Montaje Superior/Inferior
+        RectPx grp_sec{left_x, my + 36, left_w, 134};
+        draw_cype_group_box(grp_sec, "1. Sección de Viga (b x h), Bloqueo y Armadura de Montaje");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_sec.y + 26, 105, 22}, "Ancho b (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 118, grp_sec.y + 25, 64, 22}, GuiEditField::VigaAnchoBM,
+                           FormatDoubleCompact(v.ancho_alma_b_m, 2), "EDIT_VIG_B");
+        DrawTextUtf8(hdc, {left_x + 194, grp_sec.y + 26, 105, 22}, "Canto h (m):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 300, grp_sec.y + 25, 64, 22}, GuiEditField::VigaCantoHM,
+                           FormatDoubleCompact(v.canto_total_h_m, 2), "EDIT_VIG_H");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_sec.y + 60, 130, 22}, "Montaje Sup. (Nº/Ø):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 148, grp_sec.y + 59, 46, 22}, GuiEditField::VigaNumMontajeSup,
+                           std::to_string(arm.num_montaje_sup), "EDIT_VIG_NMSUP");
+        draw_cype_edit_box({left_x + 198, grp_sec.y + 59, 52, 22}, GuiEditField::VigaDiamMontajeSupMm,
+                           std::to_string(arm.diametro_montaje_sup_mm), "EDIT_VIG_DMSUP");
+
+        DrawTextUtf8(hdc, {left_x + 258, grp_sec.y + 60, 82, 22}, "Mont. Inf.:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 340, grp_sec.y + 59, 46, 22}, GuiEditField::VigaNumMontajeInf,
+                           std::to_string(arm.num_montaje_inf), "EDIT_VIG_NMINF");
+        draw_cype_edit_box({left_x + 390, grp_sec.y + 59, 50, 22}, GuiEditField::VigaDiamMontajeInfMm,
+                           std::to_string(arm.diametro_montaje_inf_mm), "EDIT_VIG_DMINF");
+
+        draw_cype_checkbox({left_x + 12, grp_sec.y + 96, 260, 20}, dlg.bloqueado_armado(),
+                           "Bloquear armado del pórtico", "VIG_TOGGLE_LOCK");
+
+        // 2. Refuerzos Negativos (Apoyos Izq/Der), Positivos (Vano) y Armadura de Piel
+        RectPx grp_ref{left_x, my + 178, left_w, 136};
+        draw_cype_group_box(grp_ref, "2. Refuerzos Negativos, Positivos en Vano y Armadura de Piel");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_ref.y + 28, 135, 22}, "Ref. Sup. Izq (Nº/Ø):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 148, grp_ref.y + 27, 46, 22}, GuiEditField::VigaNumRefSupIzq,
+                           std::to_string(arm.num_ref_sup_izq), "EDIT_VIG_NRIZQ");
+        draw_cype_edit_box({left_x + 198, grp_ref.y + 27, 52, 22}, GuiEditField::VigaDiamRefSupIzqMm,
+                           std::to_string(arm.diametro_ref_sup_izq_mm), "EDIT_VIG_DRIZQ");
+
+        DrawTextUtf8(hdc, {left_x + 258, grp_ref.y + 28, 82, 22}, "Ref. Der.:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 340, grp_ref.y + 27, 46, 22}, GuiEditField::VigaNumRefSupDer,
+                           std::to_string(arm.num_ref_sup_der), "EDIT_VIG_NRDER");
+        draw_cype_edit_box({left_x + 390, grp_ref.y + 27, 50, 22}, GuiEditField::VigaDiamRefSupDerMm,
+                           std::to_string(arm.diametro_ref_sup_der_mm), "EDIT_VIG_DRDER");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_ref.y + 62, 135, 22}, "Ref. Inf. Vano (Nº/Ø):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 148, grp_ref.y + 61, 46, 22}, GuiEditField::VigaNumRefInfVano,
+                           std::to_string(arm.num_ref_inf_vano), "EDIT_VIG_NRVANO");
+        draw_cype_edit_box({left_x + 198, grp_ref.y + 61, 52, 22}, GuiEditField::VigaDiamRefInfVanoMm,
+                           std::to_string(arm.diametro_ref_inf_vano_mm), "EDIT_VIG_DRVANO");
+
+        DrawTextUtf8(hdc, {left_x + 258, grp_ref.y + 62, 82, 22}, "Piel/cara:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 340, grp_ref.y + 61, 46, 22}, GuiEditField::VigaNumPielCara,
+                           std::to_string(arm.num_barras_piel_por_cara), "EDIT_VIG_NPIEL");
+        draw_cype_edit_box({left_x + 390, grp_ref.y + 61, 50, 22}, GuiEditField::VigaDiamPielMm,
+                           std::to_string(arm.diametro_piel_mm), "EDIT_VIG_DPIEL");
+
+        // 3. Estribos, Fisuración wk y Flecha de Branson
+        RectPx grp_est{left_x, my + 322, left_w, 122};
+        draw_cype_group_box(grp_est, "3. Estribos, Fisuración wk y Flecha Diferida de Branson");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_est.y + 28, 110, 22}, "Ø Estribo (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 124, grp_est.y + 27, 52, 22}, GuiEditField::VigaDiamEstriboMm,
+                           std::to_string(arm.diametro_estribo_mm), "EDIT_VIG_DEST");
+        DrawTextUtf8(hdc, {left_x + 186, grp_est.y + 28, 110, 22}, "Sep. extr. (cm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 298, grp_est.y + 27, 54, 22}, GuiEditField::VigaSepExtremosCm,
+                           FormatDoubleCompact(arm.sep_extremo_izq_cm, 1), "EDIT_VIG_SEPE");
+        draw_cype_edit_box({left_x + 360, grp_est.y + 27, 54, 22}, GuiEditField::VigaSepCentralCm,
+                           FormatDoubleCompact(arm.sep_central_cm, 1), "EDIT_VIG_SEPC");
+
+        draw_cype_button({left_x + 12,  grp_est.y + 66, 195, 26}, "Comprobar vano (wk / Branson)", "VIG_BTN_CHECK_LIVE");
+        draw_cype_button({left_x + 220, grp_est.y + 66, 210, 26}, "Dimensionar pórtico H.A.",      "VIG_BTN_DESIGN_LIVE", true);
+
+        DrawTextUtf8(hdc, {left_x + 12, my + 452, left_w, 94},
+                     dlg.diagnostico_en_vivo(),
+                     res.cumple_vano ? RgbColor{15, 118, 60} : RgbColor{195, 28, 28},
+                     DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_bold);
+
+        // 4. Panel Gráfico Derecho: Gráfica As,nec(x) vs. As,disp(x) Superior e Inferior
+        RectPx grp_plot{right_x, my + 36, right_w, mh - 84};
+        draw_cype_group_box(grp_plot, "Gráficas de Armadura Necesaria As,nec(x) vs. Dispuesta As,disp(x)");
+
+        RectPx plot_as{right_x + 10, my + 62, right_w - 20, mh - 140};
+        FillRectColor(hdc, plot_as, {15, 23, 42});
+        DrawBorderRect(hdc, plot_as, {100, 116, 139});
+        DrawTextUtf8(hdc, {plot_as.x + 8, plot_as.y + 4, plot_as.width - 16, 18},
+                     "Rojo: As,nec(x) (cm²) | Verde: As,disp(x) efectiva con anclaje (Arriba: Sup. / Abajo: Inf.)",
+                     {226, 232, 240}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        const int ox_as = plot_as.x + 28;
+        const int mid_y = plot_as.y + plot_as.height / 2 + 8;
+        const int pw_as = plot_as.width - 48;
+        const int half_h = (plot_as.height - 56) / 2;
+
+        double max_as = 10.0;
+        for (const auto& pt : res.puntos_grafica) {
+            max_as = std::max({max_as,
+                               pt.as_sup_necesaria_cm2,
+                               pt.as_sup_dispuesta_efectiva_cm2,
+                               pt.as_inf_necesaria_cm2,
+                               pt.as_inf_dispuesta_efectiva_cm2});
+        }
+
+        HPEN pen_ax = CreatePen(PS_SOLID, 1, RGB(148, 163, 184));
+        HGDIOBJ old_pa = SelectObject(hdc, pen_ax);
+        MoveToEx(hdc, ox_as, mid_y, nullptr);
+        LineTo(hdc, ox_as + pw_as, mid_y);
+
+        if (!res.puntos_grafica.empty()) {
+            HPEN pen_nec = CreatePen(PS_SOLID, 2, RGB(248, 113, 113));
+            HPEN pen_disp = CreatePen(PS_SOLID, 2, RGB(74, 222, 128));
+
+            // Curva superior necesaria (Rojo) y dispuesta (Verde)
+            SelectObject(hdc, pen_nec);
+            for (std::size_t i = 0; i < res.puntos_grafica.size(); ++i) {
+                const auto& pt = res.puntos_grafica[i];
+                const int px = ox_as + static_cast<int>(pt.x_rel * pw_as);
+                const int py = mid_y - static_cast<int>((pt.as_sup_necesaria_cm2 / max_as) * half_h);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+            SelectObject(hdc, pen_disp);
+            for (std::size_t i = 0; i < res.puntos_grafica.size(); ++i) {
+                const auto& pt = res.puntos_grafica[i];
+                const int px = ox_as + static_cast<int>(pt.x_rel * pw_as);
+                const int py = mid_y - static_cast<int>((pt.as_sup_dispuesta_efectiva_cm2 / max_as) * half_h);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+
+            // Curva inferior necesaria (Rojo) y dispuesta (Verde)
+            SelectObject(hdc, pen_nec);
+            for (std::size_t i = 0; i < res.puntos_grafica.size(); ++i) {
+                const auto& pt = res.puntos_grafica[i];
+                const int px = ox_as + static_cast<int>(pt.x_rel * pw_as);
+                const int py = mid_y + static_cast<int>((pt.as_inf_necesaria_cm2 / max_as) * half_h);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+            SelectObject(hdc, pen_disp);
+            for (std::size_t i = 0; i < res.puntos_grafica.size(); ++i) {
+                const auto& pt = res.puntos_grafica[i];
+                const int px = ox_as + static_cast<int>(pt.x_rel * pw_as);
+                const int py = mid_y + static_cast<int>((pt.as_inf_dispuesta_efectiva_cm2 / max_as) * half_h);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+
+            SelectObject(hdc, pen_ax);
+            DeleteObject(pen_nec);
+            DeleteObject(pen_disp);
+        }
+        SelectObject(hdc, old_pa);
+        DeleteObject(pen_ax);
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "VIG_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::EditorUnionMetalica) {
+        // ====================================================================
+        // Fase 15 (A-040): Diálogo Modal Interactivo del Editor de Uniones Soldadas y Atornilladas
+        // (`ued_editar` — Chapa frontal, Tornillería M12..M36 8.8/10.9, Soldaduras, Curva M-phi y Despiece 3D)
+        // ====================================================================
+        auto& dlg = ctx->app->dlg_editor_union_metalica();
+        const auto& u = dlg.union_actual();
+        const auto& rig = dlg.rigidez_rotacional_activa();
+        const int mw = DialogoEditorUnionMetalica::kWidthPx;
+        const int mh = std::min(DialogoEditorUnionMetalica::kHeightPx, win_h - 36);
+        const int mx = std::max(20, (win_w - mw) / 2);
+        const int my = std::max(20, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Editor de Uniones Soldadas y Atornilladas — Unión " +
+                                 u.referencia + " (Nudo N" + std::to_string(u.nudo_id) + ") (uniones.dll / unionbase.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        const int left_x = mx + 12;
+        const int left_w = 450;
+        const int right_x = mx + 472;
+        const int right_w = mw - 484;
+
+        // 1. Tipología, Chapa Frontal y Cartela Inferior
+        RectPx grp_ch{left_x, my + 36, left_w, 136};
+        draw_cype_group_box(grp_ch, "1. Tipología de Unión, Chapa Frontal y Rigidizadores");
+
+        draw_cype_button({left_x + 12,  grp_ch.y + 24, 130, 24}, "Unión Atornillada", "UNI_TIPO_ATORN", u.es_atornillada);
+        draw_cype_button({left_x + 148, grp_ch.y + 24, 120, 24}, "Unión Soldada",     "UNI_TIPO_SOLD",  !u.es_atornillada);
+        draw_cype_checkbox({left_x + 278, grp_ch.y + 25, 165, 22}, u.lleva_cartela_inferior,
+                           "Con cartela inferior", "UNI_TOGGLE_CARTELA");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_ch.y + 62, 95, 22}, "Ancho (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 106, grp_ch.y + 61, 60, 22}, GuiEditField::UnionChapaAnchoMm,
+                           FormatDoubleCompact(dlg.chapa_ancho_mm(), 0), "EDIT_UNI_CH_W");
+        DrawTextUtf8(hdc, {left_x + 174, grp_ch.y + 62, 85, 22}, "Alto (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 256, grp_ch.y + 61, 60, 22}, GuiEditField::UnionChapaAltoMm,
+                           FormatDoubleCompact(dlg.chapa_alto_mm(), 0), "EDIT_UNI_CH_H");
+        DrawTextUtf8(hdc, {left_x + 324, grp_ch.y + 62, 62, 22}, "e (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 382, grp_ch.y + 61, 56, 22}, GuiEditField::UnionChapaEspesorMm,
+                           FormatDoubleCompact(dlg.chapa_espesor_mm(), 0), "EDIT_UNI_CH_E");
+
+        draw_cype_checkbox({left_x + 12, grp_ch.y + 98, 240, 20}, dlg.bloqueada(),
+                           "Bloquear dimensionamiento de unión", "UNI_TOGGLE_LOCK");
+
+        // 2. Tornillería (M12..M36, Clase 8.8 / 10.9, Filas x Columnas) y Soldadura
+        RectPx grp_tor{left_x, my + 180, left_w, 138};
+        draw_cype_group_box(grp_tor, "2. Tornillería (M12..M36, Clase 8.8 / 10.9) y Garganta de Soldadura");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_tor.y + 28, 92, 22}, "Diámetro:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({left_x + 106, grp_tor.y + 27, 90, 22}, GuiDropdownId::UnionDiametroTornillo,
+                        dlg.diametro_tornillo(), "DD_OPEN_UNI_DIAM");
+
+        draw_cype_button({left_x + 206, grp_tor.y + 26, 76, 24}, "Clase 8.8",  "UNI_CLASE_88",
+                         dlg.clase_tornillo() == connections::ClaseAceroTornillo::Clase_8_8);
+        draw_cype_button({left_x + 288, grp_tor.y + 26, 82, 24}, "Clase 10.9", "UNI_CLASE_109",
+                         dlg.clase_tornillo() == connections::ClaseAceroTornillo::Clase_10_9);
+        draw_cype_checkbox({left_x + 376, grp_tor.y + 27, 68, 22}, dlg.tornillos_pretensados(),
+                           "HV", "UNI_TOGGLE_HV");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_tor.y + 64, 92, 22}, "Nº Filas:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 106, grp_tor.y + 63, 56, 22}, GuiEditField::UnionFilasTornillos,
+                           std::to_string(dlg.filas_tornillos()), "EDIT_UNI_FILAS");
+        DrawTextUtf8(hdc, {left_x + 174, grp_tor.y + 64, 96, 22}, "Nº Columnas:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 272, grp_tor.y + 63, 56, 22}, GuiEditField::UnionColsTornillos,
+                           std::to_string(dlg.columnas_tornillos()), "EDIT_UNI_COLS");
+
+        DrawTextUtf8(hdc, {left_x + 12, grp_tor.y + 98, 210, 22}, "Garganta efectiva soldadura a (mm):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({left_x + 228, grp_tor.y + 97, 64, 22}, GuiEditField::UnionGargantaSoldMm,
+                           FormatDoubleCompact(dlg.garganta_soldadura_mm(), 1), "EDIT_UNI_SOLD_A");
+
+        // 3. Comprobación y Dimensionamiento en Vivo
+        RectPx grp_act{left_x, my + 326, left_w, 114};
+        draw_cype_group_box(grp_act, "3. Comprobación, Dimensionamiento y Rigidez Rotacional Sj");
+        draw_cype_button({left_x + 12,  grp_act.y + 28, 195, 26}, "Comprobar unión (EC3/CTE)", "UNI_BTN_CHECK_LIVE");
+        draw_cype_button({left_x + 220, grp_act.y + 28, 210, 26}, "Dimensionar unión en vivo", "UNI_BTN_DESIGN_LIVE", true);
+
+        std::ostringstream rig_oss;
+        rig_oss << std::fixed << std::setprecision(0)
+                << "Sj,ini = " << rig.rigidez_inicial_sj_ini_knm_rad << " kN·m/rad | "
+                << "Sj = " << rig.rigidez_secante_propuesta_sj_knm_rad << " kN·m/rad | "
+                << "Mj,Rd = " << std::setprecision(1) << rig.momento_resistente_mj_rd_knm << " kN·m";
+        DrawTextUtf8(hdc, {left_x + 12, grp_act.y + 68, left_w - 24, 22},
+                     rig_oss.str(), {20, 65, 130}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+        DrawTextUtf8(hdc, {left_x + 12, my + 448, left_w, 94},
+                     dlg.diagnostico_en_vivo(),
+                     u.cumple_global ? RgbColor{15, 118, 60} : RgbColor{195, 28, 28},
+                     DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_bold);
+
+        // 4. Panel Gráfico Derecho: Curva Momento-Rotación M-phi y Previsualización 3D del Despiece
+        RectPx grp_plot{right_x, my + 36, right_w, mh - 84};
+        draw_cype_group_box(grp_plot, "Curva Momento-Rotación (M-φ) y Despiece 3D de la Unión");
+
+        RectPx plot_mphi{right_x + 10, my + 60, right_w - 20, 220};
+        FillRectColor(hdc, plot_mphi, {15, 23, 42});
+        DrawBorderRect(hdc, plot_mphi, {100, 116, 139});
+        DrawTextUtf8(hdc, {plot_mphi.x + 8, plot_mphi.y + 4, plot_mphi.width - 16, 18},
+                     "Diagrama Momento-Rotación M (kN·m) vs. φ (mrad) — Rigidez Sj,ini / Sj",
+                     {226, 232, 240}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        const int ox_mp = plot_mphi.x + 36;
+        const int oy_mp = plot_mphi.y + plot_mphi.height - 26;
+        const int pw_mp = plot_mphi.width - 54;
+        const int ph_mp = plot_mphi.height - 52;
+
+        HPEN pen_mp_ax = CreatePen(PS_SOLID, 1, RGB(148, 163, 184));
+        HGDIOBJ old_mp = SelectObject(hdc, pen_mp_ax);
+        MoveToEx(hdc, ox_mp, plot_mphi.y + 24, nullptr);
+        LineTo(hdc, ox_mp, oy_mp);
+        MoveToEx(hdc, ox_mp, oy_mp, nullptr);
+        LineTo(hdc, ox_mp + pw_mp, oy_mp);
+
+        if (!rig.curva_rotacion_mrad_momento_knm.empty()) {
+            double max_phi = 25.0;
+            double max_mom = std::max(40.0, rig.momento_resistente_mj_rd_knm * 1.15);
+            for (const auto& kv : rig.curva_rotacion_mrad_momento_knm) {
+                max_phi = std::max(max_phi, kv.first);
+                max_mom = std::max(max_mom, kv.second);
+            }
+            HPEN pen_mp_c = CreatePen(PS_SOLID, 2, RGB(56, 189, 248));
+            SelectObject(hdc, pen_mp_c);
+            for (std::size_t i = 0; i < rig.curva_rotacion_mrad_momento_knm.size(); ++i) {
+                const auto& kv = rig.curva_rotacion_mrad_momento_knm[i];
+                const int px = ox_mp + static_cast<int>((kv.first / max_phi) * pw_mp);
+                const int py = oy_mp - static_cast<int>((kv.second / max_mom) * ph_mp);
+                if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                else LineTo(hdc, px, py);
+            }
+            SelectObject(hdc, pen_mp_ax);
+            DeleteObject(pen_mp_c);
+        }
+        SelectObject(hdc, old_mp);
+        DeleteObject(pen_mp_ax);
+
+        // Vista esquemática de Chapa Frontal y Matriz de Tornillos
+        RectPx plot_3d{right_x + 10, my + 288, right_w - 20, 210};
+        FillRectColor(hdc, plot_3d, {30, 41, 59});
+        DrawBorderRect(hdc, plot_3d, {100, 116, 139});
+        DrawTextUtf8(hdc, {plot_3d.x + 8, plot_3d.y + 4, plot_3d.width - 16, 18},
+                     "Despiece de Chapa Frontal, Tornillería y Cordones de Soldadura (" +
+                     std::to_string(u.prismas_3d.size()) + " prismas 3D)",
+                     {226, 232, 240}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+
+        const int cx_pl = plot_3d.x + plot_3d.width / 2;
+        const int cy_pl = plot_3d.y + plot_3d.height / 2 + 8;
+        const int pl_w = std::clamp(static_cast<int>(dlg.chapa_ancho_mm() * 0.45), 60, 150);
+        const int pl_h = std::clamp(static_cast<int>(dlg.chapa_alto_mm() * 0.34), 80, 155);
+        RectPx plate_rc{cx_pl - pl_w / 2, cy_pl - pl_h / 2, pl_w, pl_h};
+        FillRectColor(hdc, plate_rc, {71, 85, 105});
+        DrawBorderRect(hdc, plate_rc, {248, 250, 252});
+
+        if (u.es_atornillada) {
+            const std::uint32_t nf = std::max<std::uint32_t>(1, dlg.filas_tornillos());
+            const std::uint32_t nc = std::max<std::uint32_t>(1, dlg.columnas_tornillos());
+            for (std::uint32_t r_i = 0; r_i < nf; ++r_i) {
+                for (std::uint32_t c_i = 0; c_i < nc; ++c_i) {
+                    const double fx = (nc == 1) ? 0.5 : (0.22 + 0.56 * static_cast<double>(c_i) / static_cast<double>(nc - 1));
+                    const double fy = (nf == 1) ? 0.5 : (0.18 + 0.64 * static_cast<double>(r_i) / static_cast<double>(nf - 1));
+                    const int bx = plate_rc.x + static_cast<int>(fx * plate_rc.width);
+                    const int by = plate_rc.y + static_cast<int>(fy * plate_rc.height);
+                    FillRectColor(hdc, {bx - 4, by - 4, 8, 8}, {250, 204, 21});
+                }
+            }
+        }
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "UNI_CONFIRM_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::GestionArchivosEd3) {
+        // ====================================================================
+        // Fase 15 (A-041): Diálogo Modal de Gestión de Archivos `.ed3`
+        // (`Archivo_GestionArchivos`, `Archivo_Guardar`, `Archivo_GuardarComo`)
+        // ====================================================================
+        const auto& dlg = ctx->app->dlg_gestion_archivos_ed3();
+        const int mw = DialogoGestionArchivosEd3::kWidthPx;
+        const int mh = DialogoGestionArchivosEd3::kHeightPx;
+        const int mx = std::max(40, (win_w - mw) / 2);
+        const int my = std::max(40, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Gestión de Archivos de Proyecto CYPE 3D (*.ed3)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        const RgbColor txt_dark{20, 22, 26};
+        RectPx grp_path{mx + 14, my + 36, mw - 28, 134};
+        draw_cype_group_box(grp_path, "1. Fichero de Proyecto Activo (.ed3) y Descripción");
+
+        DrawTextUtf8(hdc, {grp_path.x + 12, grp_path.y + 26, 130, 22}, "Ruta fichero (.ed3):", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_path.x + 145, grp_path.y + 25, grp_path.width - 375, 24},
+                           GuiEditField::Ed3RutaFichero, dlg.ruta_fichero_ed3(), "EDIT_ED3_PATH");
+        draw_cype_button({grp_path.right() - 222, grp_path.y + 25, 102, 24}, "Abrir...",        "BTN_ED3_BROWSE_OPEN");
+        draw_cype_button({grp_path.right() - 114, grp_path.y + 25, 102, 24}, "Guardar como...", "BTN_ED3_BROWSE_SAVE", true);
+
+        DrawTextUtf8(hdc, {grp_path.x + 12, grp_path.y + 62, 130, 22}, "Descripción obra:", txt_dark,
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_edit_box({grp_path.x + 145, grp_path.y + 61, grp_path.width - 157, 24},
+                           GuiEditField::Ed3DescripcionObra, dlg.descripcion_obra(), "EDIT_ED3_DESC");
+
+        if (!dlg.ultimo_mensaje_estado().empty()) {
+            DrawTextUtf8(hdc, {grp_path.x + 12, grp_path.y + 94, grp_path.width - 24, 24},
+                         dlg.ultimo_mensaje_estado(), {20, 65, 130},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        }
+
+        RectPx grp_mru{mx + 14, my + 180, mw - 28, 224};
+        draw_cype_group_box(grp_mru, "2. Últimos Ficheros de Obra (.ed3) Abiertos o Guardados");
+        const auto& recents = ctx->app->welcome_screen().ultimos_ficheros();
+        int ry = grp_mru.y + 26;
+        for (std::size_t i = 0; i < recents.size() && i < 5; ++i) {
+            RectPx rrc{grp_mru.x + 12, ry, grp_mru.width - 24, 34};
+            const bool sel = (i == dlg.selected_recent_index());
+            FillRectColor(hdc, rrc, sel ? RgbColor{219, 234, 254} : RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, rrc, sel ? RgbColor{36, 114, 200} : RgbColor{195, 200, 208});
+            DrawTextUtf8(hdc, {rrc.x + 10, rrc.y, rrc.width - 20, rrc.height},
+                         recents[i].display_path + "  —  " + recents[i].description,
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, sel ? ctx->font_bold : ctx->font_ui);
+            ctx->hit_regions.push_back({rrc, "ED3_MRU_SELECT_" + std::to_string(i), recents[i].display_path});
+            ry += 38;
+        }
+
+        draw_cype_button({mx + mw - 344, my + mh - 36, 116, 24}, "Abrir .ed3",   "ED3_CONFIRM_OPEN");
+        draw_cype_button({mx + mw - 220, my + mh - 36, 112, 24}, "Guardar .ed3", "ED3_CONFIRM_SAVE", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88,  24}, "Cerrar",       "MODAL_CANCEL");
+    }
+
+    // 8.8 Fase 15 (A-041): Menú Contextual Emergente del Lienzo 3D (`context_menu_3d`)
+    if (ctx->app->context_menu_3d().visible && !ctx->app->context_menu_3d().items.empty()) {
+        const auto& cm = ctx->app->context_menu_3d();
+        const int item_h = 26;
+        const int menu_w = 330;
+        const int menu_h = static_cast<int>(cm.items.size()) * item_h + 6;
+        const int menu_x = std::clamp(lay.cype_area_dibujo.x + cm.screen_x, 20, std::max(20, win_w - menu_w - 10));
+        const int menu_y = std::clamp(lay.cype_area_dibujo.y + cm.screen_y, 30, std::max(30, win_h - menu_h - 30));
+        RectPx menu_rc{menu_x, menu_y, menu_w, menu_h};
+        FillRectColor(hdc, menu_rc, {250, 250, 252});
+        DrawBorderRect(hdc, menu_rc, {36, 114, 200});
+        for (std::size_t i = 0; i < cm.items.size(); ++i) {
+            RectPx irc{menu_x + 3, menu_y + 3 + static_cast<int>(i) * item_h, menu_w - 6, item_h};
+            const bool hov = irc.contains(ctx->hover_mouse_x, ctx->hover_mouse_y);
+            if (hov) {
+                FillRectColor(hdc, irc, {36, 114, 200});
+            }
+            DrawTextUtf8(hdc, {irc.x + 10, irc.y, irc.width - 16, irc.height},
+                         cm.items[i].label,
+                         hov ? RgbColor{255, 255, 255} : RgbColor{20, 24, 32},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            ctx->hit_regions.push_back({irc, "CTX3D_ITEM_" + std::to_string(i), cm.items[i].label});
+        }
     }
 
     // 8.9 Si hay un desplegable (ComboBox) abierto, dibujarlo encima de cualquier control modal
@@ -6374,6 +7567,9 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                     items.push_back(std::string(DialogoExportacionFichero::nombre_formato(
                         static_cast<FormatoExportacionUnificado>(f))));
                 }
+                break;
+            case GuiDropdownId::UnionDiametroTornillo:
+                items = DialogoEditorUnionMetalica::diametros_tornillos_disponibles();
                 break;
             default:
                 break;
@@ -7037,6 +8233,319 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
             app.dlg_exportacion_fichero().set_escala_plano(
                 parse_pos_double(val, app.dlg_exportacion_fichero().escala_plano()));
             break;
+        // Fase 15 (A-040 / A-041): Campos de Editores de Pilares H.A., Vigas H.A., Uniones Metálicas y Gestión `.ed3`
+        case GuiEditField::PilarAnchoXM: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            dp.set_dimensiones_seccion_m(parse_pos_double(val, dp.tramo_activo().ancho_x_m),
+                                         dp.tramo_activo().ancho_y_m);
+            dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::PilarAnchoYM: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            dp.set_dimensiones_seccion_m(dp.tramo_activo().ancho_x_m,
+                                         parse_pos_double(val, dp.tramo_activo().ancho_y_m));
+            dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::PilarNumEsquinas: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                dp.set_armado_esquinas(static_cast<std::uint32_t>(std::stoul(val)),
+                                       dp.armado_activo().diametro_esquina_mm);
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarDiamEsquinaMm: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                dp.set_armado_esquinas(dp.armado_activo().num_barras_esquina,
+                                       static_cast<std::uint32_t>(std::stoul(val)));
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarNumCaraX: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                const auto& a = dp.armado_activo();
+                dp.set_armado_caras(static_cast<std::uint32_t>(std::stoul(val)), a.diametro_cara_x_mm,
+                                    a.num_barras_cara_y, a.diametro_cara_y_mm);
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarDiamCaraXMm: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                const auto& a = dp.armado_activo();
+                dp.set_armado_caras(a.num_barras_cara_x, static_cast<std::uint32_t>(std::stoul(val)),
+                                    a.num_barras_cara_y, a.diametro_cara_y_mm);
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarNumCaraY: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                const auto& a = dp.armado_activo();
+                dp.set_armado_caras(a.num_barras_cara_x, a.diametro_cara_x_mm,
+                                    static_cast<std::uint32_t>(std::stoul(val)), a.diametro_cara_y_mm);
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarDiamCaraYMm: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                const auto& a = dp.armado_activo();
+                dp.set_armado_caras(a.num_barras_cara_x, a.diametro_cara_x_mm,
+                                    a.num_barras_cara_y, static_cast<std::uint32_t>(std::stoul(val)));
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarDiamEstriboMm: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            try {
+                const auto& a = dp.armado_activo();
+                dp.set_estribos(static_cast<std::uint32_t>(std::stoul(val)),
+                                a.separacion_zona_central_cm, a.separacion_zona_critica_cm,
+                                a.num_ramas_x, a.num_ramas_y);
+                dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::PilarSepCentralCm: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            const auto& a = dp.armado_activo();
+            dp.set_estribos(a.diametro_estribo_mm,
+                            parse_pos_double(val, a.separacion_zona_central_cm),
+                            a.separacion_zona_critica_cm, a.num_ramas_x, a.num_ramas_y);
+            dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::PilarSepCriticaCm: {
+            auto& dp = app.dlg_editor_pilar_hormigon();
+            const auto& a = dp.armado_activo();
+            dp.set_estribos(a.diametro_estribo_mm, a.separacion_zona_central_cm,
+                            parse_pos_double(val, a.separacion_zona_critica_cm),
+                            a.num_ramas_x, a.num_ramas_y);
+            dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::VigaAnchoBM: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            dv.set_dimensiones_seccion_m(parse_pos_double(val, dv.vano_activo().ancho_alma_b_m),
+                                         dv.vano_activo().canto_total_h_m);
+            dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::VigaCantoHM: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            dv.set_dimensiones_seccion_m(dv.vano_activo().ancho_alma_b_m,
+                                         parse_pos_double(val, dv.vano_activo().canto_total_h_m));
+            dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::VigaNumMontajeSup: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_armadura_montaje(static_cast<std::uint32_t>(std::stoul(val)), a.diametro_montaje_sup_mm,
+                                        a.num_montaje_inf, a.diametro_montaje_inf_mm);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamMontajeSupMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_armadura_montaje(a.num_montaje_sup, static_cast<std::uint32_t>(std::stoul(val)),
+                                        a.num_montaje_inf, a.diametro_montaje_inf_mm);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaNumMontajeInf: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_armadura_montaje(a.num_montaje_sup, a.diametro_montaje_sup_mm,
+                                        static_cast<std::uint32_t>(std::stoul(val)), a.diametro_montaje_inf_mm);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamMontajeInfMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_armadura_montaje(a.num_montaje_sup, a.diametro_montaje_sup_mm,
+                                        a.num_montaje_inf, static_cast<std::uint32_t>(std::stoul(val)));
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaNumRefSupIzq: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_refuerzos_negativos(static_cast<std::uint32_t>(std::stoul(val)), a.diametro_ref_sup_izq_mm, a.longitud_ref_sup_izq_m,
+                                           a.num_ref_sup_der, a.diametro_ref_sup_der_mm, a.longitud_ref_sup_der_m);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamRefSupIzqMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_refuerzos_negativos(a.num_ref_sup_izq, static_cast<std::uint32_t>(std::stoul(val)), a.longitud_ref_sup_izq_m,
+                                           a.num_ref_sup_der, a.diametro_ref_sup_der_mm, a.longitud_ref_sup_der_m);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaNumRefSupDer: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_refuerzos_negativos(a.num_ref_sup_izq, a.diametro_ref_sup_izq_mm, a.longitud_ref_sup_izq_m,
+                                           static_cast<std::uint32_t>(std::stoul(val)), a.diametro_ref_sup_der_mm, a.longitud_ref_sup_der_m);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamRefSupDerMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_refuerzos_negativos(a.num_ref_sup_izq, a.diametro_ref_sup_izq_mm, a.longitud_ref_sup_izq_m,
+                                           a.num_ref_sup_der, static_cast<std::uint32_t>(std::stoul(val)), a.longitud_ref_sup_der_m);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaNumRefInfVano: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                dv.set_refuerzo_positivo_vano(static_cast<std::uint32_t>(std::stoul(val)),
+                                              dv.armado_activo().diametro_ref_inf_vano_mm);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamRefInfVanoMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                dv.set_refuerzo_positivo_vano(dv.armado_activo().num_ref_inf_vano,
+                                              static_cast<std::uint32_t>(std::stoul(val)));
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaNumPielCara: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                dv.set_armadura_piel(static_cast<std::uint32_t>(std::stoul(val)),
+                                     dv.armado_activo().diametro_piel_mm);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamPielMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                dv.set_armadura_piel(dv.armado_activo().num_barras_piel_por_cara,
+                                     static_cast<std::uint32_t>(std::stoul(val)));
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaDiamEstriboMm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            try {
+                const auto& a = dv.armado_activo();
+                dv.set_estribos(static_cast<std::uint32_t>(std::stoul(val)),
+                                a.num_ramas_estribo, a.sep_extremo_izq_cm, a.sep_central_cm);
+                dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::VigaSepExtremosCm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            const auto& a = dv.armado_activo();
+            dv.set_estribos(a.diametro_estribo_mm, a.num_ramas_estribo,
+                            parse_pos_double(val, a.sep_extremo_izq_cm), a.sep_central_cm);
+            dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::VigaSepCentralCm: {
+            auto& dv = app.dlg_editor_viga_hormigon();
+            const auto& a = dv.armado_activo();
+            dv.set_estribos(a.diametro_estribo_mm, a.num_ramas_estribo,
+                            a.sep_extremo_izq_cm, parse_pos_double(val, a.sep_central_cm));
+            dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::UnionChapaAnchoMm: {
+            auto& du = app.dlg_editor_union_metalica();
+            du.set_chapa_frontal_mm(parse_pos_double(val, du.chapa_ancho_mm()),
+                                    du.chapa_alto_mm(), du.chapa_espesor_mm());
+            du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::UnionChapaAltoMm: {
+            auto& du = app.dlg_editor_union_metalica();
+            du.set_chapa_frontal_mm(du.chapa_ancho_mm(),
+                                    parse_pos_double(val, du.chapa_alto_mm()),
+                                    du.chapa_espesor_mm());
+            du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::UnionChapaEspesorMm: {
+            auto& du = app.dlg_editor_union_metalica();
+            du.set_chapa_frontal_mm(du.chapa_ancho_mm(), du.chapa_alto_mm(),
+                                    parse_pos_double(val, du.chapa_espesor_mm()));
+            du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::UnionFilasTornillos: {
+            auto& du = app.dlg_editor_union_metalica();
+            try {
+                du.set_tornilleria(du.diametro_tornillo(), du.clase_tornillo(),
+                                   static_cast<std::uint32_t>(std::stoul(val)),
+                                   du.columnas_tornillos(), du.tornillos_pretensados());
+                du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::UnionColsTornillos: {
+            auto& du = app.dlg_editor_union_metalica();
+            try {
+                du.set_tornilleria(du.diametro_tornillo(), du.clase_tornillo(),
+                                   du.filas_tornillos(),
+                                   static_cast<std::uint32_t>(std::stoul(val)),
+                                   du.tornillos_pretensados());
+                du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+            } catch (...) {}
+            break;
+        }
+        case GuiEditField::UnionGargantaSoldMm: {
+            auto& du = app.dlg_editor_union_metalica();
+            du.set_garganta_soldadura_mm(parse_pos_double(val, du.garganta_soldadura_mm()));
+            du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+            break;
+        }
+        case GuiEditField::Ed3RutaFichero:
+            app.dlg_gestion_archivos_ed3().set_ruta_fichero_ed3(val);
+            break;
+        case GuiEditField::Ed3DescripcionObra:
+            app.dlg_gestion_archivos_ed3().set_descripcion_obra(val);
+            break;
         default:
             break;
     }
@@ -7304,6 +8813,17 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
                 }
                 break;
             }
+            case GuiDropdownId::UnionDiametroTornillo: {
+                const auto& diams = DialogoEditorUnionMetalica::diametros_tornillos_disponibles();
+                if (idx < diams.size()) {
+                    auto& du = app.dlg_editor_union_metalica();
+                    du.set_tornilleria(diams[idx], du.clase_tornillo(),
+                                       du.filas_tornillos(), du.columnas_tornillos(),
+                                       du.tornillos_pretensados());
+                    du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -7363,6 +8883,7 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "DD_OPEN_GP_ASP_VIENTO") { toggle_dropdown(GuiDropdownId::GenPortAsperezaViento); return; }
     if (action == "DD_OPEN_RES3D_MAG_LAM") { toggle_dropdown(GuiDropdownId::Res3dMagnitudLamina); return; }
     if (action == "DD_OPEN_EXP_FORMATO")   { toggle_dropdown(GuiDropdownId::ExportFormatoFichero); return; }
+    if (action == "DD_OPEN_UNI_DIAM")      { toggle_dropdown(GuiDropdownId::UnionDiametroTornillo); return; }
 
     ctx->open_dropdown = GuiDropdownId::None;
 
@@ -7787,6 +9308,153 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         return;
     }
     if (action == "EXP_CONFIRM_OK")    { app.confirm_exportacion_fichero_dialog(); RefreshAllWindows(ctx); return; }
+
+    // Fase 15 (A-040 / A-041): Acciones de Editores Modales de Pilares H.A., Vigas H.A., Uniones Metálicas, Gestión `.ed3` y Menú Contextual 3D
+    if (action.rfind("CTX3D_ITEM_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(11)));
+        app.execute_context_menu_item(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "PIL_PREV") {
+        auto& dp = app.dlg_editor_pilar_hormigon();
+        if (dp.pilar_index() > 0) dp.select_pilar_index(app.obra_mut(), app.last_solver_summary(), dp.pilar_index() - 1);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "PIL_NEXT") {
+        auto& dp = app.dlg_editor_pilar_hormigon();
+        dp.select_pilar_index(app.obra_mut(), app.last_solver_summary(), dp.pilar_index() + 1);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "PIL_TOGGLE_LOCK") {
+        auto& dp = app.dlg_editor_pilar_hormigon();
+        dp.set_bloqueado_armado(!dp.bloqueado_armado());
+        dp.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EDIT_PIL_BX")     { BeginEditField(ctx, GuiEditField::PilarAnchoXM, FormatDoubleCompact(app.dlg_editor_pilar_hormigon().tramo_activo().ancho_x_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_BY")     { BeginEditField(ctx, GuiEditField::PilarAnchoYM, FormatDoubleCompact(app.dlg_editor_pilar_hormigon().tramo_activo().ancho_y_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_NESQ")   { BeginEditField(ctx, GuiEditField::PilarNumEsquinas, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().num_barras_esquina)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_DESQ")   { BeginEditField(ctx, GuiEditField::PilarDiamEsquinaMm, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().diametro_esquina_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_NCX")    { BeginEditField(ctx, GuiEditField::PilarNumCaraX, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().num_barras_cara_x)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_DCX")    { BeginEditField(ctx, GuiEditField::PilarDiamCaraXMm, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().diametro_cara_x_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_NCY")    { BeginEditField(ctx, GuiEditField::PilarNumCaraY, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().num_barras_cara_y)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_DCY")    { BeginEditField(ctx, GuiEditField::PilarDiamCaraYMm, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().diametro_cara_y_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_DEST")   { BeginEditField(ctx, GuiEditField::PilarDiamEstriboMm, std::to_string(app.dlg_editor_pilar_hormigon().armado_activo().diametro_estribo_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_SEPC")   { BeginEditField(ctx, GuiEditField::PilarSepCentralCm, FormatDoubleCompact(app.dlg_editor_pilar_hormigon().armado_activo().separacion_zona_central_cm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_PIL_SEPCRIT"){ BeginEditField(ctx, GuiEditField::PilarSepCriticaCm, FormatDoubleCompact(app.dlg_editor_pilar_hormigon().armado_activo().separacion_zona_critica_cm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "PIL_BTN_CHECK_LIVE")  { app.dlg_editor_pilar_hormigon().recalcular_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "PIL_BTN_DESIGN_LIVE") { app.dlg_editor_pilar_hormigon().dimensionar_en_vivo(app.obra_mut(), app.last_solver_summary(), false); RefreshAllWindows(ctx); return; }
+    if (action == "PIL_CONFIRM_OK")      { app.confirm_editor_pilar_hormigon_dialog(); RefreshAllWindows(ctx); return; }
+
+    if (action == "VIG_TOGGLE_LOCK") {
+        auto& dv = app.dlg_editor_viga_hormigon();
+        dv.set_bloqueado_armado(!dv.bloqueado_armado());
+        dv.recalcular_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EDIT_VIG_B")      { BeginEditField(ctx, GuiEditField::VigaAnchoBM, FormatDoubleCompact(app.dlg_editor_viga_hormigon().vano_activo().ancho_alma_b_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_H")      { BeginEditField(ctx, GuiEditField::VigaCantoHM, FormatDoubleCompact(app.dlg_editor_viga_hormigon().vano_activo().canto_total_h_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_NMSUP")  { BeginEditField(ctx, GuiEditField::VigaNumMontajeSup, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().num_montaje_sup)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DMSUP")  { BeginEditField(ctx, GuiEditField::VigaDiamMontajeSupMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_montaje_sup_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_NMINF")  { BeginEditField(ctx, GuiEditField::VigaNumMontajeInf, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().num_montaje_inf)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DMINF")  { BeginEditField(ctx, GuiEditField::VigaDiamMontajeInfMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_montaje_inf_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_NRIZQ")  { BeginEditField(ctx, GuiEditField::VigaNumRefSupIzq, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().num_ref_sup_izq)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DRIZQ")  { BeginEditField(ctx, GuiEditField::VigaDiamRefSupIzqMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_ref_sup_izq_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_NRDER")  { BeginEditField(ctx, GuiEditField::VigaNumRefSupDer, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().num_ref_sup_der)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DRDER")  { BeginEditField(ctx, GuiEditField::VigaDiamRefSupDerMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_ref_sup_der_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_NRVANO") { BeginEditField(ctx, GuiEditField::VigaNumRefInfVano, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().num_ref_inf_vano)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DRVANO") { BeginEditField(ctx, GuiEditField::VigaDiamRefInfVanoMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_ref_inf_vano_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_NPIEL")  { BeginEditField(ctx, GuiEditField::VigaNumPielCara, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().num_barras_piel_por_cara)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DPIEL")  { BeginEditField(ctx, GuiEditField::VigaDiamPielMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_piel_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_DEST")   { BeginEditField(ctx, GuiEditField::VigaDiamEstriboMm, std::to_string(app.dlg_editor_viga_hormigon().armado_activo().diametro_estribo_mm)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_SEPE")   { BeginEditField(ctx, GuiEditField::VigaSepExtremosCm, FormatDoubleCompact(app.dlg_editor_viga_hormigon().armado_activo().sep_extremo_izq_cm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_VIG_SEPC")   { BeginEditField(ctx, GuiEditField::VigaSepCentralCm, FormatDoubleCompact(app.dlg_editor_viga_hormigon().armado_activo().sep_central_cm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "VIG_BTN_CHECK_LIVE")  { app.dlg_editor_viga_hormigon().recalcular_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "VIG_BTN_DESIGN_LIVE") { app.dlg_editor_viga_hormigon().dimensionar_en_vivo(app.obra_mut(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "VIG_CONFIRM_OK")      { app.confirm_editor_viga_hormigon_dialog(); RefreshAllWindows(ctx); return; }
+
+    if (action == "UNI_TIPO_ATORN")     { app.dlg_editor_union_metalica().set_es_atornillada(true); app.dlg_editor_union_metalica().comprobar_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_TIPO_SOLD")      { app.dlg_editor_union_metalica().set_es_atornillada(false); app.dlg_editor_union_metalica().comprobar_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_TOGGLE_CARTELA") { app.dlg_editor_union_metalica().set_cartela_inferior(!app.dlg_editor_union_metalica().union_actual().lleva_cartela_inferior); app.dlg_editor_union_metalica().comprobar_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_TOGGLE_LOCK")    { app.dlg_editor_union_metalica().set_bloqueada(!app.dlg_editor_union_metalica().bloqueada()); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_CLASE_88") {
+        auto& du = app.dlg_editor_union_metalica();
+        du.set_tornilleria(du.diametro_tornillo(), connections::ClaseAceroTornillo::Clase_8_8, du.filas_tornillos(), du.columnas_tornillos(), du.tornillos_pretensados());
+        du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNI_CLASE_109") {
+        auto& du = app.dlg_editor_union_metalica();
+        du.set_tornilleria(du.diametro_tornillo(), connections::ClaseAceroTornillo::Clase_10_9, du.filas_tornillos(), du.columnas_tornillos(), du.tornillos_pretensados());
+        du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNI_TOGGLE_HV") {
+        auto& du = app.dlg_editor_union_metalica();
+        du.set_tornilleria(du.diametro_tornillo(), du.clase_tornillo(), du.filas_tornillos(), du.columnas_tornillos(), !du.tornillos_pretensados());
+        du.comprobar_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EDIT_UNI_CH_W")   { BeginEditField(ctx, GuiEditField::UnionChapaAnchoMm, FormatDoubleCompact(app.dlg_editor_union_metalica().chapa_ancho_mm(), 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_UNI_CH_H")   { BeginEditField(ctx, GuiEditField::UnionChapaAltoMm, FormatDoubleCompact(app.dlg_editor_union_metalica().chapa_alto_mm(), 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_UNI_CH_E")   { BeginEditField(ctx, GuiEditField::UnionChapaEspesorMm, FormatDoubleCompact(app.dlg_editor_union_metalica().chapa_espesor_mm(), 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_UNI_FILAS")  { BeginEditField(ctx, GuiEditField::UnionFilasTornillos, std::to_string(app.dlg_editor_union_metalica().filas_tornillos())); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_UNI_COLS")   { BeginEditField(ctx, GuiEditField::UnionColsTornillos, std::to_string(app.dlg_editor_union_metalica().columnas_tornillos())); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_UNI_SOLD_A") { BeginEditField(ctx, GuiEditField::UnionGargantaSoldMm, FormatDoubleCompact(app.dlg_editor_union_metalica().garganta_soldadura_mm(), 1)); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_BTN_CHECK_LIVE")  { app.dlg_editor_union_metalica().comprobar_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_BTN_DESIGN_LIVE") { app.dlg_editor_union_metalica().dimensionar_en_vivo(app.obra(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "UNI_CONFIRM_OK")      { app.confirm_editor_union_metalica_dialog(); RefreshAllWindows(ctx); return; }
+
+    if (action == "EDIT_ED3_PATH") { BeginEditField(ctx, GuiEditField::Ed3RutaFichero, app.dlg_gestion_archivos_ed3().ruta_fichero_ed3()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_ED3_DESC") { BeginEditField(ctx, GuiEditField::Ed3DescripcionObra, app.dlg_gestion_archivos_ed3().descripcion_obra()); RefreshAllWindows(ctx); return; }
+    if (action.rfind("ED3_MRU_SELECT_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_gestion_archivos_ed3().set_selected_recent_index(app.welcome_screen(), idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "BTN_ED3_BROWSE_OPEN" || action == "BTN_ED3_BROWSE_SAVE" || action == "BTN_FILE_SAVE_ED3") {
+        wchar_t file_buf[MAX_PATH] = L"";
+        const std::string init_p = !app.dlg_gestion_archivos_ed3().ruta_fichero_ed3().empty()
+                                       ? app.dlg_gestion_archivos_ed3().ruta_fichero_ed3()
+                                       : (app.obra().datos_generales().clave + ".ed3");
+        const std::wstring cur_w = core::StringUtils::utf8_to_wide(init_p);
+        wcsncpy_s(file_buf, cur_w.c_str(), _TRUNCATE);
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = ctx->hwnd_main;
+        ofn.lpstrFilter = L"Obras de CYPE 3D (*.ed3)\0*.ed3\0Todos los ficheros (*.*)\0*.*\0";
+        ofn.lpstrFile = file_buf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = L"ed3";
+        if (action == "BTN_ED3_BROWSE_OPEN") {
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+            if (GetOpenFileNameW(&ofn)) {
+                app.dlg_gestion_archivos_ed3().set_ruta_fichero_ed3(std::filesystem::path(file_buf).string());
+            }
+        } else {
+            ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+            if (GetSaveFileNameW(&ofn)) {
+                const std::filesystem::path p(file_buf);
+                app.dlg_gestion_archivos_ed3().set_ruta_fichero_ed3(p.string());
+                if (action == "BTN_FILE_SAVE_ED3") {
+                    app.save_active_obra_ed3_as(p);
+                }
+            }
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ED3_CONFIRM_OPEN") { app.confirm_gestion_archivos_ed3_open(); RefreshAllWindows(ctx); return; }
+    if (action == "ED3_CONFIRM_SAVE") { app.confirm_gestion_archivos_ed3_save(); RefreshAllWindows(ctx); return; }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -7995,6 +9663,14 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_edicion_placa_anclaje_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::ExportacionFichero) {
             app.confirm_exportacion_fichero_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::EditorPilarHormigon) {
+            app.confirm_editor_pilar_hormigon_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::EditorVigaPorticoHormigon) {
+            app.confirm_editor_viga_hormigon_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::EditorUnionMetalica) {
+            app.confirm_editor_union_metalica_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::GestionArchivosEd3) {
+            app.confirm_gestion_archivos_ed3_save();
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();
@@ -8227,9 +9903,12 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                     }
                 }
 
-                // Clic fuera de controles activos cierra desplegables y confirma edición en curso
-                if (ctx->open_dropdown != GuiDropdownId::None || ctx->active_edit_field != GuiEditField::None) {
+                // Clic fuera de controles activos cierra desplegables, menú contextual 3D y confirma edición en curso
+                if (ctx->open_dropdown != GuiDropdownId::None ||
+                    ctx->active_edit_field != GuiEditField::None ||
+                    ctx->app->context_menu_3d().visible) {
                     ctx->open_dropdown = GuiDropdownId::None;
+                    ctx->app->close_viewport_context_menu();
                     CommitActiveEditField(ctx);
                     RefreshAllWindows(ctx);
                 }

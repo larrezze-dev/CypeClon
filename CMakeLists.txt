@@ -159,6 +159,7 @@ add_executable(cypeclon_core_tests
     tests/test_foundation_phase12.cpp
     tests/test_reports_bim_phase13.cpp
     tests/test_interactive_cad_phase14.cpp
+    tests/test_editors_ed3_phase15.cpp
 )
 target_link_libraries(cypeclon_core_tests PRIVATE
     cypeclon_gui

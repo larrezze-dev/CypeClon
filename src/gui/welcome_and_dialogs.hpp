@@ -1345,6 +1345,303 @@ private:
     std::size_t ultimos_bytes_escritos_{0};
 };
 
+// ============================================================================
+// FASE 15 (A-040 / P-16.1 / T-025): Diálogos Modales Interactivos de los
+// Editores Avanzados de Pilares H.A. (`pilares_armaduras`), Pórticos de Vigas
+// H.A. (`pv_ed_editar_todos_portico`) y Uniones Metálicas (`ued_editar`)
+// ============================================================================
+
+/**
+ * @brief Diálogo modal interactivo del Editor Avanzado de Pilares de Hormigón Armado
+ * (`pilares.dll`, `pilararm.dll`, `visesfpil.dll`, `comphorm.dll` — comando `pilares_armaduras` /
+ * `ActiveModalDialog::EditorPilarHormigon`).
+ *
+ * Incluye:
+ * - Visualización de las curvas del diagrama de interacción última $N-M_y$ y $N-M_z$ y puntos del
+ *   contorno de Bresler ($(\mu_y)^\alpha + (\mu_z)^\alpha \le 1.0$) con amplificación de 2.º orden $e_2$.
+ * - Edición interactiva de sección ($b_x \times b_y$ o diámetro $D$), armaduras longitudinales
+ *   (esquinas y caras $X, Y$) y transversales (diámetro de estribo, ramas y separación central/crítica).
+ * - Bloqueo / desbloqueo de armadura (`bloqueado_armado`) y recálculo/dimensionamiento en vivo con
+ *   `ReinforcedConcreteEditorEngine`.
+ */
+class DialogoEditorPilarHormigon {
+public:
+    static constexpr int kWidthPx  = 860;
+    static constexpr int kHeightPx = 600;
+
+    void load_from_obra(model::Obra& obra,
+                        const solver::SolverSummary& solver_results,
+                        std::uint32_t pilar_id = 0,
+                        std::size_t tramo_index = 0);
+
+    std::size_t pilar_index() const noexcept { return pilar_idx_; }
+    void select_pilar_index(model::Obra& obra,
+                            const solver::SolverSummary& solver_results,
+                            std::size_t idx);
+
+    std::size_t tramo_index() const noexcept { return tramo_idx_; }
+    void select_tramo_index(const model::Obra& obra,
+                            const solver::SolverSummary& solver_results,
+                            std::size_t idx);
+
+    model::PilarEstructural& pilar_draft_mut() noexcept { return pilar_draft_; }
+    const model::PilarEstructural& pilar_draft() const noexcept { return pilar_draft_; }
+
+    model::TramoPilarPlanta& tramo_activo_mut() noexcept;
+    const model::TramoPilarPlanta& tramo_activo() const noexcept;
+
+    model::ArmadoTramoPilar& armado_activo_mut() noexcept { return tramo_activo_mut().armado; }
+    const model::ArmadoTramoPilar& armado_activo() const noexcept { return tramo_activo().armado; }
+
+    const codes::ResumenEditorTramoPilar& resumen_tramo() const noexcept { return resumen_tramo_; }
+
+    // Setters geométricos y de armado con recálculo opcional
+    void set_dimensiones_seccion_m(double ancho_x_m, double ancho_y_m) noexcept;
+    void set_armado_esquinas(std::uint32_t num_barras, std::uint32_t diametro_mm) noexcept;
+    void set_armado_caras(std::uint32_t num_cara_x, std::uint32_t diam_cara_x_mm,
+                          std::uint32_t num_cara_y, std::uint32_t diam_cara_y_mm) noexcept;
+    void set_estribos(std::uint32_t diametro_mm, double sep_central_cm,
+                      double sep_critica_cm = 10.0,
+                      std::uint32_t num_ramas_x = 2,
+                      std::uint32_t num_ramas_y = 2) noexcept;
+    void set_bloqueado_armado(bool bloq) noexcept { pilar_draft_.bloqueado_armado = bloq; }
+    bool bloqueado_armado() const noexcept { return pilar_draft_.bloqueado_armado; }
+
+    // Punto del contorno de Bresler (My_Rd(theta), Mz_Rd(theta)) para el axil de la combinación pésima
+    struct PuntoContornoBresler2d {
+        double angulo_rad{0.0};
+        double my_rd_knm{0.0};
+        double mz_rd_knm{0.0};
+    };
+    const std::vector<PuntoContornoBresler2d>& contorno_bresler_activo() const noexcept {
+        return contorno_bresler_;
+    }
+
+    // Recálculo y dimensionamiento en vivo con ReinforcedConcreteEditorEngine
+    bool recalcular_en_vivo(const model::Obra& obra,
+                            const solver::SolverSummary& solver_results);
+    bool dimensionar_en_vivo(model::Obra& obra,
+                             const solver::SolverSummary& solver_results,
+                             bool redimensionar_geometria = false);
+
+    // Aplica los cambios al pilar en la obra
+    bool apply_to_obra(model::Obra& obra,
+                       const solver::SolverSummary& solver_results);
+
+    const std::string& diagnostico_en_vivo() const noexcept { return diagnostico_en_vivo_; }
+
+private:
+    void ensure_default_pilar_exists(model::Obra& obra);
+    void rebuild_bresler_contour() noexcept;
+    void sync_diagnostico();
+
+    std::size_t pilar_idx_{0};
+    std::size_t tramo_idx_{0};
+    model::PilarEstructural pilar_draft_{};
+    codes::ResumenEditorTramoPilar resumen_tramo_{};
+    std::vector<PuntoContornoBresler2d> contorno_bresler_;
+    std::string diagnostico_en_vivo_;
+};
+
+/**
+ * @brief Diálogo modal interactivo del Editor Avanzado de Vigas / Pórticos de Hormigón Armado
+ * (`porvigas.dll`, `seccviga.dll`, `comphorm.dll` — comando `pv_ed_editar_todos_portico` /
+ * `ActiveModalDialog::EditorVigaPorticoHormigon`).
+ *
+ * Incluye:
+ * - Visualización de la gráfica longitudinal de área de armadura necesaria $A_{s,\text{nec}}(x)$
+ *   vs. efectivamente dispuesta $A_{s,\text{disp}}(x)$ (superior e inferior con decalaje y anclajes).
+ * - Edición interactiva de sección ($b \times h$), barras de montaje corridas, refuerzos negativos
+ *   (apoyo izq/der), refuerzos positivos en vano, armadura de piel y estribos.
+ * - Comprobación en vivo de abertura característica de fisura $w_k$ y flecha activa diferida por
+ *   inercia fisurada equivalente de Branson $I_{ef}$.
+ */
+class DialogoEditorVigaPorticoHormigon {
+public:
+    static constexpr int kWidthPx  = 880;
+    static constexpr int kHeightPx = 610;
+
+    void load_from_obra(model::Obra& obra,
+                        const solver::SolverSummary& solver_results,
+                        std::uint32_t portico_id = 0,
+                        std::size_t vano_index = 0);
+
+    std::size_t portico_index() const noexcept { return portico_idx_; }
+    void select_portico_index(model::Obra& obra,
+                              const solver::SolverSummary& solver_results,
+                              std::size_t idx);
+
+    std::size_t vano_index() const noexcept { return vano_idx_; }
+    void select_vano_index(const model::Obra& obra,
+                           const solver::SolverSummary& solver_results,
+                           std::size_t idx);
+
+    model::PorticoVigasEstructural& portico_draft_mut() noexcept { return portico_draft_; }
+    const model::PorticoVigasEstructural& portico_draft() const noexcept { return portico_draft_; }
+
+    model::VanoVigaHormigon& vano_activo_mut() noexcept;
+    const model::VanoVigaHormigon& vano_activo() const noexcept;
+
+    model::ArmadoVanoViga& armado_activo_mut() noexcept { return vano_activo_mut().armado; }
+    const model::ArmadoVanoViga& armado_activo() const noexcept { return vano_activo().armado; }
+
+    const codes::ResumenEditorVanoViga& resumen_vano() const noexcept { return resumen_vano_; }
+
+    // Setters geométricos y de armado
+    void set_dimensiones_seccion_m(double ancho_b_m, double canto_h_m) noexcept;
+    void set_armadura_montaje(std::uint32_t n_sup, std::uint32_t diam_sup_mm,
+                              std::uint32_t n_inf, std::uint32_t diam_inf_mm) noexcept;
+    void set_refuerzos_negativos(std::uint32_t n_izq, std::uint32_t diam_izq_mm, double long_izq_m,
+                                 std::uint32_t n_der, std::uint32_t diam_der_mm, double long_der_m) noexcept;
+    void set_refuerzo_positivo_vano(std::uint32_t n_vano, std::uint32_t diam_vano_mm) noexcept;
+    void set_armadura_piel(std::uint32_t n_por_cara, std::uint32_t diam_piel_mm) noexcept;
+    void set_estribos(std::uint32_t diam_mm, std::uint32_t num_ramas,
+                      double sep_extremos_cm, double sep_central_cm) noexcept;
+    void set_bloqueado_armado(bool bloq) noexcept { portico_draft_.bloqueado_armado = bloq; }
+    bool bloqueado_armado() const noexcept { return portico_draft_.bloqueado_armado; }
+
+    // Recálculo y dimensionamiento en vivo con ReinforcedConcreteEditorEngine
+    bool recalcular_en_vivo(const model::Obra& obra,
+                            const solver::SolverSummary& solver_results);
+    bool dimensionar_en_vivo(model::Obra& obra,
+                             const solver::SolverSummary& solver_results);
+
+    // Aplica los cambios al pórtico de vigas en la obra
+    bool apply_to_obra(model::Obra& obra,
+                       const solver::SolverSummary& solver_results);
+
+    const std::string& diagnostico_en_vivo() const noexcept { return diagnostico_en_vivo_; }
+
+private:
+    void ensure_default_portico_exists(model::Obra& obra);
+    void sync_diagnostico();
+
+    std::size_t portico_idx_{0};
+    std::size_t vano_idx_{0};
+    model::PorticoVigasEstructural portico_draft_{};
+    codes::ResumenEditorVanoViga resumen_vano_{};
+    std::string diagnostico_en_vivo_;
+};
+
+/**
+ * @brief Diálogo modal interactivo del Editor de Uniones Soldadas y Atornilladas
+ * (`uniones.dll`, `unionbase.dll`, `unionbase2.dll`, `bimjsunion.dll` — comando `ued_editar` /
+ * `ActiveModalDialog::EditorUnionMetalica`).
+ *
+ * Incluye:
+ * - Edición interactiva de tipología (soldada / atornillada con chapa frontal), dimensiones y espesor
+ *   de chapa frontal, rigidizadores y cartela inferior.
+ * - Configuración de tornillería: filas, columnas, paso vertical/horizontal, diámetro métrico
+ *   (`M12`..`M36`), clase de acero (`8.8` / `10.9`) y pretensado.
+ * - Configuración de gargantas efectivas de soldadura ($a_f, a_w$ en mm).
+ * - Visualización de la curva Momento-Rotación ($M-\phi$, rigidez inicial $S_{j,\text{ini}}$, rigidez
+ *   secante $S_j$, momento resistente $M_{j,Rd}$) y despiece 3D con `ConnectionsEngine`.
+ */
+class DialogoEditorUnionMetalica {
+public:
+    static constexpr int kWidthPx  = 860;
+    static constexpr int kHeightPx = 590;
+
+    void load_from_connections(const model::Obra& obra,
+                               const solver::SolverSummary& solver_results,
+                               std::vector<connections::UnionEstructural3d>& connections,
+                               std::uint32_t nudo_o_union_id = 0);
+
+    std::size_t union_index() const noexcept { return union_idx_; }
+    void select_union_index(const model::Obra& obra,
+                            const solver::SolverSummary& solver_results,
+                            const std::vector<connections::UnionEstructural3d>& connections,
+                            std::size_t idx);
+
+    connections::UnionEstructural3d& union_mut() noexcept { return union_draft_; }
+    const connections::UnionEstructural3d& union_actual() const noexcept { return union_draft_; }
+
+    // Setters interactivos de chapa frontal, rigidizadores, tornillos y soldadura
+    void set_es_atornillada(bool atornillada) noexcept;
+    void set_chapa_frontal_mm(double ancho_mm, double alto_mm, double espesor_mm) noexcept;
+    void set_cartela_inferior(bool activa, double longitud_mm = 350.0, double canto_mm = 200.0) noexcept;
+    void set_tornilleria(std::string_view diametro_designacion,
+                         connections::ClaseAceroTornillo clase,
+                         std::uint32_t num_filas,
+                         std::uint32_t num_columnas,
+                         bool pretensados = false,
+                         double paso_v_mm = 90.0,
+                         double paso_h_mm = 100.0) noexcept;
+    void set_garganta_soldadura_mm(double garganta_a_mm) noexcept;
+    void set_bloqueada(bool bloq) noexcept { union_draft_.bloqueada = bloq; }
+    bool bloqueada() const noexcept { return union_draft_.bloqueada; }
+
+    // Getters de edición rápida
+    double chapa_ancho_mm() const noexcept;
+    double chapa_alto_mm() const noexcept;
+    double chapa_espesor_mm() const noexcept;
+    std::string diametro_tornillo() const noexcept;
+    connections::ClaseAceroTornillo clase_tornillo() const noexcept;
+    std::uint32_t filas_tornillos() const noexcept;
+    std::uint32_t columnas_tornillos() const noexcept;
+    bool tornillos_pretensados() const noexcept;
+    double garganta_soldadura_mm() const noexcept;
+    const connections::AnalisisRigidezRotacionalUnion& rigidez_rotacional_activa() const noexcept;
+
+    static const std::vector<std::string>& diametros_tornillos_disponibles();
+
+    // Comprobación, dimensionamiento y aplicación de rigidez rotacional en vivo con ConnectionsEngine
+    bool comprobar_en_vivo(const model::Obra& obra,
+                           const solver::SolverSummary& solver_results);
+    bool dimensionar_en_vivo(const model::Obra& obra,
+                             const solver::SolverSummary& solver_results);
+
+    // Guarda la unión editada en la lista de uniones y opcionalmente transfiere Sj a la obra
+    bool apply_to_connections(model::Obra& obra,
+                              std::vector<connections::UnionEstructural3d>& connections,
+                              bool aplicar_rigidez_rotacional_a_obra = true) const;
+
+    const std::string& diagnostico_en_vivo() const noexcept { return diagnostico_en_vivo_; }
+
+private:
+    void ensure_subelements_initialized() noexcept;
+    void sync_diagnostico();
+
+    std::size_t union_idx_{0};
+    connections::UnionEstructural3d union_draft_{};
+    connections::AnalisisRigidezRotacionalUnion fallback_rigidez_{};
+    std::string diagnostico_en_vivo_;
+};
+
+// ============================================================================
+// FASE 15 (A-041 / P-16.2 / T-026): Diálogo Modal de Gestión de Archivos `.ed3`
+// (`Archivo_GestionArchivos`, `Archivo_Guardar`, `Archivo_GuardarComo`)
+// ============================================================================
+
+class DialogoGestionArchivosEd3 {
+public:
+    static constexpr int kWidthPx  = 700;
+    static constexpr int kHeightPx = 460;
+
+    void sync_from_obra_and_welcome(const model::Obra& obra,
+                                    const WelcomeScreenModel& welcome);
+
+    const std::string& ruta_fichero_ed3() const noexcept { return ruta_fichero_ed3_; }
+    void set_ruta_fichero_ed3(std::string path);
+
+    const std::string& descripcion_obra() const noexcept { return descripcion_obra_; }
+    void set_descripcion_obra(std::string desc) { descripcion_obra_ = std::move(desc); }
+
+    std::size_t selected_recent_index() const noexcept { return selected_recent_idx_; }
+    void set_selected_recent_index(const WelcomeScreenModel& welcome, std::size_t idx);
+
+    bool save_project_to_disk(model::Obra& obra, WelcomeScreenModel& welcome);
+    bool load_project_from_disk(model::Obra& obra, WelcomeScreenModel& welcome);
+
+    const std::string& ultimo_mensaje_estado() const noexcept { return ultimo_mensaje_estado_; }
+
+private:
+    std::string ruta_fichero_ed3_{"Obra1.ed3"};
+    std::string descripcion_obra_{"Obra de CYPE 3D"};
+    std::size_t selected_recent_idx_{0};
+    std::string ultimo_mensaje_estado_;
+};
+
 } // namespace cypeclon::gui
 
 

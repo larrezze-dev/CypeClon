@@ -21,6 +21,7 @@ void run_connections_phase11_tests();
 void run_foundation_phase12_tests();
 void run_reports_bim_phase13_tests();
 void run_interactive_cad_phase14_tests();
+void run_editors_ed3_phase15_tests();
 
 namespace {
 
@@ -127,8 +128,11 @@ int main() {
     std::cout << "[PASS] Fase 13 Listados, Mediciones, Planos 2D/3D, Detalles Constructivos e Interoperabilidad BIM/CAD (PDF/DOCX/RTF/HTML/TXT/CSV, DXF/SVG, IFC2x3/IFC4, glTF 2.0, CIS/2, Tekla, TecnoMETAL): listados + plalist + cypedocu + mppzperf + csvlib + enplanos + dibbase + undxf + imporstr + bimifc + cytekla + cypecis2 + cytecnometal" << std::endl;
 
     run_interactive_cad_phase14_tests();
-    std::cout << "[PASS] Fase 14 (A-035) Dibujo y Edicion Interactiva 3D en OpenGL (Nudos, Barras rubber-band, Laminas, Panyos, Zapatas, Encepados, Vigas de atado/centradoras, Snaps 3D y Cuadro Exacto X,Y,Z)" << std::endl;
+    std::cout << "[PASS] Fase 14 (A-035 a A-039) Dibujo y Edicion Interactiva 3D en OpenGL (Nudos, Barras rubber-band, Laminas, Panyos, Zapatas, Encepados, Vigas de atado/centradoras, Snaps 3D, Cuadro Exacto X,Y,Z, Generador de Porticos, Consulta Resultados 3D y Exportacion a Disco)" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 14 SUPERADAS CON EXITO ===" << std::endl;
+    run_editors_ed3_phase15_tests();
+    std::cout << "[PASS] Fase 15 (A-040 y A-041) Editores Modales Interactivos de Pilares H.A. (N-My-Mz/Bresler), Vigas/Porticos H.A. (As,nec vs As,disp, wk, Branson), Uniones Metalicas (M-phi, Sj, despiece 3D), Gestion de Proyectos .ed3, Menu Contextual 3D y Cursor Puntual de Barras" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 15 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

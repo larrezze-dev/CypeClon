@@ -118,8 +118,8 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — FASES 0 A 14 FINALIZADAS (39 / 39 TAREAS ATÓMICAS)</span>
-      <p style="margin-top: 4px;">Última actualización: Completada A-039 / P-15.5 / T-024 (Diálogos Interactivos de Consulta de Resultados 3D, Edición Modal de Zapatas/Placas de Anclaje y Exportación a Disco GetSaveFileNameW)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 41 / 41 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-040 y A-041 (Fase 15: Editores Gráficos Modales H.A./Uniones, Gestión .ed3, Menú Contextual 3D y Cursor Puntual sobre Barras)</p>
     </div>
   </header>
 
@@ -127,13 +127,13 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">39 de 39 tareas atómicas completadas (A-001 a A-039 completadas al 100%)</div>
+      <div class="kpi-sub">41 de 41 tareas atómicas completadas (Fases 0 a 15)</div>
       <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">15 / 15</div>
-      <div class="kpi-sub">Fases 0 a 14 finalizadas al 100% (5/5 tareas en Fase 14)</div>
+      <div class="kpi-value">16 / 16</div>
+      <div class="kpi-sub">Fases 0 a 15 finalizadas al 100%</div>
       <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
     </div>
     <div class="kpi-card">
@@ -144,8 +144,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">15 / 15</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 14)</div>
+      <div class="kpi-value">16 / 16</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 15)</div>
       <div class="progress-bar"><div class="progress-fill" style="width: 100%;"></div></div>
     </div>
   </section>
@@ -168,6 +168,7 @@
       <div class="phase-row"><span>Fase 12: Solapa Cimentación Completa (T-018)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 13: Listados, Planos y Exportación BIM/IFC (T-019)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 14: Interactividad GUI, Dibujo CAD 3D y Diálogos en Vivo (T-020 a T-024)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 15: Editores Gráficos Modales H.A./Uniones y Gestión .ed3 (T-025 a T-026)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -302,6 +303,20 @@
           <td>Fase 14 (P-15.5)</td>
           <td>Diálogos interactivos de Consulta de Resultados 3D (selector de combinación, leyes N, Ty, Tz, Mt, My, Mz, isovalores y escala de deformada), edición modal de zapatas/placas y selector <code>GetSaveFileNameW</code> para exportar Listados, Planos y BIM a disco</td>
           <td><code>visesf3d.dll</code>, <code>isolin.dll</code>, <code>listados.dll</code>, <code>enplanos.dll</code>, <code>bimifc.dll</code> / <code>test_interactive_cad_phase14.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-040</strong></td>
+          <td>Fase 15 (P-16.1)</td>
+          <td>Diálogos Modales Interactivos de los Editores Avanzados de Pilares H.A. (<code>pilares_armaduras</code>), Pórticos de Vigas H.A. (<code>pv_ed_editar_todos_portico</code>) y Uniones Metálicas (<code>ued_editar</code>) con previsualización gráfica 2D/3D</td>
+          <td><code>pilares.dll</code>, <code>visesfpil.dll</code>, <code>porvigas.dll</code>, <code>comphorm.dll</code>, <code>uniones.dll</code>, <code>unionbase.dll</code> / <code>test_editors_ed3_phase15.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-041</strong></td>
+          <td>Fase 15 (P-16.2)</td>
+          <td>Gestión Interactiva Completa de Proyectos <code>.ed3</code> (<code>Archivo_Guardar</code>, <code>Archivo_GuardarComo</code>, <code>Archivo_GestionArchivos</code>), Menú Contextual en Lienzo 3D y Cursor Puntual de Lectura sobre Barras (<code>mar3dbarra_esfuerzos_en_posicion</code>)</td>
+          <td><code>e3dcomun.dll</code>, <code>ed3dlib.dll</code>, <code>modanres3d.dll</code>, <code>visesf3d.dll</code> / <code>test_editors_ed3_phase15.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>

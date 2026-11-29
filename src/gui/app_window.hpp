@@ -51,7 +51,31 @@ enum class ActiveModalDialog : std::uint8_t {
   ConsultaResultados3d = 20,   ///< Fase 14 (A-039): `Calculo_esfuerzos3D` — Consulta interactiva de resultados 3D
   EdicionElementoCimentacion = 21, ///< Fase 14 (A-039): `editar_zapata` / `editar_encepado` / `editar_viga_atado`
   EdicionPlacaAnclaje = 22,    ///< Fase 14 (A-039): `PlacasAnclaje_Editar` / `Placas_Anclaje_editar`
-  ExportacionFichero = 23      ///< Fase 14 (A-039): Exportar Listados, Planos y Modelos BIM a disco (`GetSaveFileNameW`)
+  ExportacionFichero = 23,     ///< Fase 14 (A-039): Exportar Listados, Planos y Modelos BIM a disco (`GetSaveFileNameW`)
+  EditorPilarHormigon = 24,    ///< Fase 15 (A-040): `pilares_armaduras` — Editor Avanzado de Pilares H.A. (diagrama N-My-Mz / Bresler)
+  EditorVigaPorticoHormigon = 25, ///< Fase 15 (A-040): `pv_ed_editar_todos_portico` — Editor Avanzado de Pórticos/Vigas H.A. (As,nec vs As,disp)
+  EditorUnionMetalica = 26,    ///< Fase 15 (A-040): `ued_editar` — Editor de Uniones Soldadas y Atornilladas (curva M-phi y despiece 3D)
+  GestionArchivosEd3 = 27      ///< Fase 15 (A-041): `Archivo_GestionArchivos` — Gestión interactiva de proyectos `.ed3`
+};
+
+/**
+ * @brief Opción individual en el menú contextual emergente del lienzo 3D (`CypeAreaDibujo` — Fase 15 / A-041).
+ */
+struct ContextMenu3dItem {
+  std::string command_id;
+  std::string label;
+  bool enabled{true};
+};
+
+/**
+ * @brief Estado del menú contextual del lienzo 3D OpenGL (`CypeAreaDibujo` — Fase 15 / A-041).
+ */
+struct ContextMenu3dState {
+  bool visible{false};
+  int screen_x{0};
+  int screen_y{0};
+  std::optional<cad::PickHit> target_entity{};
+  std::vector<ContextMenu3dItem> items;
 };
 
 /**
@@ -265,6 +289,36 @@ public:
     return dlg_exportacion_fichero_;
   }
 
+  // Fase 15 (A-040 / P-16.1 / T-025): Diálogos modales de Editores Avanzados de Pilares H.A., Vigas/Pórticos H.A. y Uniones Metálicas
+  DialogoEditorPilarHormigon &dlg_editor_pilar_hormigon() noexcept {
+    return dlg_editor_pilar_hormigon_;
+  }
+  const DialogoEditorPilarHormigon &dlg_editor_pilar_hormigon() const noexcept {
+    return dlg_editor_pilar_hormigon_;
+  }
+
+  DialogoEditorVigaPorticoHormigon &dlg_editor_viga_hormigon() noexcept {
+    return dlg_editor_viga_hormigon_;
+  }
+  const DialogoEditorVigaPorticoHormigon &dlg_editor_viga_hormigon() const noexcept {
+    return dlg_editor_viga_hormigon_;
+  }
+
+  DialogoEditorUnionMetalica &dlg_editor_union_metalica() noexcept {
+    return dlg_editor_union_metalica_;
+  }
+  const DialogoEditorUnionMetalica &dlg_editor_union_metalica() const noexcept {
+    return dlg_editor_union_metalica_;
+  }
+
+  // Fase 15 (A-041 / P-16.2 / T-026): Diálogo modal de Gestión de Archivos `.ed3`
+  DialogoGestionArchivosEd3 &dlg_gestion_archivos_ed3() noexcept {
+    return dlg_gestion_archivos_ed3_;
+  }
+  const DialogoGestionArchivosEd3 &dlg_gestion_archivos_ed3() const noexcept {
+    return dlg_gestion_archivos_ed3_;
+  }
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -406,6 +460,46 @@ public:
   bool open_exportacion_fichero_dialog(CategoriaExportacionFichero cat);
   bool confirm_exportacion_fichero_dialog();
 
+  // Fase 15 (A-040 / P-16.1 / T-025): Apertura y confirmación de los Editores Avanzados de Pilares H.A., Vigas/Pórticos H.A. y Uniones Metálicas
+  bool open_editor_pilar_hormigon_dialog(std::uint32_t pilar_o_barra_id = 0, std::size_t tramo_idx = 0);
+  bool confirm_editor_pilar_hormigon_dialog();
+  bool open_editor_viga_hormigon_dialog(std::uint32_t portico_o_barra_id = 0, std::size_t vano_idx = 0);
+  bool confirm_editor_viga_hormigon_dialog();
+  bool open_editor_union_metalica_dialog(std::uint32_t nudo_o_union_id = 0);
+  bool confirm_editor_union_metalica_dialog();
+
+  // Fase 15 (A-041 / P-16.2 / T-026): Gestión interactiva de proyectos `.ed3`, menú contextual 3D y cursor puntual sobre barras (`mar3dbarra_esfuerzos_en_posicion`)
+  bool open_gestion_archivos_ed3_dialog();
+  bool confirm_gestion_archivos_ed3_open();
+  bool confirm_gestion_archivos_ed3_save();
+  bool save_active_obra_ed3(const std::filesystem::path &target_path = {});
+  bool save_active_obra_ed3_as(const std::filesystem::path &target_path);
+  bool load_obra_ed3_from_path(const std::filesystem::path &source_path);
+  const std::filesystem::path &active_ed3_file_path() const noexcept { return active_ed3_path_; }
+
+  // Menú contextual en el lienzo 3D
+  const ContextMenu3dState &context_menu_3d() const noexcept { return context_menu_3d_; }
+  ContextMenu3dState &context_menu_3d_mut() noexcept { return context_menu_3d_; }
+  bool open_viewport_context_menu(int screen_x, int screen_y, int viewport_w, int viewport_h);
+  bool execute_context_menu_item(std::size_t index);
+  void close_viewport_context_menu() noexcept { context_menu_3d_.visible = false; }
+
+  // Cursor puntual de lectura sobre barras (`mar3dbarra_esfuerzos_en_posicion` / `consultar_cursor_barra_en_abscisa`)
+  bool cursor_lectura_barra_activo() const noexcept { return cursor_lectura_barra_activo_; }
+  void set_cursor_lectura_barra_activo(bool active) noexcept { cursor_lectura_barra_activo_ = active; }
+  const std::optional<cad::LecturaCursorBarra3d> &last_bar_cursor_reading() const noexcept {
+    return last_bar_cursor_reading_;
+  }
+  const std::string &bar_cursor_tooltip_text() const noexcept { return bar_cursor_tooltip_text_; }
+  std::optional<cad::LecturaCursorBarra3d> query_bar_cursor_at_abscissa(
+      std::uint32_t barra_id,
+      double abscisa_x_m);
+  std::optional<cad::LecturaCursorBarra3d> update_bar_cursor_from_viewport(
+      int screen_x,
+      int screen_y,
+      int viewport_w,
+      int viewport_h);
+
   const solver::SolverSummary &last_solver_summary() const noexcept {
     return last_solver_summary_;
   }
@@ -512,6 +606,17 @@ private:
   DialogoEdicionElementoCimentacion dlg_edicion_cimentacion_{};
   DialogoEdicionPlacaAnclaje dlg_edicion_placa_anclaje_{};
   DialogoExportacionFichero dlg_exportacion_fichero_{};
+
+  // Fase 15 (A-040 / A-041): Instancias de diálogos modales de Editores H.A./Uniones, Gestión `.ed3`, Menú Contextual y Cursor de Barras
+  DialogoEditorPilarHormigon dlg_editor_pilar_hormigon_{};
+  DialogoEditorVigaPorticoHormigon dlg_editor_viga_hormigon_{};
+  DialogoEditorUnionMetalica dlg_editor_union_metalica_{};
+  DialogoGestionArchivosEd3 dlg_gestion_archivos_ed3_{};
+  std::filesystem::path active_ed3_path_{};
+  ContextMenu3dState context_menu_3d_{};
+  bool cursor_lectura_barra_activo_{false};
+  std::optional<cad::LecturaCursorBarra3d> last_bar_cursor_reading_{};
+  std::string bar_cursor_tooltip_text_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};
