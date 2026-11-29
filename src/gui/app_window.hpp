@@ -59,7 +59,38 @@ enum class ActiveModalDialog : std::uint8_t {
   RejillaTrabajo = 28,         ///< Fase 16 (A-043): `Planos_Rejilla` — Configuración interactiva de Rejilla 3D de trabajo
   PushoverCapacidad = 29,      ///< Fase 16 (A-044): `PO_curva_capacidad` — Curva de Capacidad Pushover N2, Espectro ADRS y Rótulas Plásticas
   ResistenciaFuego = 30,       ///< Fase 16 (A-044): `Resistencia_Fuego_Datos_Comprobacion` — Configuración de Protección al Fuego
-  OpcionesCimentacion = 31     ///< Fase 16 (A-045): `opciones_*` / `tablas_armado_*` — Opciones y Tablas de Armado de Cimentación
+  OpcionesCimentacion = 31,    ///< Fase 16 (A-045): `opciones_*` / `tablas_armado_*` — Opciones y Tablas de Armado de Cimentación
+  PropiedadesLaminaMef = 32,   ///< Fase 17 (A-047): `lamef_desc_seccion` / `lamef_vinc_*` / `lamef_bandas_integracion` / `lamef_edfrig`
+  BibliotecaPerfiles = 33,     ///< Fase 17 (A-047): `Gestion_biblioteca_perfiles` / `biblioteca_catalogos` — Series y Catálogos de Fabricante
+  GestionCapasReferencias = 34 ///< Fase 17 (A-048): `Planos_Referencias` / `Planos_MostrarOcultar` / `Obra_opcs_numeracion`
+};
+
+/**
+ * @brief Estado del rectángulo de selección por Ventana / Captura en el lienzo 3D (`CadPicker::select_box` — Fase 17 / A-046).
+ */
+struct SelectionBoxState {
+  bool dragging{false};
+  int start_x{0};
+  int start_y{0};
+  int current_x{0};
+  int current_y{0};
+
+  cad::SelectionBoxMode effective_mode() const noexcept {
+    return (current_x >= start_x) ? cad::SelectionBoxMode::WindowInside
+                                  : cad::SelectionBoxMode::CrossingCapture;
+  }
+};
+
+/**
+ * @brief Estado del reproductor de Animación Armónica en Tiempo Real de Deformada 3D,
+ * Modos de Vibración Sísmicos y Modos de Pandeo (`ve3animdef_*` + `WM_TIMER` — Fase 17 / A-048).
+ */
+struct AnimationPlayerState {
+  bool playing{false};
+  double phase_rad{1.5707963267948966}; ///< pi/2 = deformación máxima (+1.0)
+  double angular_speed_rad_s{3.14159265358979323846}; ///< 0.5 Hz por defecto (pi rad/s)
+  double speed_multiplier{1.0}; ///< Multiplicador de velocidad (0.25x .. 4.0x)
+  std::uint32_t frame_counter{0};
 };
 
 /**
@@ -348,6 +379,19 @@ public:
   DialogoOpcionesCimentacion &dlg_opciones_cimentacion() noexcept { return dlg_opciones_cimentacion_; }
   const DialogoOpcionesCimentacion &dlg_opciones_cimentacion() const noexcept { return dlg_opciones_cimentacion_; }
 
+  // Fase 17 (A-047 y A-048): Diálogos modales de Láminas MEF, Biblioteca de Perfiles/Catálogos y Gestión de Capas/Referencias
+  DialogoPropiedadesLaminaMef &dlg_propiedades_lamina_mef() noexcept { return dlg_propiedades_lamina_mef_; }
+  const DialogoPropiedadesLaminaMef &dlg_propiedades_lamina_mef() const noexcept { return dlg_propiedades_lamina_mef_; }
+
+  DialogoBibliotecaPerfiles &dlg_biblioteca_perfiles() noexcept { return dlg_biblioteca_perfiles_; }
+  const DialogoBibliotecaPerfiles &dlg_biblioteca_perfiles() const noexcept { return dlg_biblioteca_perfiles_; }
+
+  DialogoGestionCapasReferencias &dlg_gestion_capas_referencias() noexcept { return dlg_gestion_capas_referencias_; }
+  const DialogoGestionCapasReferencias &dlg_gestion_capas_referencias() const noexcept { return dlg_gestion_capas_referencias_; }
+
+  const ConfiguracionReferenciasLienzo3d &referencias_lienzo_3d() const noexcept { return referencias_lienzo_3d_; }
+  ConfiguracionReferenciasLienzo3d &referencias_lienzo_3d_mut() noexcept { return referencias_lienzo_3d_; }
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -554,6 +598,47 @@ public:
   bool confirm_opciones_cimentacion_dialog();
   std::size_t apply_polygonal_limits_to_footings();
 
+  // Fase 17 (A-046): Selección por Rectángulo Ventana/Captura en Lienzo 3D (`CadPicker::select_box`) y Operaciones por Lotes
+  const std::vector<cad::PickHit> &selected_entities() const noexcept { return selected_entities_; }
+  std::vector<cad::PickHit> &selected_entities_mut() noexcept { return selected_entities_; }
+  const SelectionBoxState &selection_box_state() const noexcept { return selection_box_state_; }
+  void clear_selection() noexcept;
+  bool is_entity_selected(cad::EntityKind kind, std::uint32_t entity_id) const noexcept;
+  std::vector<std::uint32_t> selected_entity_ids(cad::EntityKind kind) const;
+  void begin_selection_box(int screen_x, int screen_y) noexcept;
+  void update_selection_box(int screen_x, int screen_y) noexcept;
+  std::size_t finish_selection_box(int screen_x, int screen_y, int viewport_w, int viewport_h, bool additive = false);
+  std::size_t select_entities_in_box(
+      double x0_px, double y0_px, double x1_px, double y1_px,
+      int viewport_w, int viewport_h,
+      cad::SelectionBoxMode mode = cad::SelectionBoxMode::AutoByDragDirection,
+      bool additive = false);
+  std::size_t delete_selected_entities();
+  bool create_partial_3d_view_from_selection();
+  std::string generate_selected_elements_report_text();
+  std::string export_selected_elements_csv();
+  bool apply_active_tool_to_current_selection();
+
+  // Fase 17 (A-047): Apertura y confirmación de Diálogo de Propiedades de Lámina MEF y Biblioteca de Perfiles/Catálogos
+  bool open_propiedades_lamina_mef_dialog(std::uint32_t lamina_id = 0);
+  bool confirm_propiedades_lamina_mef_dialog();
+  bool open_biblioteca_perfiles_dialog(bool focus_catalogos = false);
+  bool confirm_biblioteca_perfiles_dialog();
+
+  // Fase 17 (A-048): Reproductor de Animación Armónica en Vivo (`generar_fotograma_animacion` + `WM_TIMER`) y Gestión de Capas/Referencias
+  const AnimationPlayerState &animation_player() const noexcept { return animation_player_; }
+  AnimationPlayerState &animation_player_mut() noexcept { return animation_player_; }
+  const cad::EscenaDeformada3d &active_animated_deformed_scene() const noexcept;
+  void start_deformed_animation();
+  void pause_deformed_animation() noexcept;
+  void toggle_deformed_animation();
+  void step_deformed_animation(double delta_phase_rad = 0.39269908169872414); ///< pi/8 rad por paso
+  void advance_deformed_animation_dt(double dt_seconds);
+  void set_deformed_animation_speed(double multiplier) noexcept;
+
+  bool open_gestion_capas_referencias_dialog();
+  bool confirm_gestion_capas_referencias_dialog();
+
   const solver::SolverSummary &last_solver_summary() const noexcept {
     return last_solver_summary_;
   }
@@ -684,6 +769,16 @@ private:
   DialogoPushoverCapacidad dlg_pushover_capacidad_{};
   DialogoResistenciaFuego dlg_resistencia_fuego_{};
   DialogoOpcionesCimentacion dlg_opciones_cimentacion_{};
+
+  // Fase 17 (A-046, A-047, A-048): Selección por Ventana/Captura, Diálogos de Láminas MEF y Biblioteca de Perfiles, Animación en Vivo y Capas/Referencias
+  std::vector<cad::PickHit> selected_entities_{};
+  SelectionBoxState selection_box_state_{};
+  DialogoPropiedadesLaminaMef dlg_propiedades_lamina_mef_{};
+  DialogoBibliotecaPerfiles dlg_biblioteca_perfiles_{};
+  DialogoGestionCapasReferencias dlg_gestion_capas_referencias_{};
+  ConfiguracionReferenciasLienzo3d referencias_lienzo_3d_{};
+  AnimationPlayerState animation_player_{};
+  cad::EscenaDeformada3d base_deformed_scene_for_anim_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

@@ -23,6 +23,7 @@ void run_reports_bim_phase13_tests();
 void run_interactive_cad_phase14_tests();
 void run_editors_ed3_phase15_tests();
 void run_phase16_ribbon_cad_pushover_tests();
+void run_phase17_selection_shells_anim_tests();
 
 namespace {
 
@@ -137,6 +138,9 @@ int main() {
     run_phase16_ribbon_cad_pushover_tests();
     std::cout << "[PASS] Fase 16 (A-042 a A-045) Submenus Desplegables del Ribbon, Undo/Redo Transaccional en Vivo, Transformaciones CAD 3D (Mover/Copiar/Girar/Simetria/Cotas/Rejilla), Curva de Capacidad Pushover N2 + ADRS + Rotulas, Resistencia al Fuego y Opciones/Tablas/Limites Poligonales de Cimentacion" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 16 SUPERADAS CON EXITO ===" << std::endl;
+    run_phase17_selection_shells_anim_tests();
+    std::cout << "[PASS] Fase 17 (A-046 a A-048) Seleccion por Rectangulo Ventana/Captura en Lienzo 3D y Operaciones por Lotes, Dialogos Modales de Propiedades de Laminas MEF y Biblioteca de Perfiles/Catalogos de Fabricantes, Animacion Armonica en Tiempo Real de Deformada/Modos y Gestion de Capas/Referencias 3D" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 17 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

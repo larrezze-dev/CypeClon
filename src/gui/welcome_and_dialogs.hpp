@@ -1823,6 +1823,330 @@ private:
     std::vector<foundation::EntradaCatalogoPilote> tabla_pilotes_;
 };
 
+// ============================================================================
+// FASE 17 (A-047 y A-048): Diálogos Modales Interactivos de Propiedades de
+// Láminas MEF (`DialogoPropiedadesLaminaMef`), Gestión de Biblioteca de Perfiles
+// y Catálogos de Fabricante (`DialogoBibliotecaPerfiles`) y Gestión de Capas y
+// Referencias en Lienzo 3D (`DialogoGestionCapasReferencias`)
+// ============================================================================
+
+/**
+ * @brief Diálogo modal interactivo de propiedades de Láminas MEF (`lamef_desc_seccion`,
+ * `lamef_material`, `lamef_enrase`, `lamef_edfrig`, `lamef_discretizacion`,
+ * `lamef_vinc_ext_aristas`, `lamef_vinc_int_aristas`, `lamef_bandas_integracion` /
+ * `ActiveModalDialog::PropiedadesLaminaMef` — Fase 17 / A-047).
+ */
+class DialogoPropiedadesLaminaMef {
+public:
+    static constexpr int kWidthPx  = 780;
+    static constexpr int kHeightPx = 560;
+
+    void load_from_lamina(const model::Obra& obra,
+                          std::uint32_t lamina_id,
+                          std::vector<std::uint32_t> target_ids = {});
+    bool apply_to_obra(model::Obra& obra,
+                       double& out_active_thickness_m,
+                       std::string& out_active_material) const;
+
+    const std::vector<std::uint32_t>& target_lamina_ids() const noexcept { return target_lamina_ids_; }
+    void set_target_lamina_ids(std::vector<std::uint32_t> ids) { target_lamina_ids_ = std::move(ids); }
+
+    double espesor_m() const noexcept { return espesor_m_; }
+    void set_espesor_m(double e_m) noexcept;
+    double espesor_mm() const noexcept { return espesor_m_ * 1000.0; }
+    void set_espesor_mm(double e_mm) noexcept { set_espesor_m(e_mm * 0.001); }
+
+    model::FamiliaMaterialLamina familia_material() const noexcept { return familia_; }
+    void set_familia_material(model::FamiliaMaterialLamina fam) noexcept;
+    model::FamiliaMaterialLamina familia() const noexcept { return familia_; }
+    void set_familia(model::FamiliaMaterialLamina fam) noexcept { set_familia_material(fam); }
+
+    const std::string& material() const noexcept { return material_; }
+    void set_material(std::string mat);
+
+    double modulo_elasticidad_mpa() const noexcept { return modulo_elasticidad_mpa_; }
+    void set_modulo_elasticidad_mpa(double e_mpa) noexcept;
+
+    double coef_poisson() const noexcept { return coef_poisson_; }
+    void set_coef_poisson(double nu) noexcept;
+    double coeficiente_poisson() const noexcept { return coef_poisson_; }
+    void set_coeficiente_poisson(double nu) noexcept { set_coef_poisson(nu); }
+
+    double peso_especifico_kn_m3() const noexcept { return peso_especifico_kn_m3_; }
+    void set_peso_especifico_kn_m3(double gamma_kn_m3) noexcept;
+
+    bool incluir_peso_propio() const noexcept { return incluir_peso_propio_; }
+    void set_incluir_peso_propio(bool inc) noexcept { incluir_peso_propio_ = inc; }
+
+    model::EnraseLamina enrase() const noexcept { return enrase_; }
+    void set_enrase(model::EnraseLamina enr) noexcept { enrase_ = enrase_; enrase_ = enr; }
+
+    double desfase_z_m() const noexcept { return desfase_z_m_; }
+    void set_desfase_z_m(double dz_m) noexcept { desfase_z_m_ = dz_m; }
+    double desfase_z_mm() const noexcept { return desfase_z_m_ * 1000.0; }
+    void set_desfase_z_mm(double dz_mm) noexcept { desfase_z_m_ = dz_mm * 0.001; }
+
+    double angulo_giro_ejes_deg() const noexcept { return angulo_giro_ejes_deg_; }
+    void set_angulo_giro_ejes_deg(double deg) noexcept { angulo_giro_ejes_deg_ = deg; }
+    double angulo_ejes_locales_deg() const noexcept { return angulo_giro_ejes_deg_; }
+    void set_angulo_ejes_locales_deg(double deg) noexcept { angulo_giro_ejes_deg_ = deg; }
+
+    bool invertir_eje_z() const noexcept { return invertir_eje_z_; }
+    void set_invertir_eje_z(bool inv) noexcept { invertir_eje_z_ = inv; }
+
+    double tamano_discretizacion_m() const noexcept { return tamano_discretizacion_m_; }
+    void set_tamano_discretizacion_m(double h_m) noexcept;
+    double tamano_max_triangulo_m() const noexcept { return tamano_discretizacion_m_; }
+    void set_tamano_max_triangulo_m(double h_m) noexcept { set_tamano_discretizacion_m(h_m); }
+
+    model::FactoresRigidezLamina& factores_rigidez_mut() noexcept { return factores_rigidez_; }
+    const model::FactoresRigidezLamina& factores_rigidez() const noexcept { return factores_rigidez_; }
+    void set_factores_rigidez_simplificados(double f_axil, double f_flex, double f_cort) noexcept;
+
+    // Vinculación exterior/interior de arista seleccionada (`lamef_vinc_ext_aristas`, `lamef_vinc_int_aristas`)
+    std::uint32_t arista_activa_index() const noexcept { return arista_activa_idx_; }
+    void set_arista_activa_index(std::uint32_t idx) noexcept { arista_activa_idx_ = idx; }
+
+    model::TipoVinculacionInteriorArista vinc_interior_arista() const noexcept { return vinc_int_arista_; }
+    void set_vinc_interior_arista(model::TipoVinculacionInteriorArista v) noexcept { vinc_int_arista_ = v; }
+    void set_vinculacion_interior_arista(std::uint32_t idx, model::TipoVinculacionInterior v) noexcept {
+        arista_activa_idx_ = idx;
+        if (v == model::TipoVinculacionInterior::Articulado) {
+            vinc_int_arista_ = model::TipoVinculacionInteriorArista::Articulada;
+        } else {
+            vinc_int_arista_ = model::TipoVinculacionInteriorArista::Empotrada;
+        }
+    }
+
+    model::VinculacionExterior vinc_exterior_arista() const noexcept { return vinc_ext_arista_; }
+    void set_vinc_exterior_arista(model::VinculacionExterior v) noexcept { vinc_ext_arista_ = v; }
+    void set_vinculacion_exterior_arista(std::uint32_t idx, model::VinculacionExterior v) noexcept {
+        arista_activa_idx_ = idx;
+        vinc_ext_arista_ = v;
+    }
+
+    double rigidez_elastica_arista_kz_kn_m2() const noexcept { return rigidez_elastica_arista_kz_kn_m2_; }
+    void set_rigidez_elastica_arista_kz_kn_m2(double kz) noexcept { rigidez_elastica_arista_kz_kn_m2_ = std::max(0.0, kz); }
+
+    bool aplicar_vinc_a_todas_las_aristas() const noexcept { return aplicar_vinc_todas_aristas_; }
+    void set_aplicar_vinc_a_todas_las_aristas(bool all) noexcept { aplicar_vinc_todas_aristas_ = all; }
+
+    // Bandas de integración Wood-Armer (`lamef_bandas_integracion`)
+    const std::vector<model::BandaIntegracionLamina>& bandas_integracion() const noexcept { return bandas_; }
+    std::vector<model::BandaIntegracionLamina>& bandas_integracion_mut() noexcept { return bandas_; }
+    void add_banda_integracion(std::string_view nombre,
+                               const core::Vec3d& p_ini,
+                               const core::Vec3d& p_fin,
+                               double ancho_izq_m = 0.50,
+                               double ancho_der_m = 0.50);
+    void remove_ultima_banda_integracion() noexcept {
+        if (!bandas_.empty()) bandas_.pop_back();
+    }
+    void clear_bandas_integracion() noexcept { bandas_.clear(); }
+
+    const std::string& nueva_banda_nombre() const noexcept { return nueva_banda_nombre_; }
+    void set_nueva_banda_nombre(std::string n) { nueva_banda_nombre_ = std::move(n); }
+    double nueva_banda_ancho_izq_m() const noexcept { return nueva_banda_ancho_izq_m_; }
+    void set_nueva_banda_ancho_izq_m(double w) noexcept { nueva_banda_ancho_izq_m_ = std::clamp(w, 0.05, 20.0); }
+    double nueva_banda_ancho_der_m() const noexcept { return nueva_banda_ancho_der_m_; }
+    void set_nueva_banda_ancho_der_m(double w) noexcept { nueva_banda_ancho_der_m_ = std::clamp(w, 0.05, 20.0); }
+
+    static std::string_view nombre_familia(model::FamiliaMaterialLamina fam) noexcept;
+    static std::string_view nombre_enrase(model::EnraseLamina enr) noexcept;
+    static std::string_view nombre_vinc_int_arista(model::TipoVinculacionInteriorArista v) noexcept;
+    static std::vector<std::string> materiales_disponibles(model::FamiliaMaterialLamina fam);
+    std::vector<std::string> materiales_disponibles() const { return materiales_disponibles(familia_); }
+
+    std::string resumen_diagnostico() const;
+    std::string resumen_estado() const { return resumen_diagnostico(); }
+
+private:
+    std::vector<std::uint32_t> target_lamina_ids_;
+    double espesor_m_{0.20};
+    model::FamiliaMaterialLamina familia_{model::FamiliaMaterialLamina::Hormigon};
+    std::string material_{"C25/30"};
+    double modulo_elasticidad_mpa_{31000.0};
+    double coef_poisson_{0.20};
+    double peso_especifico_kn_m3_{25.0};
+    bool incluir_peso_propio_{true};
+    model::EnraseLamina enrase_{model::EnraseLamina::PlanoMedio};
+    double desfase_z_m_{0.0};
+    double angulo_giro_ejes_deg_{0.0};
+    bool invertir_eje_z_{false};
+    double tamano_discretizacion_m_{1.00};
+    model::FactoresRigidezLamina factores_rigidez_{};
+
+    std::uint32_t arista_activa_idx_{0};
+    model::TipoVinculacionInteriorArista vinc_int_arista_{model::TipoVinculacionInteriorArista::Empotrada};
+    model::VinculacionExterior vinc_ext_arista_{model::VinculacionExterior::Libre};
+    double rigidez_elastica_arista_kz_kn_m2_{0.0};
+    bool aplicar_vinc_todas_aristas_{false};
+
+    std::vector<model::BandaIntegracionLamina> bandas_;
+    std::string nueva_banda_nombre_{"Banda 1"};
+    double nueva_banda_ancho_izq_m_{0.50};
+    double nueva_banda_ancho_der_m_{0.50};
+};
+
+/**
+ * @brief Entrada de catálogo comercial de fabricante de perfiles (`biblioteca_catalogos`).
+ */
+struct CatalogoFabricantePerfilesInfo {
+    std::string id;
+    std::string fabricante;
+    std::string descripcion;
+    model::FamiliaMaterialPerfil familia{model::FamiliaMaterialPerfil::AceroLaminado};
+    std::vector<std::string> series_incluidas;
+    bool instalado{true};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Biblioteca de Perfiles y Catálogos
+ * de Fabricante (`Gestion_biblioteca_perfiles`, `biblioteca_catalogos` /
+ * `ActiveModalDialog::BibliotecaPerfiles` — Fase 17 / A-047).
+ */
+class DialogoBibliotecaPerfiles {
+public:
+    static constexpr int kWidthPx  = 840;
+    static constexpr int kHeightPx = 560;
+
+    DialogoBibliotecaPerfiles();
+
+    void load_from_obra(const model::Obra& obra);
+
+    model::FamiliaMaterialPerfil familia_activa() const noexcept { return familia_activa_; }
+    model::FamiliaMaterialPerfil familia() const noexcept { return familia_activa_; }
+    void seleccionar_familia(const model::Obra& obra, model::FamiliaMaterialPerfil fam);
+
+    const std::string& serie_activa() const noexcept { return serie_activa_; }
+    void seleccionar_serie(const model::Obra& obra, std::string_view serie_name);
+
+    const std::string& perfil_seleccionado() const noexcept { return perfil_seleccionado_; }
+    const std::string& perfil_activo() const noexcept { return perfil_seleccionado_; }
+    void seleccionar_perfil(const model::Obra& obra, std::string_view perfil_ref);
+
+    const model::ProfileSectionProperties& borrador_perfil() const noexcept { return draft_profile_; }
+    model::ProfileSectionProperties& borrador_perfil_mut() noexcept { return draft_profile_; }
+    const model::ProfileSectionProperties& perfil_borrador() const noexcept { return draft_profile_; }
+    model::ProfileSectionProperties& perfil_borrador_mut() noexcept { return draft_profile_; }
+
+    void set_borrador_referencia_y_serie(std::string ref, std::string serie);
+    void set_borrador_dimensiones_mm(double h_mm, double b_mm, double tw_mm, double tf_mm, double r_mm = 8.0) noexcept;
+    void recalcular_propiedades_borrador() noexcept;
+
+    // Añade o actualiza el perfil borrador en ProfileLibraryManager de la obra
+    bool registrar_perfil_en_obra(model::Obra& obra);
+
+    // Importa un catálogo completo de fabricante (ArcelorMittal, Brausa, MetalPerf, Kingspan, Condesa, Egoin)
+    std::size_t importar_catalogo_fabricante(model::Obra& obra, std::string_view fabricante_id);
+    std::size_t importar_catalogo_fabricante(model::Obra& obra, std::size_t cat_idx) {
+        if (cat_idx >= catalogos_fabricantes_.size()) return 0;
+        return importar_catalogo_fabricante(obra, catalogos_fabricantes_[cat_idx].id);
+    }
+
+    const std::vector<CatalogoFabricantePerfilesInfo>& catalogos_fabricantes() const noexcept {
+        return catalogos_fabricantes_;
+    }
+    std::size_t catalogo_fabricante_activo_index() const noexcept { return catalogo_fab_idx_; }
+    void set_catalogo_fabricante_activo_index(std::size_t idx) noexcept;
+
+    std::vector<std::string> series_disponibles(const model::Obra& obra) const;
+    std::vector<std::string> list_series(const model::Obra& obra) const { return series_disponibles(obra); }
+    std::vector<model::ProfileSectionProperties> perfiles_de_serie_activa(const model::Obra& obra) const;
+    std::vector<std::string> list_perfiles(const model::Obra& obra) const {
+        std::vector<std::string> out;
+        for (const auto& p : perfiles_de_serie_activa(obra)) out.push_back(p.referencia);
+        return out;
+    }
+
+    const std::string& ultimo_mensaje_estado() const noexcept { return ultimo_mensaje_; }
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    model::FamiliaMaterialPerfil familia_activa_{model::FamiliaMaterialPerfil::AceroLaminado};
+    std::string serie_activa_{"IPE"};
+    std::string perfil_seleccionado_{"IPE 200"};
+    model::ProfileSectionProperties draft_profile_{};
+    std::vector<CatalogoFabricantePerfilesInfo> catalogos_fabricantes_;
+    std::size_t catalogo_fab_idx_{0};
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Opciones de referencias y etiquetas visibles en el lienzo 3D (`Planos_Referencias`,
+ * `Obra_opcs_numeracion`, `Obra_EtiquetasVigas` — Fase 17 / A-048).
+ */
+struct ConfiguracionReferenciasLienzo3d {
+    bool mostrar_numeracion_nudos{true};
+    bool mostrar_numeracion_barras{true};
+    bool mostrar_perfil_barras{true};
+    bool mostrar_longitud_barras{false};
+    bool mostrar_etiquetas_pilares_vigas{true};
+    bool mostrar_referencias_laminas_panyos{true};
+    std::string prefijo_nudos{"N"};
+    std::string prefijo_barras{"B"};
+    std::string prefijo_pilares{"P"};
+    std::string prefijo_vigas{"V-"};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Capas y Referencias del Lienzo 3D
+ * (`Planos_Referencias`, `Planos_MostrarOcultar`, `Obra_opcs_numeracion`, `Obra_EtiquetasVigas` /
+ * `ActiveModalDialog::GestionCapasReferencias` — Fase 17 / A-048).
+ */
+class DialogoGestionCapasReferencias {
+public:
+    static constexpr int kWidthPx  = 780;
+    static constexpr int kHeightPx = 540;
+
+    void load_from_obra(const model::Obra& obra,
+                        const DockingSystem& docking,
+                        const ConfiguracionReferenciasLienzo3d& refs);
+    bool apply_to_obra(model::Obra& obra,
+                       DockingSystem& docking,
+                       ConfiguracionReferenciasLienzo3d& out_refs) const;
+
+    const std::vector<model::EtiquetaCapa>& capas() const noexcept { return capas_; }
+    std::vector<model::EtiquetaCapa>& capas_mut() noexcept { return capas_; }
+
+    std::size_t selected_capa_index() const noexcept { return selected_capa_idx_; }
+    std::size_t selected_index() const noexcept { return selected_capa_idx_; }
+    void set_selected_capa_index(std::size_t idx) noexcept;
+    void set_selected_index(std::size_t idx) noexcept { set_selected_capa_index(idx); }
+
+    std::uint32_t add_nueva_capa(std::string_view nombre,
+                                 std::uint32_t color_rgb = 0x22C55E,
+                                 bool visible = true,
+                                 bool bloqueada = false);
+    bool delete_capa_seleccionada();
+    void toggle_capa_visible(std::size_t idx) noexcept;
+    void toggle_capa_bloqueada(std::size_t idx) noexcept;
+    void set_capa_color_rgb(std::size_t idx, std::uint32_t rgb) noexcept;
+    void set_capa_nombre(std::size_t idx, std::string nombre);
+
+    const std::string& nueva_capa_nombre() const noexcept { return nueva_capa_nombre_; }
+    void set_nueva_capa_nombre(std::string n) { nueva_capa_nombre_ = std::move(n); }
+    std::uint32_t nueva_capa_color_rgb() const noexcept { return nueva_capa_color_rgb_; }
+    void set_nueva_capa_color_rgb(std::uint32_t rgb) noexcept { nueva_capa_color_rgb_ = rgb; }
+
+    bool representar_usando_colores_capas() const noexcept { return representar_usando_colores_capas_; }
+    void set_representar_usando_colores_capas(bool v) noexcept { representar_usando_colores_capas_ = v; }
+
+    ConfiguracionReferenciasLienzo3d& referencias_mut() noexcept { return referencias_; }
+    const ConfiguracionReferenciasLienzo3d& referencias() const noexcept { return referencias_; }
+
+    std::string resumen_estado() const;
+
+private:
+    std::vector<model::EtiquetaCapa> capas_;
+    std::size_t selected_capa_idx_{0};
+    std::uint32_t capa_activa_id_{1};
+    bool representar_usando_colores_capas_{false};
+    std::string nueva_capa_nombre_{"Estructura Principal"};
+    std::uint32_t nueva_capa_color_rgb_{0x0080FF};
+    ConfiguracionReferenciasLienzo3d referencias_{};
+};
+
 } // namespace cypeclon::gui
 
 
