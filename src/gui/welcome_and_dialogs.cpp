@@ -4812,6 +4812,528 @@ std::string DialogoGestionCapasReferencias::resumen_estado() const {
     return oss.str();
 }
 
+// ============================================================================
+// FASE 18 (A-050 y A-051): Implementación de DialogoNivelesPlantas,
+// DialogoCuadrosTirantesRotulas y DialogoCompositorPlanosObra
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// DialogoNivelesPlantas (`Planos_Niveles`, `Obra_Plantas`, `pngrupla.dll`)
+// ----------------------------------------------------------------------------
+
+void DialogoNivelesPlantas::load_from_obra(const model::Obra& obra) {
+    niveles_ = obra.estructura().niveles;
+    if (niveles_.empty()) {
+        niveles_.push_back({1, "Planta Baja", 0.0, 3.0, 1, true});
+        niveles_.push_back({2, "Planta 1",    3.0, 3.0, 1, true});
+    }
+    selected_idx_ = 0;
+    sync_edit_fields_from_selection();
+}
+
+void DialogoNivelesPlantas::sync_edit_fields_from_selection() {
+    if (selected_idx_ < niveles_.size()) {
+        const auto& n = niveles_[selected_idx_];
+        edit_nombre_ = n.nombre;
+        edit_cota_z_m_ = n.cota_z_m;
+        edit_altura_m_ = n.altura_m;
+        edit_grupo_id_ = n.grupo_id;
+    }
+}
+
+void DialogoNivelesPlantas::set_selected_index(std::size_t idx) noexcept {
+    if (idx < niveles_.size()) {
+        selected_idx_ = idx;
+        sync_edit_fields_from_selection();
+    }
+}
+
+std::uint32_t DialogoNivelesPlantas::add_nivel(
+    std::string_view nombre,
+    double cota_z_m,
+    double altura_entreplanta_m,
+    std::uint32_t grupo_id,
+    bool visible) {
+    std::uint32_t max_id = 0;
+    for (const auto& nv : niveles_) {
+        max_id = std::max(max_id, nv.id);
+    }
+    model::NivelPlanta nuevo{};
+    nuevo.id = max_id + 1;
+    nuevo.nombre = nombre.empty() ? ("Planta " + std::to_string(nuevo.id)) : std::string(nombre);
+    nuevo.cota_z_m = cota_z_m;
+    nuevo.altura_m = std::max(0.10, altura_entreplanta_m);
+    nuevo.grupo_id = std::max<std::uint32_t>(1, grupo_id);
+    nuevo.visible = visible;
+    niveles_.push_back(nuevo);
+    std::sort(niveles_.begin(), niveles_.end(), [](const model::NivelPlanta& a, const model::NivelPlanta& b) {
+        return a.cota_z_m < b.cota_z_m;
+    });
+    for (std::size_t i = 0; i < niveles_.size(); ++i) {
+        if (niveles_[i].id == nuevo.id) {
+            selected_idx_ = i;
+            break;
+        }
+    }
+    sync_edit_fields_from_selection();
+    return nuevo.id;
+}
+
+bool DialogoNivelesPlantas::edit_selected_nivel(
+    std::string_view nombre,
+    double cota_z_m,
+    double altura_entreplanta_m,
+    std::uint32_t grupo_id,
+    bool visible) {
+    if (selected_idx_ >= niveles_.size()) {
+        return false;
+    }
+    auto& nv = niveles_[selected_idx_];
+    if (!nombre.empty()) nv.nombre = std::string(nombre);
+    nv.cota_z_m = cota_z_m;
+    nv.altura_m = std::max(0.10, altura_entreplanta_m);
+    nv.grupo_id = std::max<std::uint32_t>(1, grupo_id);
+    nv.visible = visible;
+    sync_edit_fields_from_selection();
+    return true;
+}
+
+bool DialogoNivelesPlantas::delete_selected_nivel() {
+    if (niveles_.empty() || selected_idx_ >= niveles_.size()) {
+        return false;
+    }
+    niveles_.erase(niveles_.begin() + static_cast<std::ptrdiff_t>(selected_idx_));
+    if (!niveles_.empty() && selected_idx_ >= niveles_.size()) {
+        selected_idx_ = niveles_.size() - 1;
+    } else if (niveles_.empty()) {
+        selected_idx_ = 0;
+    }
+    sync_edit_fields_from_selection();
+    return true;
+}
+
+void DialogoNivelesPlantas::toggle_nivel_visible(std::size_t idx) noexcept {
+    if (idx < niveles_.size()) {
+        niveles_[idx].visible = !niveles_[idx].visible;
+    }
+}
+
+std::uint32_t DialogoNivelesPlantas::create_planta_2d_view_for_selected(
+    cad::MdiViewManager& mdi_manager) const {
+    if (selected_idx_ >= niveles_.size()) {
+        return 0;
+    }
+    return mdi_manager.create_view_planta_nivel(niveles_[selected_idx_]);
+}
+
+std::size_t DialogoNivelesPlantas::create_all_planta_2d_views(
+    cad::MdiViewManager& mdi_manager) const {
+    std::size_t created = 0;
+    for (const auto& nv : niveles_) {
+        if (!nv.visible) continue;
+        bool exists = false;
+        for (const auto& vw : mdi_manager.views()) {
+            if (vw.type == cad::MdiViewType::VistaPlantaNivel && vw.nivel_planta_id == nv.id) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            if (mdi_manager.create_view_planta_nivel(nv) != 0) {
+                ++created;
+            }
+        }
+    }
+    return created;
+}
+
+bool DialogoNivelesPlantas::apply_to_obra(
+    model::Obra& obra,
+    cad::MdiViewManager& mdi_manager,
+    bool create_2d_views) const {
+    obra.estructura_mut().niveles = niveles_;
+    std::uint32_t max_id = 0;
+    for (const auto& nv : niveles_) {
+        max_id = std::max(max_id, nv.id);
+    }
+    obra.estructura_mut().next_nivel_id = max_id + 1;
+    if (create_2d_views || generar_vistas_2d_al_aplicar_) {
+        create_all_planta_2d_views(mdi_manager);
+    }
+    return true;
+}
+
+std::string DialogoNivelesPlantas::resumen_estado() const {
+    std::size_t vis = 0;
+    double max_z = 0.0;
+    for (const auto& nv : niveles_) {
+        if (nv.visible) ++vis;
+        max_z = std::max(max_z, nv.cota_z_m);
+    }
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Niveles/Plantas: " << vis << "/" << niveles_.size()
+        << " visibles (Cota máx Z = " << max_z << " m)";
+    return oss.str();
+}
+
+// ----------------------------------------------------------------------------
+// DialogoCuadrosTirantesRotulas (`Barra_Tirantes`, `PO_rotulas`, `PO_asignar_rotulas`)
+// ----------------------------------------------------------------------------
+
+void DialogoCuadrosTirantesRotulas::load_from_obra(
+    const model::Obra& obra,
+    std::vector<std::uint32_t> target_barra_ids,
+    std::size_t initial_tab) {
+    active_tab_idx_ = initial_tab % 2;
+    target_barra_ids_ = std::move(target_barra_ids);
+    if (target_barra_ids_.empty()) {
+        for (const auto& b : obra.estructura().barras) {
+            if (b.es_tirante || b.tipo_estructural == model::TipoBarraEstructural::Tirante) {
+                target_barra_ids_.push_back(b.id);
+            }
+        }
+        if (target_barra_ids_.empty() && !obra.estructura().barras.empty()) {
+            target_barra_ids_.push_back(obra.estructura().barras.front().id);
+        }
+    }
+
+    if (target_barra_ids_.size() >= 2) {
+        diag1_id_ = target_barra_ids_[0];
+        diag2_id_ = target_barra_ids_[1];
+    } else if (obra.estructura().barras.size() >= 2) {
+        diag1_id_ = obra.estructura().barras[0].id;
+        diag2_id_ = obra.estructura().barras[1].id;
+    }
+
+    if (!obra.estructura().cuadros_tirantes.empty()) {
+        ultimo_cuadro_ = obra.estructura().cuadros_tirantes.back();
+    }
+
+    catalogo_rotulas_ = obra.estructura().catalogo_rotulas_plasticas;
+    if (catalogo_rotulas_.empty()) {
+        catalogo_rotulas_.push_back({1, "FEMA356-Acero-Flexion-M3", model::TipoRotulaPlastica::FlexionEjeFuerteM3, 0.03, 0.010, 0.025, 0.040, 0.050, 0.20});
+        catalogo_rotulas_.push_back({2, "FEMA356-Pilar-PM2M3",      model::TipoRotulaPlastica::InteraccionPM2M3,   0.03, 0.005, 0.015, 0.025, 0.035, 0.20});
+        catalogo_rotulas_.push_back({3, "FEMA356-Tirante-Axil-P",   model::TipoRotulaPlastica::AxilP,              0.02, 0.008, 0.020, 0.035, 0.045, 0.15});
+    }
+    selected_rotula_idx_ = 0;
+
+    if (!target_barra_ids_.empty()) {
+        if (const auto* b = obra.find_barra(target_barra_ids_.front())) {
+            asignar_ini_ = b->rotulas_plasticas.tiene_rotula_ini || true;
+            asignar_fin_ = b->rotulas_plasticas.tiene_rotula_fin || true;
+            if (b->rotulas_plasticas.pos_relativa_ini > 0.0 && b->rotulas_plasticas.pos_relativa_ini < 0.5) {
+                pos_rel_ini_ = b->rotulas_plasticas.pos_relativa_ini;
+            }
+            if (b->rotulas_plasticas.pos_relativa_fin > 0.5 && b->rotulas_plasticas.pos_relativa_fin <= 1.0) {
+                pos_rel_fin_ = b->rotulas_plasticas.pos_relativa_fin;
+            }
+        }
+    }
+
+    ultimo_mensaje_ = "Cuadros de tirantes: " + std::to_string(obra.estructura().cuadros_tirantes.size()) +
+                      " | Catálogo de rótulas FEMA 356: " + std::to_string(catalogo_rotulas_.size()) + " tipos.";
+}
+
+model::CuadroArriostramientoTirantes DialogoCuadrosTirantesRotulas::validar_y_registrar_cuadro_tirantes(
+    model::Obra& obra) {
+    ultimo_cuadro_ = obra.emparejar_tirantes_recuadro(diag1_id_, diag2_id_, tol_coplanar_m_);
+    ultimo_mensaje_ = ultimo_cuadro_.mensaje_validacion.empty()
+                          ? ("Cuadro de tirantes #" + std::to_string(ultimo_cuadro_.id) + " procesado.")
+                          : ultimo_cuadro_.mensaje_validacion;
+    return ultimo_cuadro_;
+}
+
+std::size_t DialogoCuadrosTirantesRotulas::detectar_y_registrar_todos_los_cuadros_tirantes(
+    model::Obra& obra) {
+    std::vector<std::uint32_t> tirantes_ids;
+    for (const auto& b : obra.estructura().barras) {
+        if (b.es_tirante || b.tipo_estructural == model::TipoBarraEstructural::Tirante ||
+            b.perfil.starts_with("R ") || b.perfil.starts_with("R")) {
+            tirantes_ids.push_back(b.id);
+        }
+    }
+    std::size_t creados = 0;
+    for (std::size_t i = 0; i + 1 < tirantes_ids.size(); i += 2) {
+        const auto c = obra.emparejar_tirantes_recuadro(tirantes_ids[i], tirantes_ids[i + 1], std::max(0.15, tol_coplanar_m_));
+        if (c.geometricamente_valido) {
+            ultimo_cuadro_ = c;
+            ++creados;
+        }
+    }
+    ultimo_mensaje_ = "Detección automática de cruces de San Andrés: " + std::to_string(creados) +
+                      " cuadros arriostrados válidos registrados.";
+    return creados;
+}
+
+void DialogoCuadrosTirantesRotulas::set_selected_rotula_index(std::size_t idx) noexcept {
+    if (!catalogo_rotulas_.empty()) {
+        selected_rotula_idx_ = idx % catalogo_rotulas_.size();
+    }
+}
+
+const model::DefinicionRotulaPlastica& DialogoCuadrosTirantesRotulas::rotula_activa() const noexcept {
+    static const model::DefinicionRotulaPlastica kFallback{};
+    if (catalogo_rotulas_.empty()) return kFallback;
+    return catalogo_rotulas_[std::min(selected_rotula_idx_, catalogo_rotulas_.size() - 1)];
+}
+
+model::DefinicionRotulaPlastica& DialogoCuadrosTirantesRotulas::rotula_activa_mut() noexcept {
+    if (catalogo_rotulas_.empty()) {
+        catalogo_rotulas_.push_back({});
+    }
+    return catalogo_rotulas_[std::min(selected_rotula_idx_, catalogo_rotulas_.size() - 1)];
+}
+
+std::uint32_t DialogoCuadrosTirantesRotulas::add_definicion_rotula(
+    std::string_view nombre,
+    model::TipoRotulaPlastica tipo,
+    double io_rad,
+    double ls_rad,
+    double cp_rad,
+    double endurecimiento) {
+    std::uint32_t max_id = 0;
+    for (const auto& r : catalogo_rotulas_) {
+        max_id = std::max(max_id, r.id);
+    }
+    model::DefinicionRotulaPlastica def{};
+    def.id = max_id + 1;
+    def.nombre = nombre.empty() ? ("FEMA356-Rotula-" + std::to_string(def.id)) : std::string(nombre);
+    def.tipo = tipo;
+    def.factor_endurecimiento_post_fluencia = std::clamp(endurecimiento, 0.0, 0.50);
+    def.rotacion_plastica_io_rad = std::max(0.001, io_rad);
+    def.rotacion_plastica_ls_rad = std::max(def.rotacion_plastica_io_rad + 0.001, ls_rad);
+    def.rotacion_plastica_cp_rad = std::max(def.rotacion_plastica_ls_rad + 0.001, cp_rad);
+    def.rotacion_plastica_ult_rad = def.rotacion_plastica_cp_rad * 1.25;
+    def.capacidad_residual_c = 0.20;
+    catalogo_rotulas_.push_back(def);
+    selected_rotula_idx_ = catalogo_rotulas_.size() - 1;
+    ultimo_mensaje_ = "Definición de rótula plástica '" + def.nombre + "' añadida (IO=" +
+                      std::to_string(def.rotacion_plastica_io_rad) + " rad, LS=" +
+                      std::to_string(def.rotacion_plastica_ls_rad) + " rad, CP=" +
+                      std::to_string(def.rotacion_plastica_cp_rad) + " rad).";
+    return def.id;
+}
+
+std::size_t DialogoCuadrosTirantesRotulas::asignar_rotula_activa_a_barras_seleccionadas(
+    model::Obra& obra) {
+    if (!catalogo_rotulas_.empty()) {
+        obra.estructura_mut().catalogo_rotulas_plasticas = catalogo_rotulas_;
+        std::uint32_t max_id = 0;
+        for (const auto& r : catalogo_rotulas_) max_id = std::max(max_id, r.id);
+        obra.estructura_mut().next_rotula_id = max_id + 1;
+    }
+
+    const auto& r_act = rotula_activa();
+    std::vector<std::uint32_t> ids = target_barra_ids_;
+    if (ids.empty()) {
+        for (const auto& b : obra.estructura().barras) {
+            ids.push_back(b.id);
+        }
+    }
+
+    std::size_t assigned = 0;
+    for (std::uint32_t bid : ids) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            b->rotulas_plasticas.tiene_rotula_ini = asignar_ini_;
+            b->rotulas_plasticas.rotula_ini_id = r_act.id;
+            b->rotulas_plasticas.pos_relativa_ini = pos_rel_ini_;
+            b->rotulas_plasticas.tiene_rotula_fin = asignar_fin_;
+            b->rotulas_plasticas.rotula_fin_id = r_act.id;
+            b->rotulas_plasticas.pos_relativa_fin = pos_rel_fin_;
+            ++assigned;
+        }
+    }
+    ultimo_mensaje_ = "Rótula plástica '" + r_act.nombre + "' asignada a " +
+                      std::to_string(assigned) + " barra(s) (x_ini=" +
+                      std::to_string(core::round_decimals(pos_rel_ini_, 2)) + ", x_fin=" +
+                      std::to_string(core::round_decimals(pos_rel_fin_, 2)) + ").";
+    return assigned;
+}
+
+bool DialogoCuadrosTirantesRotulas::apply_to_obra(model::Obra& obra) {
+    if (!catalogo_rotulas_.empty()) {
+        obra.estructura_mut().catalogo_rotulas_plasticas = catalogo_rotulas_;
+        std::uint32_t max_id = 0;
+        for (const auto& r : catalogo_rotulas_) max_id = std::max(max_id, r.id);
+        obra.estructura_mut().next_rotula_id = max_id + 1;
+    }
+    if (active_tab_idx_ == 0) {
+        if (diag1_id_ != 0 && diag2_id_ != 0 && diag1_id_ != diag2_id_) {
+            validar_y_registrar_cuadro_tirantes(obra);
+        }
+    } else {
+        asignar_rotula_activa_a_barras_seleccionadas(obra);
+    }
+    return true;
+}
+
+std::string_view DialogoCuadrosTirantesRotulas::nombre_tipo_rotula(model::TipoRotulaPlastica t) noexcept {
+    switch (t) {
+        case model::TipoRotulaPlastica::FlexionEjeFuerteM3: return "Flexión eje fuerte M3 (Vigas)";
+        case model::TipoRotulaPlastica::FlexionEjeDebilM2:  return "Flexión eje débil M2";
+        case model::TipoRotulaPlastica::CortanteV2:         return "Cortante V2";
+        case model::TipoRotulaPlastica::AxilP:              return "Axil P (Tirantes / Arriostramientos)";
+        case model::TipoRotulaPlastica::InteraccionPM2M3:   return "Interacción P-M2-M3 (Pilares)";
+    }
+    return "Flexión eje fuerte M3";
+}
+
+// ----------------------------------------------------------------------------
+// DialogoCompositorPlanosObra (`Archivo_Planos`, `Obra_Mediciones`, `enplanos.dll`)
+// ----------------------------------------------------------------------------
+
+DialogoCompositorPlanosObra::DialogoCompositorPlanosObra() {
+    cajetin_.empresa = "CYPE Ingenieros / CypeClon C++20";
+    cajetin_.proyecto = "NaveIndustrial2027";
+    cajetin_.titulo_plano = "Plano General de Estructura 3D, Uniones, Cimentación y Mediciones";
+    cajetin_.escala = "1:100";
+    cajetin_.numero_plano = "PL-01";
+    cajetin_.fecha = "Nov 2026";
+}
+
+void DialogoCompositorPlanosObra::load_from_obra(
+    const model::Obra& obra,
+    const std::vector<connections::PlacaAnclaje3d>* baseplates,
+    const std::vector<connections::UnionEstructural3d>* connections,
+    const foundation::ModeloCompletoCimentacion* foundation_model) {
+    cajetin_.proyecto = obra.datos_generales().clave.empty()
+                            ? "ObraCypeClon"
+                            : obra.datos_generales().clave;
+    if (cajetin_.titulo_plano.empty()) {
+        cajetin_.titulo_plano = obra.datos_generales().descripcion;
+    }
+    recomponer_en_vivo(obra, baseplates, connections, foundation_model);
+}
+
+void DialogoCompositorPlanosObra::toggle_detalle_constructivo(std::string_view codigo) {
+    const std::string c(codigo);
+    auto it = std::find(detalles_codigos_.begin(), detalles_codigos_.end(), c);
+    if (it != detalles_codigos_.end()) {
+        detalles_codigos_.erase(it);
+    } else {
+        detalles_codigos_.push_back(c);
+    }
+}
+
+bool DialogoCompositorPlanosObra::tiene_detalle_constructivo(std::string_view codigo) const noexcept {
+    return std::find(detalles_codigos_.begin(), detalles_codigos_.end(), codigo) != detalles_codigos_.end();
+}
+
+void DialogoCompositorPlanosObra::recomponer_en_vivo(
+    const model::Obra& obra,
+    const std::vector<connections::PlacaAnclaje3d>* baseplates,
+    const std::vector<connections::UnionEstructural3d>* connections,
+    const foundation::ModeloCompletoCimentacion* foundation_model) {
+    cajetin_.escala = "1:" + std::to_string(static_cast<int>(std::round(escala_)));
+    medicion_actual_ = io::ReportsDrawingsBimEngine::compute_structure_takeoff(obra, baseplates);
+
+    hoja_actual_ = io::ReportsDrawingsBimEngine::compose_drawing_sheet(
+        obra,
+        tipo_activo_,
+        formato_,
+        escala_,
+        inc_placas_ ? baseplates : nullptr,
+        inc_uniones_ ? connections : nullptr,
+        inc_cimentacion_ ? foundation_model : nullptr,
+        detalles_codigos_);
+
+    // Sincronizar campos personalizados del cajetín
+    hoja_actual_.cajetin = cajetin_;
+
+    // Añadir en la hoja textos de los cuadros adicionales seleccionados (Pórticos, Pilares, Mediciones)
+    double y_extra_mm = hoja_actual_.alto_hoja_mm - 28.0;
+    if (inc_porticos_ && !obra.estructura().porticos_vigas.empty()) {
+        hoja_actual_.textos.push_back({"CYPE_VIGAS_HA", {22.0, y_extra_mm}, 2.4,
+            "CUADRO DE PORTICOS DE VIGAS H.A.: " + std::to_string(obra.estructura().porticos_vigas.size()) + " porticos dimensionados"});
+        y_extra_mm -= 6.0;
+    }
+    if (inc_pilares_ && !obra.estructura().pilares.empty()) {
+        hoja_actual_.textos.push_back({"CYPE_PILARES_HA", {22.0, y_extra_mm}, 2.4,
+            "CUADRO DE PILARES H.A.: " + std::to_string(obra.estructura().pilares.size()) + " pilares en cuadro"});
+        y_extra_mm -= 6.0;
+    }
+    if (inc_mediciones_) {
+        std::ostringstream med_oss;
+        med_oss << std::fixed << std::setprecision(1)
+                << "CUADRO DE MEDICIONES (mppzperf.dll): Acero Lam. = " << medicion_actual_.peso_total_acero_laminado_kg
+                << " kg | Acero Conf. = " << medicion_actual_.peso_total_acero_conformado_kg
+                << " kg | Pintura = " << medicion_actual_.superficie_total_pintura_m2
+                << " m2 | Long. Total = " << medicion_actual_.longitud_total_barras_m << " m";
+        hoja_actual_.textos.push_back({"CYPE_TEXTOS", {22.0, y_extra_mm}, 2.3, med_oss.str()});
+    }
+
+    std::ostringstream st;
+    st << std::fixed << std::setprecision(0)
+       << "Hoja " << nombre_formato_hoja(formato_) << " (" << hoja_actual_.ancho_hoja_mm << "x" << hoja_actual_.alto_hoja_mm
+       << " mm) | Escala " << cajetin_.escala << " | " << hoja_actual_.lineas.size() << " líneas, "
+       << hoja_actual_.textos.size() << " textos, " << hoja_actual_.detalles_insertados.size()
+       << " detalles constructivos | Acero total: "
+       << std::setprecision(1)
+       << (medicion_actual_.peso_total_acero_laminado_kg + medicion_actual_.peso_total_acero_conformado_kg) << " kg.";
+    ultimo_mensaje_ = st.str();
+}
+
+std::string DialogoCompositorPlanosObra::exportar_dxf() const {
+    return io::ReportsDrawingsBimEngine::export_drawing_to_dxf(hoja_actual_);
+}
+
+std::string DialogoCompositorPlanosObra::exportar_svg_dwg() const {
+    return io::ReportsDrawingsBimEngine::export_drawing_to_svg_dwg_xml(hoja_actual_);
+}
+
+std::string DialogoCompositorPlanosObra::exportar_pdf() const {
+    return io::ReportsDrawingsBimEngine::export_drawing_to_pdf(hoja_actual_);
+}
+
+bool DialogoCompositorPlanosObra::exportar_a_fichero(
+    const std::filesystem::path& path,
+    std::string_view formato_ext,
+    std::string& out_payload) const {
+    const std::string ext_up = core::StringUtils::to_upper(formato_ext);
+    if (ext_up.find("PDF") != std::string::npos) {
+        out_payload = exportar_pdf();
+    } else if (ext_up.find("SVG") != std::string::npos || ext_up.find("DWG") != std::string::npos) {
+        out_payload = exportar_svg_dwg();
+    } else {
+        out_payload = exportar_dxf();
+    }
+    if (out_payload.empty() || path.empty()) {
+        return false;
+    }
+    std::ofstream ofs(path, std::ios::binary);
+    if (!ofs) {
+        return false;
+    }
+    ofs.write(out_payload.data(), static_cast<std::streamsize>(out_payload.size()));
+    return ofs.good();
+}
+
+std::string_view DialogoCompositorPlanosObra::nombre_formato_hoja(io::FormatoHojaPlano f) noexcept {
+    switch (f) {
+        case io::FormatoHojaPlano::ISO_A4: return "ISO A4 (297x210 mm)";
+        case io::FormatoHojaPlano::ISO_A3: return "ISO A3 (420x297 mm)";
+        case io::FormatoHojaPlano::ISO_A2: return "ISO A2 (594x420 mm)";
+        case io::FormatoHojaPlano::ISO_A1: return "ISO A1 (841x594 mm)";
+        case io::FormatoHojaPlano::ISO_A0: return "ISO A0 (1189x841 mm)";
+    }
+    return "ISO A1 (841x594 mm)";
+}
+
+std::string_view DialogoCompositorPlanosObra::nombre_tipo_plano(io::TipoPlanoObra t) noexcept {
+    switch (t) {
+        case io::TipoPlanoObra::Estructura3D:               return "Estructura 3D y Perfiles";
+        case io::TipoPlanoObra::Plano2D:                    return "Planos 2D y Alzados";
+        case io::TipoPlanoObra::PorticosVigasHA:            return "Pórticos de Vigas H.A.";
+        case io::TipoPlanoObra::CuadroYDespiecePilares:     return "Cuadro y Despiece de Pilares";
+        case io::TipoPlanoObra::UnionesMetalicas:           return "Uniones Metálicas Soldadas/Atornilladas";
+        case io::TipoPlanoObra::PlacasAnclaje:              return "Placas de Anclaje y Arranques";
+        case io::TipoPlanoObra::PlantaYDespieceCimentacion: return "Planta y Despiece de Cimentación";
+        case io::TipoPlanoObra::EsquemaCargas:              return "Esquema de Cargas por Hipótesis";
+    }
+    return "Estructura 3D y Perfiles";
+}
+
 } // namespace cypeclon::gui
 
 

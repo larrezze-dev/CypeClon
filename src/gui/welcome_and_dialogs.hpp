@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cad/cad_engine.hpp"
 #include "cad/results_visualization_engine.hpp"
 #include "codes/design_check_engine.hpp"
 #include "codes/normativa_engine.hpp"
@@ -2145,6 +2146,269 @@ private:
     std::string nueva_capa_nombre_{"Estructura Principal"};
     std::uint32_t nueva_capa_color_rgb_{0x0080FF};
     ConfiguracionReferenciasLienzo3d referencias_{};
+};
+
+// ============================================================================
+// FASE 18 (A-049, A-050, A-051 / P-19.1, P-19.2, P-19.3 / T-034, T-035, T-036):
+//   - A-049: Proyección 2D/3D de Etiquetas, Numeración y Referencias sobre el Lienzo OpenGL
+//   - A-050: Diálogos Modales de Niveles/Plantas (`Planos_Niveles`, `pngrupla.dll`) y
+//            Cuadros de Tirantes / Rótulas Plásticas (`Barra_Tirantes`, `PO_rotulas`, `PO_asignar_rotulas`)
+//   - A-051: Diálogo Modal de Composición y Previsualización Gráfica de Planos de Obra
+//            (`Archivo_Planos`, `enplanos.dll`, `cypeplan.dll`) y Mediciones (`Obra_Mediciones`)
+// ============================================================================
+
+/**
+ * @brief Etiqueta 3D proyectada a coordenadas de pantalla 2D sobre el viewport OpenGL
+ * (`Camera3d::project_to_screen` — Fase 18 / A-049).
+ */
+struct ProjectedViewportLabel2d {
+    cad::EntityKind kind{cad::EntityKind::Nudo};
+    std::uint32_t entity_id{0};
+    core::Vec3d world_pos{0.0, 0.0, 0.0};
+    int screen_x{0};
+    int screen_y{0};
+    double ndc_depth_z{0.0};
+    std::string text;
+    std::uint32_t color_rgb{0x1E3A8A};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Niveles y Plantas Horizontales
+ * (`Planos_Niveles`, `Obra_Plantas`, `Obra_niveles`, `pngrupla.dll` /
+ * `ActiveModalDialog::NivelesPlantas` — Fase 18 / A-050).
+ */
+class DialogoNivelesPlantas {
+public:
+    static constexpr int kWidthPx  = 740;
+    static constexpr int kHeightPx = 500;
+
+    void load_from_obra(const model::Obra& obra);
+    bool apply_to_obra(model::Obra& obra,
+                       cad::MdiViewManager& mdi_manager,
+                       bool create_2d_views = false) const;
+
+    const std::vector<model::NivelPlanta>& niveles() const noexcept { return niveles_; }
+    std::vector<model::NivelPlanta>& niveles_mut() noexcept { return niveles_; }
+
+    std::size_t selected_index() const noexcept { return selected_idx_; }
+    void set_selected_index(std::size_t idx) noexcept;
+
+    std::uint32_t add_nivel(std::string_view nombre,
+                            double cota_z_m,
+                            double altura_entreplanta_m = 3.0,
+                            std::uint32_t grupo_id = 1,
+                            bool visible = true);
+    bool edit_selected_nivel(std::string_view nombre,
+                             double cota_z_m,
+                             double altura_entreplanta_m,
+                             std::uint32_t grupo_id,
+                             bool visible);
+    bool delete_selected_nivel();
+    void toggle_nivel_visible(std::size_t idx) noexcept;
+
+    // Generadores rápidos de vistas 2D de planta y rejilla asociada a un nivel
+    std::uint32_t create_planta_2d_view_for_selected(cad::MdiViewManager& mdi_manager) const;
+    std::size_t create_all_planta_2d_views(cad::MdiViewManager& mdi_manager) const;
+
+    const std::string& edit_nombre() const noexcept { return edit_nombre_; }
+    void set_edit_nombre(std::string n) { edit_nombre_ = std::move(n); }
+    double edit_cota_z_m() const noexcept { return edit_cota_z_m_; }
+    void set_edit_cota_z_m(double z) noexcept { edit_cota_z_m_ = z; }
+    double edit_altura_m() const noexcept { return edit_altura_m_; }
+    void set_edit_altura_m(double h) noexcept { edit_altura_m_ = std::max(0.10, h); }
+    std::uint32_t edit_grupo_id() const noexcept { return edit_grupo_id_; }
+    void set_edit_grupo_id(std::uint32_t g) noexcept { edit_grupo_id_ = std::max<std::uint32_t>(1, g); }
+    bool generar_vistas_2d_al_aplicar() const noexcept { return generar_vistas_2d_al_aplicar_; }
+    void set_generar_vistas_2d_al_aplicar(bool v) noexcept { generar_vistas_2d_al_aplicar_ = v; }
+
+    std::string resumen_estado() const;
+
+private:
+    void sync_edit_fields_from_selection();
+
+    std::vector<model::NivelPlanta> niveles_;
+    std::size_t selected_idx_{0};
+    std::string edit_nombre_{"Planta 1"};
+    double edit_cota_z_m_{3.0};
+    double edit_altura_m_{3.0};
+    std::uint32_t edit_grupo_id_{1};
+    bool generar_vistas_2d_al_aplicar_{true};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Cuadros de Arriostramiento de Tirantes en Cruz de San Andrés
+ * y Definición/Asignación de Rótulas Plásticas FEMA 356 / ASCE 41
+ * (`Barra_Tirantes`, `Barra_EmparejarArriostramientos`, `PO_rotulas`, `PO_asignar_rotulas`,
+ * `Barra_rotulas_plasticas`, `Calculo_BibRotulasPlasticas` /
+ * `ActiveModalDialog::CuadrosTirantesRotulas` — Fase 18 / A-050).
+ */
+class DialogoCuadrosTirantesRotulas {
+public:
+    static constexpr int kWidthPx  = 820;
+    static constexpr int kHeightPx = 560;
+
+    void load_from_obra(const model::Obra& obra,
+                        std::vector<std::uint32_t> target_barra_ids = {},
+                        std::size_t initial_tab = 0);
+    bool apply_to_obra(model::Obra& obra);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    // --- Pestaña 0: Cuadros de Arriostramiento de Tirantes (`Barra_Tirantes`) ---
+    std::uint32_t barra_diagonal_1_id() const noexcept { return diag1_id_; }
+    void set_barra_diagonal_1_id(std::uint32_t bid) noexcept { diag1_id_ = bid; }
+    std::uint32_t barra_diagonal_2_id() const noexcept { return diag2_id_; }
+    void set_barra_diagonal_2_id(std::uint32_t bid) noexcept { diag2_id_ = bid; }
+    double tolerancia_coplanar_m() const noexcept { return tol_coplanar_m_; }
+    void set_tolerancia_coplanar_m(double tol) noexcept { tol_coplanar_m_ = std::clamp(tol, 1e-4, 2.0); }
+
+    model::CuadroArriostramientoTirantes validar_y_registrar_cuadro_tirantes(model::Obra& obra);
+    std::size_t detectar_y_registrar_todos_los_cuadros_tirantes(model::Obra& obra);
+    const model::CuadroArriostramientoTirantes& ultimo_cuadro_validado() const noexcept { return ultimo_cuadro_; }
+
+    // --- Pestaña 1: Biblioteca y Asignación de Rótulas Plásticas (`PO_rotulas`, `PO_asignar_rotulas`) ---
+    const std::vector<model::DefinicionRotulaPlastica>& catalogo_rotulas() const noexcept { return catalogo_rotulas_; }
+    std::vector<model::DefinicionRotulaPlastica>& catalogo_rotulas_mut() noexcept { return catalogo_rotulas_; }
+
+    std::size_t selected_rotula_index() const noexcept { return selected_rotula_idx_; }
+    void set_selected_rotula_index(std::size_t idx) noexcept;
+    const model::DefinicionRotulaPlastica& rotula_activa() const noexcept;
+    model::DefinicionRotulaPlastica& rotula_activa_mut() noexcept;
+
+    std::uint32_t add_definicion_rotula(
+        std::string_view nombre,
+        model::TipoRotulaPlastica tipo = model::TipoRotulaPlastica::FlexionEjeFuerteM3,
+        double io_rad = 0.010,
+        double ls_rad = 0.025,
+        double cp_rad = 0.040,
+        double endurecimiento = 0.03);
+
+    bool asignar_en_extremo_inicial() const noexcept { return asignar_ini_; }
+    void set_asignar_en_extremo_inicial(bool v) noexcept { asignar_ini_ = v; }
+    bool asignar_en_extremo_final() const noexcept { return asignar_fin_; }
+    void set_asignar_en_extremo_final(bool v) noexcept { asignar_fin_ = v; }
+    double pos_relativa_ini() const noexcept { return pos_rel_ini_; }
+    void set_pos_relativa_ini(double p) noexcept { pos_rel_ini_ = std::clamp(p, 0.0, 0.49); }
+    double pos_relativa_fin() const noexcept { return pos_rel_fin_; }
+    void set_pos_relativa_fin(double p) noexcept { pos_rel_fin_ = std::clamp(p, 0.51, 1.0); }
+
+    std::size_t asignar_rotula_activa_a_barras_seleccionadas(model::Obra& obra);
+
+    static std::string_view nombre_tipo_rotula(model::TipoRotulaPlastica t) noexcept;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+    std::vector<std::uint32_t> target_barra_ids_;
+
+    // Tirantes
+    std::uint32_t diag1_id_{1};
+    std::uint32_t diag2_id_{2};
+    double tol_coplanar_m_{0.05};
+    model::CuadroArriostramientoTirantes ultimo_cuadro_{};
+
+    // Rótulas plásticas FEMA 356
+    std::vector<model::DefinicionRotulaPlastica> catalogo_rotulas_;
+    std::size_t selected_rotula_idx_{0};
+    bool asignar_ini_{true};
+    bool asignar_fin_{true};
+    double pos_rel_ini_{0.05};
+    double pos_rel_fin_{0.95};
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Composición y Previsualización Gráfica de Planos de Obra
+ * y Mediciones Detalladas (`Archivo_Planos`, `Obra_Mediciones`, `enplanos.dll`, `cypeplan.dll` /
+ * `ActiveModalDialog::CompositorPlanosObra` — Fase 18 / A-051).
+ */
+class DialogoCompositorPlanosObra {
+public:
+    static constexpr int kWidthPx  = 900;
+    static constexpr int kHeightPx = 620;
+
+    DialogoCompositorPlanosObra();
+
+    void load_from_obra(
+        const model::Obra& obra,
+        const std::vector<connections::PlacaAnclaje3d>* baseplates = nullptr,
+        const std::vector<connections::UnionEstructural3d>* connections = nullptr,
+        const foundation::ModeloCompletoCimentacion* foundation_model = nullptr);
+
+    void recomponer_en_vivo(
+        const model::Obra& obra,
+        const std::vector<connections::PlacaAnclaje3d>* baseplates = nullptr,
+        const std::vector<connections::UnionEstructural3d>* connections = nullptr,
+        const foundation::ModeloCompletoCimentacion* foundation_model = nullptr);
+
+    io::FormatoHojaPlano formato_hoja() const noexcept { return formato_; }
+    void set_formato_hoja(io::FormatoHojaPlano f) noexcept { formato_ = f; }
+
+    double denominador_escala() const noexcept { return escala_; }
+    void set_denominador_escala(double esc) noexcept { escala_ = std::clamp(esc, 10.0, 1000.0); }
+
+    io::TipoPlanoObra tipo_plano_activo() const noexcept { return tipo_activo_; }
+    void set_tipo_plano_activo(io::TipoPlanoObra t) noexcept { tipo_activo_ = t; }
+
+    // Selección múltiple de tipos de planos a incluir y detalles constructivos (`EAC`, `EAM`, `CSZ`, `CCP`)
+    bool incluir_estructura_3d() const noexcept { return inc_estructura_3d_; }
+    void set_incluir_estructura_3d(bool v) noexcept { inc_estructura_3d_ = v; }
+    bool incluir_porticos_vigas() const noexcept { return inc_porticos_; }
+    void set_incluir_porticos_vigas(bool v) noexcept { inc_porticos_ = v; }
+    bool incluir_cuadro_pilares() const noexcept { return inc_pilares_; }
+    void set_incluir_cuadro_pilares(bool v) noexcept { inc_pilares_ = v; }
+    bool incluir_uniones_metalicas() const noexcept { return inc_uniones_; }
+    void set_incluir_uniones_metalicas(bool v) noexcept { inc_uniones_ = v; }
+    bool incluir_placas_anclaje() const noexcept { return inc_placas_; }
+    void set_incluir_placas_anclaje(bool v) noexcept { inc_placas_ = v; }
+    bool incluir_planta_cimentacion() const noexcept { return inc_cimentacion_; }
+    void set_incluir_planta_cimentacion(bool v) noexcept { inc_cimentacion_ = v; }
+    bool incluir_cuadro_mediciones() const noexcept { return inc_mediciones_; }
+    void set_incluir_cuadro_mediciones(bool v) noexcept { inc_mediciones_ = v; }
+
+    const std::vector<std::string>& codigos_detalles_constructivos() const noexcept { return detalles_codigos_; }
+    void toggle_detalle_constructivo(std::string_view codigo);
+    bool tiene_detalle_constructivo(std::string_view codigo) const noexcept;
+
+    io::CajetinPlano& cajetin_mut() noexcept { return cajetin_; }
+    const io::CajetinPlano& cajetin() const noexcept { return cajetin_; }
+
+    const io::HojaPlanoCompuesta& hoja_compuesta() const noexcept { return hoja_actual_; }
+    const io::ResumenMedicionEstructura& medicion_estructura() const noexcept { return medicion_actual_; }
+
+    std::string exportar_dxf() const;
+    std::string exportar_svg_dwg() const;
+    std::string exportar_pdf() const;
+    bool exportar_a_fichero(const std::filesystem::path& path,
+                            std::string_view formato_ext,
+                            std::string& out_payload) const;
+
+    static std::string_view nombre_formato_hoja(io::FormatoHojaPlano f) noexcept;
+    static std::string_view nombre_tipo_plano(io::TipoPlanoObra t) noexcept;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    io::FormatoHojaPlano formato_{io::FormatoHojaPlano::ISO_A1};
+    double escala_{100.0};
+    io::TipoPlanoObra tipo_activo_{io::TipoPlanoObra::Estructura3D};
+
+    bool inc_estructura_3d_{true};
+    bool inc_porticos_{true};
+    bool inc_pilares_{true};
+    bool inc_uniones_{true};
+    bool inc_placas_{true};
+    bool inc_cimentacion_{true};
+    bool inc_mediciones_{true};
+
+    std::vector<std::string> detalles_codigos_{"EAC001", "CSZ002"};
+    io::CajetinPlano cajetin_{};
+    io::HojaPlanoCompuesta hoja_actual_{};
+    io::ResumenMedicionEstructura medicion_actual_{};
+    std::string ultimo_mensaje_;
 };
 
 } // namespace cypeclon::gui

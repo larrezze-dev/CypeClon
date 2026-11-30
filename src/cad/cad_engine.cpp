@@ -703,8 +703,16 @@ bool CadPicker::is_lamina_visible(const model::Obra& obra, const model::Lamina3d
     return cat_filter.laminas_visible && is_layer_visible(obra, l.capa_id);
 }
 
+bool CadPicker::is_lamina_selectable(const model::Obra& obra, const model::Lamina3d& l, const CadCategoryFilter& cat_filter) noexcept {
+    return cat_filter.laminas_visible && !cat_filter.laminas_bloqueada && is_layer_selectable(obra, l.capa_id);
+}
+
 bool CadPicker::is_panyo_visible(const model::Obra& obra, const model::Panyo3d& p, const CadCategoryFilter& cat_filter) noexcept {
     return cat_filter.panyos_visible && is_layer_visible(obra, p.capa_id);
+}
+
+bool CadPicker::is_panyo_selectable(const model::Obra& obra, const model::Panyo3d& p, const CadCategoryFilter& cat_filter) noexcept {
+    return cat_filter.panyos_visible && !cat_filter.panyos_bloqueada && is_layer_selectable(obra, p.capa_id);
 }
 
 void CadPicker::rebuild_index(const model::Obra& obra, const CadCategoryFilter& cat_filter) {
@@ -888,7 +896,7 @@ std::optional<PickHit> CadPicker::pick_lamina(
     std::optional<PickHit> best;
 
     for (const auto& lam : obra.estructura().laminas) {
-        if (!is_lamina_visible(obra, lam, cat_filter) || lam.vertices.size() < 3) continue;
+        if (!is_lamina_selectable(obra, lam, cat_filter) || lam.vertices.size() < 3) continue;
         std::vector<core::Vec2d> scr_poly;
         scr_poly.reserve(lam.vertices.size());
         core::Vec3d centroid{0.0, 0.0, 0.0};
@@ -935,7 +943,7 @@ std::optional<PickHit> CadPicker::pick_panyo(
     std::optional<PickHit> best;
 
     for (const auto& pan : obra.estructura().panyos) {
-        if (!is_panyo_visible(obra, pan, cat_filter) || pan.vertices.size() < 3) continue;
+        if (!is_panyo_selectable(obra, pan, cat_filter) || pan.vertices.size() < 3) continue;
         std::vector<core::Vec2d> scr_poly;
         scr_poly.reserve(pan.vertices.size());
         core::Vec3d centroid{0.0, 0.0, 0.0};
@@ -1012,6 +1020,60 @@ std::vector<PickHit> CadPicker::select_box(
         const bool selected = crossing ? segment_intersects_rect_2d(p0, p1, screen_rect) : inside_both;
         if (selected) {
             results.push_back(PickHit{EntityKind::Barra, b.id, 0.5 * (ni->pos + nf->pos), 0.0, 0.5 * (s0.z + s1.z)});
+        }
+    }
+
+    for (const auto& lam : obra.estructura().laminas) {
+        if (!is_lamina_selectable(obra, lam, cat_filter) || lam.vertices.size() < 3) continue;
+        bool all_inside = true;
+        bool any_hit = false;
+        core::Vec3d centroid{0.0, 0.0, 0.0};
+        double avg_z = 0.0;
+        for (std::size_t i = 0; i < lam.vertices.size(); ++i) {
+            const auto& v0 = lam.vertices[i];
+            const auto& v1 = lam.vertices[(i + 1) % lam.vertices.size()];
+            centroid = centroid + v0;
+            const core::Vec3d s0 = camera.world_to_screen(v0, viewport_w, viewport_h);
+            const core::Vec3d s1 = camera.world_to_screen(v1, viewport_w, viewport_h);
+            avg_z += s0.z;
+            if (!screen_rect.contains({s0.x, s0.y})) {
+                all_inside = false;
+            }
+            if (segment_intersects_rect_2d({s0.x, s0.y}, {s1.x, s1.y}, screen_rect)) {
+                any_hit = true;
+            }
+        }
+        centroid = centroid * (1.0 / static_cast<double>(lam.vertices.size()));
+        avg_z /= static_cast<double>(lam.vertices.size());
+        if (crossing ? any_hit : all_inside) {
+            results.push_back(PickHit{EntityKind::Lamina, lam.id, centroid, 0.0, avg_z});
+        }
+    }
+
+    for (const auto& pan : obra.estructura().panyos) {
+        if (!is_panyo_selectable(obra, pan, cat_filter) || pan.vertices.size() < 3) continue;
+        bool all_inside = true;
+        bool any_hit = false;
+        core::Vec3d centroid{0.0, 0.0, 0.0};
+        double avg_z = 0.0;
+        for (std::size_t i = 0; i < pan.vertices.size(); ++i) {
+            const auto& v0 = pan.vertices[i];
+            const auto& v1 = pan.vertices[(i + 1) % pan.vertices.size()];
+            centroid = centroid + v0;
+            const core::Vec3d s0 = camera.world_to_screen(v0, viewport_w, viewport_h);
+            const core::Vec3d s1 = camera.world_to_screen(v1, viewport_w, viewport_h);
+            avg_z += s0.z;
+            if (!screen_rect.contains({s0.x, s0.y})) {
+                all_inside = false;
+            }
+            if (segment_intersects_rect_2d({s0.x, s0.y}, {s1.x, s1.y}, screen_rect)) {
+                any_hit = true;
+            }
+        }
+        centroid = centroid * (1.0 / static_cast<double>(pan.vertices.size()));
+        avg_z /= static_cast<double>(pan.vertices.size());
+        if (crossing ? any_hit : all_inside) {
+            results.push_back(PickHit{EntityKind::Panyo, pan.id, centroid, 0.0, avg_z});
         }
     }
 
@@ -1875,7 +1937,8 @@ TessellatedScene SceneTessellator::build_scene(
     const CadCategoryFilter& cat_filter,
     bool draw_local_axes,
     bool draw_supports,
-    const DimensionSystem* dimensions
+    const DimensionSystem* dimensions,
+    bool use_layer_colors
 ) const {
     TessellatedScene scene{};
     scene.mode = mode;
@@ -1921,7 +1984,7 @@ TessellatedScene SceneTessellator::build_scene(
 
         ++scene.visible_barra_count;
         const auto* capa = obra.find_capa(b.capa_id);
-        const std::uint32_t color = capa ? capa->color_rgb : 0x0080FF;
+        const std::uint32_t color = (use_layer_colors && capa) ? capa->color_rgb : 0x3B74C4;
 
         scene.wireframe_segments.push_back(Segment3d{ni->pos, nf->pos, color, false, b.id});
 
@@ -1945,15 +2008,18 @@ TessellatedScene SceneTessellator::build_scene(
         if (!CadPicker::is_lamina_visible(obra, lam, cat_filter)) continue;
         if (lam.vertices.size() < 3) continue;
         ++scene.visible_lamina_count;
+        const auto* capa_lam = obra.find_capa(lam.capa_id);
+        const std::uint32_t col_lam_edge = (use_layer_colors && capa_lam) ? capa_lam->color_rgb : 0x5090D0;
+        const std::uint32_t col_lam_surf = (use_layer_colors && capa_lam) ? capa_lam->color_rgb : 0x6CA0DC;
         for (std::size_t i = 0; i < lam.vertices.size(); ++i) {
             const auto& p0 = lam.vertices[i];
             const auto& p1 = lam.vertices[(i + 1) % lam.vertices.size()];
-            scene.wireframe_segments.push_back({p0, p1, 0x5090D0, false, lam.id});
+            scene.wireframe_segments.push_back({p0, p1, col_lam_edge, false, lam.id});
         }
         const core::Vec3d nrm = (lam.vertices[1] - lam.vertices[0]).cross(lam.vertices[2] - lam.vertices[0]).normalized();
         for (std::size_t i = 1; i + 1 < lam.vertices.size(); ++i) {
             scene.surface_triangles.push_back(Triangle3d{
-                lam.vertices[0], lam.vertices[i], lam.vertices[i + 1], nrm, 0x6CA0DC, lam.id
+                lam.vertices[0], lam.vertices[i], lam.vertices[i + 1], nrm, col_lam_surf, lam.id
             });
         }
     }
@@ -1963,10 +2029,12 @@ TessellatedScene SceneTessellator::build_scene(
         if (!CadPicker::is_panyo_visible(obra, pan, cat_filter)) continue;
         if (pan.vertices.size() < 3) continue;
         ++scene.visible_panyo_count;
+        const auto* capa_pan = obra.find_capa(pan.capa_id);
+        const std::uint32_t col_pan = (use_layer_colors && capa_pan) ? capa_pan->color_rgb : 0x80A040;
         for (std::size_t i = 0; i < pan.vertices.size(); ++i) {
             const auto& p0 = pan.vertices[i];
             const auto& p1 = pan.vertices[(i + 1) % pan.vertices.size()];
-            scene.wireframe_segments.push_back({p0, p1, 0x80A040, true, pan.id});
+            scene.wireframe_segments.push_back({p0, p1, col_pan, true, pan.id});
         }
     }
 

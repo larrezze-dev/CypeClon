@@ -62,7 +62,10 @@ enum class ActiveModalDialog : std::uint8_t {
   OpcionesCimentacion = 31,    ///< Fase 16 (A-045): `opciones_*` / `tablas_armado_*` — Opciones y Tablas de Armado de Cimentación
   PropiedadesLaminaMef = 32,   ///< Fase 17 (A-047): `lamef_desc_seccion` / `lamef_vinc_*` / `lamef_bandas_integracion` / `lamef_edfrig`
   BibliotecaPerfiles = 33,     ///< Fase 17 (A-047): `Gestion_biblioteca_perfiles` / `biblioteca_catalogos` — Series y Catálogos de Fabricante
-  GestionCapasReferencias = 34 ///< Fase 17 (A-048): `Planos_Referencias` / `Planos_MostrarOcultar` / `Obra_opcs_numeracion`
+  GestionCapasReferencias = 34,///< Fase 17 (A-048): `Planos_Referencias` / `Planos_MostrarOcultar` / `Obra_opcs_numeracion`
+  NivelesPlantas = 35,         ///< Fase 18 (A-050): `Planos_Niveles` / `Obra_Plantas` / `Obra_niveles` — Gestión de Niveles Horizontales
+  CuadrosTirantesRotulas = 36, ///< Fase 18 (A-050): `Barra_Tirantes` / `PO_rotulas` / `PO_asignar_rotulas` — Cruces de San Andrés y Rótulas FEMA 356
+  CompositorPlanosObra = 37    ///< Fase 18 (A-051): `Archivo_Planos` / `Obra_Mediciones` — Composición y Previsualización de Planos 2D/3D y Mediciones
 };
 
 /**
@@ -391,6 +394,32 @@ public:
 
   const ConfiguracionReferenciasLienzo3d &referencias_lienzo_3d() const noexcept { return referencias_lienzo_3d_; }
   ConfiguracionReferenciasLienzo3d &referencias_lienzo_3d_mut() noexcept { return referencias_lienzo_3d_; }
+
+  // Fase 18 (A-049, A-050, A-051): Proyección 2D/3D de Etiquetas en Lienzo OpenGL, Niveles/Plantas, Tirantes/Rótulas y Compositor de Planos
+  DialogoNivelesPlantas &dlg_niveles_plantas() noexcept { return dlg_niveles_plantas_; }
+  const DialogoNivelesPlantas &dlg_niveles_plantas() const noexcept { return dlg_niveles_plantas_; }
+
+  DialogoCuadrosTirantesRotulas &dlg_cuadros_tirantes_rotulas() noexcept { return dlg_cuadros_tirantes_rotulas_; }
+  const DialogoCuadrosTirantesRotulas &dlg_cuadros_tirantes_rotulas() const noexcept { return dlg_cuadros_tirantes_rotulas_; }
+
+  DialogoCompositorPlanosObra &dlg_compositor_planos_obra() noexcept { return dlg_compositor_planos_obra_; }
+  const DialogoCompositorPlanosObra &dlg_compositor_planos_obra() const noexcept { return dlg_compositor_planos_obra_; }
+
+  std::vector<ProjectedViewportLabel2d> build_projected_viewport_labels(int viewport_w, int viewport_h) const;
+  const std::vector<ProjectedViewportLabel2d> &last_projected_viewport_labels() const noexcept {
+    return last_projected_viewport_labels_;
+  }
+  bool representar_usando_colores_capas() const noexcept {
+    return docking_.panel_capas().representar_usando_colores_capas;
+  }
+  void set_representar_usando_colores_capas(bool enabled) noexcept;
+
+  bool open_niveles_plantas_dialog();
+  bool confirm_niveles_plantas_dialog();
+  bool open_cuadros_tirantes_rotulas_dialog(std::size_t initial_tab = 0);
+  bool confirm_cuadros_tirantes_rotulas_dialog();
+  bool open_compositor_planos_obra_dialog();
+  bool confirm_compositor_planos_obra_dialog(std::string_view format_ext = "DXF");
 
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
@@ -779,6 +808,12 @@ private:
   ConfiguracionReferenciasLienzo3d referencias_lienzo_3d_{};
   AnimationPlayerState animation_player_{};
   cad::EscenaDeformada3d base_deformed_scene_for_anim_{};
+
+  // Fase 18 (A-049, A-050, A-051): Etiquetas proyectadas 2D/3D, Diálogo de Niveles/Plantas, Tirantes/Rótulas y Compositor de Planos
+  mutable std::vector<ProjectedViewportLabel2d> last_projected_viewport_labels_{};
+  DialogoNivelesPlantas dlg_niveles_plantas_{};
+  DialogoCuadrosTirantesRotulas dlg_cuadros_tirantes_rotulas_{};
+  DialogoCompositorPlanosObra dlg_compositor_planos_obra_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

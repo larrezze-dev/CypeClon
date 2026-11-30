@@ -185,9 +185,9 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 48 / 48 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-046, A-047 y A-048 (Fase 17: Selección por Ventana/Captura en Lienzo 3D,
-        Diálogos de Láminas MEF, Biblioteca de Perfiles/Catálogos y Animación de Deformada/Modos en Vivo)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 51 / 51 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-049, A-050 y A-051 (Fase 18: Renderizado en Tiempo Real de Etiquetas/Referencias 3D
+        y Coloreado por Capas, Diálogos Modales de Niveles/Plantas y Cuadros de Tirantes/Rótulas Plásticas FEMA 356, y Compositor de Planos de Obra)</p>
     </div>
   </header>
 
@@ -195,15 +195,15 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">48 de 48 tareas atómicas completadas (Fases 0 a 17)</div>
+      <div class="kpi-sub">51 de 51 tareas atómicas completadas (Fases 0 a 18)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">18 / 18</div>
-      <div class="kpi-sub">Fases 0 a 17 finalizadas al 100%</div>
+      <div class="kpi-value">19 / 19</div>
+      <div class="kpi-sub">Fases 0 a 18 finalizadas al 100%</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -218,8 +218,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">18 / 18</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 17)</div>
+      <div class="kpi-value">19 / 19</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 18)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -265,6 +265,8 @@
           (T-027 a T-030)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 17: Selección Ventana/Captura 3D, Diálogos Láminas MEF, Catálogos y Animación en Vivo
           (T-031 a T-033)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 18: Etiquetas/Referencias 3D en Lienzo OpenGL, Niveles/Plantas, Tirantes/Rótulas y Compositor de Planos
+          (T-034 a T-036)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -600,6 +602,39 @@
             3D (<code>Planos_Referencias</code>, <code>Planos_MostrarOcultar</code>)</td>
           <td><code>visesf3d.dll</code>, <code>isolin.dll</code>, <code>cypeplan.dll</code>, <code>ed3dlib.dll</code> /
             <code>test_selection_shells_anim_phase17.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-049</strong></td>
+          <td>Fase 18 (P-19.1)</td>
+          <td>Renderizado en Tiempo Real de Etiquetas, Numeración y Referencias 3D sobre el Lienzo
+            (<code>Camera3d::project_to_screen</code>: <code>N1</code>, <code>B1</code>, perfil, longitud,
+            <code>P1</code>, <code>V-1</code>, láminas/paños) y Coloreado por Capas
+            (<code>representar_usando_colores_capas</code>)</td>
+          <td><code>paneldib.dll</code>, <code>vistas3d.dll</code>, <code>cypeplan.dll</code>, <code>ed3dlib.dll</code> /
+            <code>test_labels_levels_drawings_phase18.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-050</strong></td>
+          <td>Fase 18 (P-19.2)</td>
+          <td>Diálogos Modales Interactivos de Gestión de Niveles/Plantas (<code>Planos_Niveles</code>,
+            <code>pngrupla.dll</code>), Cuadros de Arriostramiento de Tirantes (<code>Barra_Tirantes</code>) y
+            Definición/Asignación de Rótulas Plásticas FEMA 356 (<code>PO_rotulas</code>,
+            <code>PO_asignar_rotulas</code>)</td>
+          <td><code>pngrupla.dll</code>, <code>elements.dll</code>, <code>pushover.dll</code>, <code>ed3dlib.dll</code> /
+            <code>test_labels_levels_drawings_phase18.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-051</strong></td>
+          <td>Fase 18 (P-19.3)</td>
+          <td>Diálogo Modal Interactivo de Composición y Previsualización Gráfica de Planos de Obra
+            (<code>Archivo_Planos</code>: <code>ISO A4..A0</code>, escalas <code>1:50..1:200</code>, detalles
+            constructivos <code>EAC</code>/<code>CSZ</code>, lienzo GDI con cajetín y exportación a <code>DXF</code>,
+            <code>SVG/DWG</code> y <code>PDF</code>) y Mediciones (<code>Obra_Mediciones</code>)</td>
+          <td><code>enplanos.dll</code>, <code>cypeplan.dll</code>, <code>dibbase.dll</code>, <code>undxf.dll</code>,
+            <code>mppzperf.dll</code> / <code>test_labels_levels_drawings_phase18.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>

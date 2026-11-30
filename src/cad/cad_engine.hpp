@@ -129,6 +129,9 @@ public:
 
     // Transformaciones WCS <-> Viewport y lanzamiento de rayos (`ebobtransfcap_*` / `vistacpl_*`)
     core::Vec3d world_to_screen(const core::Vec3d& world_pt, int viewport_w, int viewport_h) const noexcept;
+    core::Vec3d project_to_screen(const core::Vec3d& world_pt, int viewport_w, int viewport_h) const noexcept {
+        return world_to_screen(world_pt, viewport_w, viewport_h);
+    }
     core::Vec3d unproject(double screen_x, double screen_y, double ndc_z, int viewport_w, int viewport_h) const noexcept;
     Ray3d screen_to_ray(double screen_x, double screen_y, int viewport_w, int viewport_h) const noexcept;
     std::optional<core::Vec3d> screen_to_plane(double screen_x, double screen_y, int viewport_w, int viewport_h, const core::Plane3d& plane) const noexcept;
@@ -297,7 +300,9 @@ public:
     static bool is_barra_visible(const model::Obra& obra, const model::Barra3d& b, const CadCategoryFilter& cat_filter) noexcept;
     static bool is_barra_selectable(const model::Obra& obra, const model::Barra3d& b, const CadCategoryFilter& cat_filter) noexcept;
     static bool is_lamina_visible(const model::Obra& obra, const model::Lamina3d& l, const CadCategoryFilter& cat_filter) noexcept;
+    static bool is_lamina_selectable(const model::Obra& obra, const model::Lamina3d& l, const CadCategoryFilter& cat_filter) noexcept;
     static bool is_panyo_visible(const model::Obra& obra, const model::Panyo3d& p, const CadCategoryFilter& cat_filter) noexcept;
+    static bool is_panyo_selectable(const model::Obra& obra, const model::Panyo3d& p, const CadCategoryFilter& cat_filter) noexcept;
 
     std::optional<PickHit> pick_entity(
         const model::Obra& obra,
@@ -712,7 +717,8 @@ public:
         const CadCategoryFilter& cat_filter = {},
         bool draw_local_axes = true,
         bool draw_supports = true,
-        const DimensionSystem* dimensions = nullptr
+        const DimensionSystem* dimensions = nullptr,
+        bool use_layer_colors = true
     ) const;
 
 private:
