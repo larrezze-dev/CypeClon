@@ -185,9 +185,9 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 51 / 51 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-049, A-050 y A-051 (Fase 18: Renderizado en Tiempo Real de Etiquetas/Referencias 3D
-        y Coloreado por Capas, Diálogos Modales de Niveles/Plantas y Cuadros de Tirantes/Rótulas Plásticas FEMA 356, y Compositor de Planos de Obra)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 54 / 54 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-052, A-053 y A-054 (Fase 19: Diálogos Modales de Ventanas 2D/3D MDI y Planos de Trabajo,
+        Piezas Continuas / Agrupaciones / Grupos de Flecha, y Configurador de Listados de Obra por Capítulos)</p>
     </div>
   </header>
 
@@ -195,15 +195,15 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">51 de 51 tareas atómicas completadas (Fases 0 a 18)</div>
+      <div class="kpi-sub">54 de 54 tareas atómicas completadas (Fases 0 a 19)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">19 / 19</div>
-      <div class="kpi-sub">Fases 0 a 18 finalizadas al 100%</div>
+      <div class="kpi-value">20 / 20</div>
+      <div class="kpi-sub">Fases 0 a 19 finalizadas al 100%</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -218,8 +218,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">19 / 19</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 18)</div>
+      <div class="kpi-value">20 / 20</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 19)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -267,6 +267,8 @@
           (T-031 a T-033)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 18: Etiquetas/Referencias 3D en Lienzo OpenGL, Niveles/Plantas, Tirantes/Rótulas y Compositor de Planos
           (T-034 a T-036)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 19: Diálogos Modales de Ventanas 2D/3D MDI, Piezas/Agrupaciones/Flecha y Configurador de Listados por Capítulos
+          (T-037 a T-039)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -635,6 +637,39 @@
             <code>SVG/DWG</code> y <code>PDF</code>) y Mediciones (<code>Obra_Mediciones</code>)</td>
           <td><code>enplanos.dll</code>, <code>cypeplan.dll</code>, <code>dibbase.dll</code>, <code>undxf.dll</code>,
             <code>mppzperf.dll</code> / <code>test_labels_levels_drawings_phase18.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-052</strong></td>
+          <td>Fase 19 (P-20.1)</td>
+          <td>Diálogo Modal Interactivo de Creación y Gestión de Vistas 2D/3D MDI (<code>DialogoGestionVistasMdi</code>:
+            <code>Ventana_AbrirNueva</code>, <code>Ventana_2D</code>, <code>Ventana_3D</code>,
+            <code>Ventana_Seleccionar</code>, vistas 3D general/parcial, 2D ortogonales <code>XY</code>/<code>XZ</code>/<code>YZ</code>,
+            plano inclinado 3 puntos, pórtico 2 nudos y cascada/mosaico)</td>
+          <td><code>entornop.dll</code> (<code>dispoMDI_*</code>), <code>paneldib.dll</code>, <code>panelarea.dll</code> /
+            <code>test_mdi_groups_reports_phase19.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-053</strong></td>
+          <td>Fase 19 (P-20.2)</td>
+          <td>Diálogo Modal Interactivo de Gestión de Piezas, Agrupaciones de Barras y Grupos de Flecha
+            (<code>DialogoPiezasAgrupacionesFlecha</code>: <code>Barra_CrearPieza</code>, <code>Barra_Agrupar</code>,
+            <code>Barra_Desagrupar</code>, <code>Barra_Crear_grupo_flecha</code> con 3 pestañas interactivas y
+            comprobación combinada secante/tangente)</td>
+          <td><code>barra3d.dll</code>, <code>piezamet.dll</code>, <code>compflecha.dll</code>, <code>dathipfle.dll</code> /
+            <code>test_mdi_groups_reports_phase19.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-054</strong></td>
+          <td>Fase 19 (P-20.3)</td>
+          <td>Diálogo Modal Interactivo de Configuración de Listados de Obra por Capítulos
+            (<code>DialogoConfiguradorListadosObra</code>: <code>Archivo_Listados</code>, <code>Ayuda_MemoriaCalculo</code>,
+            selección de los 12 capítulos de <code>DocumentoListadoObra</code>, previsualización y exportación a
+            <code>PDF</code>, <code>DOCX</code>, <code>RTF</code>, <code>HTML</code>, <code>TXT</code> y <code>CSV</code>)</td>
+          <td><code>listados.dll</code>, <code>plalist.dll</code>, <code>cypedocu.dll</code>, <code>mppzperf.dll</code>,
+            <code>csvlib.dll</code> / <code>test_mdi_groups_reports_phase19.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>

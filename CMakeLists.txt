@@ -163,6 +163,7 @@ add_executable(cypeclon_core_tests
     tests/test_ribbon_cad_pushover_phase16.cpp
     tests/test_selection_shells_anim_phase17.cpp
     tests/test_labels_levels_drawings_phase18.cpp
+    tests/test_mdi_groups_reports_phase19.cpp
 )
 target_link_libraries(cypeclon_core_tests PRIVATE
     cypeclon_gui

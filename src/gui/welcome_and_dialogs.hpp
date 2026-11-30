@@ -2411,6 +2411,305 @@ private:
     std::string ultimo_mensaje_;
 };
 
+// ============================================================================
+// FASE 19 (A-052, A-053, A-054 / P-20.1, P-20.2, P-20.3 / T-037, T-038, T-039):
+//   - A-052: Diálogo Modal Interactivo de Creación y Gestión de Vistas 2D/3D MDI
+//            (`Ventana_AbrirNueva`, `Ventana_2D`, `Ventana_3D`, `Ventana_Seleccionar`, `dispoMDI.dll`)
+//   - A-053: Diálogo Modal Interactivo de Gestión de Piezas, Agrupaciones de Barras y
+//            Grupos de Flecha (`Barra_CrearPieza`, `Barra_Agrupar`, `Barra_Desagrupar`,
+//            `Barra_Crear_grupo_flecha`, `compflecha.dll`)
+//   - A-054: Diálogo Modal Interactivo de Configuración de Listados de Obra por Capítulos
+//            (`Archivo_Listados`, `Ayuda_MemoriaCalculo`, `listados.dll`, `plalist.dll`)
+// ============================================================================
+
+/**
+ * @brief Modo de creación de nueva ventana en `DialogoGestionVistasMdi` (`dispoMDI` / `entornop.dll`).
+ */
+enum class ModoCreacionVistaMdi : std::uint8_t {
+    Vista3dGeneral = 0,         ///< (1) Vista 3D general de la estructura completa
+    Vista3dParcialSeleccion = 1,///< (1b) Vista 3D parcial de elementos seleccionados
+    Vista2dOrtogonalXY = 2,     ///< (2a) Vista 2D ortogonal paralela a XY (planta a cota Z)
+    Vista2dOrtogonalXZ = 3,     ///< (2b) Vista 2D ortogonal paralela a XZ (pórtico en Y)
+    Vista2dOrtogonalYZ = 4,     ///< (2c) Vista 2D ortogonal paralela a YZ (pórtico en X)
+    Vista2dPlano3Puntos = 5,    ///< (3a) Vista 2D de plano inclinado definido por 3 puntos
+    Vista2dPortico2Nudos = 6    ///< (3b) Vista 2D de pórtico vertical definido entre 2 nudos
+};
+
+/**
+ * @brief Diálogo modal interactivo de Creación y Gestión de Vistas 2D/3D MDI
+ * (`Ventana_AbrirNueva`, `Ventana_2D`, `Ventana_3D`, `Ventana_Seleccionar`, `dispoMDI.dll` /
+ * `ActiveModalDialog::GestionVistasMdi` — Fase 19 / A-052).
+ */
+class DialogoGestionVistasMdi {
+public:
+    static constexpr int kWidthPx  = 820;
+    static constexpr int kHeightPx = 540;
+
+    void load_from_mdi(
+        const model::Obra& obra,
+        const cad::MdiViewManager& mdi_manager,
+        std::vector<std::uint32_t> selected_bar_ids = {},
+        ModoCreacionVistaMdi initial_mode = ModoCreacionVistaMdi::Vista3dGeneral);
+
+    ModoCreacionVistaMdi modo_creacion() const noexcept { return modo_creacion_; }
+    void set_modo_creacion(ModoCreacionVistaMdi m) noexcept;
+
+    const std::string& titulo_nueva_vista() const noexcept { return titulo_nueva_vista_; }
+    void set_titulo_nueva_vista(std::string t) { titulo_nueva_vista_ = std::move(t); }
+
+    double coordenada_plano_ortogonal_m() const noexcept { return coord_ortogonal_m_; }
+    void set_coordenada_plano_ortogonal_m(double c_m) noexcept { coord_ortogonal_m_ = c_m; }
+
+    const core::Vec3d& punto_1_plano() const noexcept { return p1_plano_; }
+    void set_punto_1_plano(const core::Vec3d& p) noexcept { p1_plano_ = p; }
+    const core::Vec3d& punto_2_plano() const noexcept { return p2_plano_; }
+    void set_punto_2_plano(const core::Vec3d& p) noexcept { p2_plano_ = p; }
+    const core::Vec3d& punto_3_plano() const noexcept { return p3_plano_; }
+    void set_punto_3_plano(const core::Vec3d& p) noexcept { p3_plano_ = p; }
+    void set_puntos_plano_inclinado(const core::Vec3d& p1, const core::Vec3d& p2, const core::Vec3d& p3) noexcept {
+        p1_plano_ = p1;
+        p2_plano_ = p2;
+        p3_plano_ = p3;
+    }
+
+    std::uint32_t nudo_portico_a_id() const noexcept { return nudo_portico_a_id_; }
+    void set_nudo_portico_a_id(std::uint32_t nid) noexcept { nudo_portico_a_id_ = nid; }
+    std::uint32_t nudo_portico_b_id() const noexcept { return nudo_portico_b_id_; }
+    void set_nudo_portico_b_id(std::uint32_t nid) noexcept { nudo_portico_b_id_ = nid; }
+    void set_nudos_portico(std::uint32_t nudo_a_id, std::uint32_t nudo_b_id) noexcept {
+        nudo_portico_a_id_ = nudo_a_id;
+        nudo_portico_b_id_ = nudo_b_id;
+    }
+
+    const std::vector<std::uint32_t>& barras_seleccionadas_ids() const noexcept { return selected_bar_ids_; }
+    void set_barras_seleccionadas_ids(std::vector<std::uint32_t> ids) { selected_bar_ids_ = std::move(ids); }
+
+    // Crea la nueva vista configurada en MdiViewManager y la activa
+    std::uint32_t crear_nueva_vista(const model::Obra& obra, cad::MdiViewManager& mdi_manager);
+
+    // Selector y gestor de ventanas MDI abiertas
+    std::size_t selected_view_index() const noexcept { return selected_view_idx_; }
+    void set_selected_view_index(const cad::MdiViewManager& mdi_manager, std::size_t idx) noexcept;
+    std::uint32_t selected_view_id(const cad::MdiViewManager& mdi_manager) const noexcept;
+
+    const std::string& edit_rename_title() const noexcept { return edit_rename_title_; }
+    void set_edit_rename_title(std::string title) { edit_rename_title_ = std::move(title); }
+
+    bool activar_vista_seleccionada(cad::MdiViewManager& mdi_manager);
+    bool renombrar_vista_seleccionada(cad::MdiViewManager& mdi_manager, std::string_view nuevo_titulo = "");
+    bool cerrar_vista_seleccionada(cad::MdiViewManager& mdi_manager);
+
+    void disponer_cascada(cad::MdiViewManager& mdi_manager);
+    void disponer_mosaico_horizontal(cad::MdiViewManager& mdi_manager);
+    void disponer_mosaico_vertical(cad::MdiViewManager& mdi_manager);
+    void disponer_ordenar_cuadricula(cad::MdiViewManager& mdi_manager);
+
+    static std::string_view nombre_modo_creacion(ModoCreacionVistaMdi m) noexcept;
+    static std::string_view nombre_tipo_vista_mdi(cad::MdiViewType t) noexcept;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    ModoCreacionVistaMdi modo_creacion_{ModoCreacionVistaMdi::Vista3dGeneral};
+    std::string titulo_nueva_vista_{"Vista 3D General"};
+    double coord_ortogonal_m_{0.0};
+    core::Vec3d p1_plano_{0.0, 0.0, 6.0};
+    core::Vec3d p2_plano_{8.0, 0.0, 8.0};
+    core::Vec3d p3_plano_{8.0, 12.0, 8.0};
+    std::uint32_t nudo_portico_a_id_{1};
+    std::uint32_t nudo_portico_b_id_{2};
+    std::vector<std::uint32_t> selected_bar_ids_;
+    std::size_t selected_view_idx_{0};
+    std::string edit_rename_title_{"Vista 3D"};
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Resultado de comprobación combinada de un `GrupoFlecha` (`compflecha.dll` — Fase 19 / A-053).
+ */
+struct ResultadoComprobacionGrupoFlecha {
+    std::uint32_t grupo_flecha_id{0};
+    std::string nombre_grupo;
+    double longitud_total_m{0.0};
+    model::TipoMedicionFlecha tipo_medicion{model::TipoMedicionFlecha::SecanteEntreExtremos};
+    double divisor_limite_l_n{300.0};
+    double flecha_admisible_mm{0.0};
+    double flecha_maxima_calculada_mm{0.0};
+    double aprovechamiento_pct{0.0};
+    bool cumple{true};
+    std::string resumen;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Piezas, Agrupaciones de Barras y Grupos de Flecha
+ * (`Barra_CrearPieza`, `Barra_Agrupar`, `Barra_Desagrupar`, `Barra_Crear_grupo_flecha`, `compflecha.dll` /
+ * `ActiveModalDialog::PiezasAgrupacionesFlecha` — Fase 19 / A-053).
+ */
+class DialogoPiezasAgrupacionesFlecha {
+public:
+    static constexpr int kWidthPx  = 860;
+    static constexpr int kHeightPx = 560;
+
+    void load_from_obra(
+        const model::Obra& obra,
+        const solver::SolverSummary* solver_summary = nullptr,
+        std::vector<std::uint32_t> target_barra_ids = {},
+        std::size_t initial_tab = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 3; }
+
+    const std::vector<std::uint32_t>& target_barra_ids() const noexcept { return target_barra_ids_; }
+    void set_target_barra_ids(std::vector<std::uint32_t> ids) { target_barra_ids_ = std::move(ids); }
+
+    // --- Pestaña 0: Piezas continuas (`PiezaEstructural`, `Barra_CrearPieza`) ---
+    const std::string& nombre_nueva_pieza() const noexcept { return nombre_nueva_pieza_; }
+    void set_nombre_nueva_pieza(std::string n) { nombre_nueva_pieza_ = std::move(n); }
+    std::size_t selected_pieza_index() const noexcept { return selected_pieza_idx_; }
+    void set_selected_pieza_index(std::size_t idx) noexcept { selected_pieza_idx_ = idx; }
+
+    std::uint32_t crear_pieza_continua(model::Obra& obra, const std::vector<std::uint32_t>& barra_ids = {});
+    bool dividir_pieza_seleccionada(model::Obra& obra);
+    bool dividir_pieza_por_id(model::Obra& obra, std::uint32_t pieza_id);
+
+    // --- Pestaña 1: Agrupaciones de barras (`AgrupacionBarras`, `Barra_Agrupar`, `Barra_Desagrupar`) ---
+    const std::string& nombre_nueva_agrupacion() const noexcept { return nombre_nueva_agrupacion_; }
+    void set_nombre_nueva_agrupacion(std::string n) { nombre_nueva_agrupacion_ = std::move(n); }
+    const std::string& perfil_agrupacion() const noexcept { return perfil_agrupacion_; }
+    void set_perfil_agrupacion(std::string p) { if (!p.empty()) perfil_agrupacion_ = std::move(p); }
+    const std::string& material_agrupacion() const noexcept { return material_agrupacion_; }
+    void set_material_agrupacion(std::string m) { if (!m.empty()) material_agrupacion_ = std::move(m); }
+    std::size_t selected_agrupacion_index() const noexcept { return selected_agrupacion_idx_; }
+    void set_selected_agrupacion_index(std::size_t idx) noexcept { selected_agrupacion_idx_ = idx; }
+
+    std::uint32_t agrupar_barras_seleccionadas(model::Obra& obra, const std::vector<std::uint32_t>& barra_ids = {});
+    bool desagrupar_seleccionada(model::Obra& obra);
+    bool desagrupar_por_id(model::Obra& obra, std::uint32_t agrupacion_id);
+    bool aplicar_perfil_y_material_a_agrupacion(
+        model::Obra& obra,
+        std::uint32_t agrupacion_id,
+        std::string_view nuevo_perfil,
+        std::string_view nuevo_material);
+
+    // --- Pestaña 2: Grupos de flecha (`GrupoFlecha`, `Barra_Crear_grupo_flecha`, `compflecha.dll`) ---
+    model::TipoMedicionFlecha tipo_medicion_flecha() const noexcept { return tipo_medicion_flecha_; }
+    void set_tipo_medicion_flecha(model::TipoMedicionFlecha t) noexcept { tipo_medicion_flecha_ = t; }
+    double divisor_limite_flecha_l_n() const noexcept { return divisor_limite_flecha_l_n_; }
+    void set_divisor_limite_flecha_l_n(double div_l_n) noexcept {
+        divisor_limite_flecha_l_n_ = std::clamp(div_l_n, 50.0, 2000.0);
+    }
+    std::size_t selected_grupo_flecha_index() const noexcept { return selected_grupo_flecha_idx_; }
+    void set_selected_grupo_flecha_index(std::size_t idx) noexcept { selected_grupo_flecha_idx_ = idx; }
+
+    std::uint32_t crear_grupo_flecha_continuo(model::Obra& obra, const std::vector<std::uint32_t>& barra_ids = {});
+    bool eliminar_grupo_flecha_por_id(model::Obra& obra, std::uint32_t grupo_id);
+    ResultadoComprobacionGrupoFlecha comprobar_flecha_combinada_grupo(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_summary,
+        std::uint32_t grupo_id = 0);
+    const std::vector<ResultadoComprobacionGrupoFlecha>& resultados_grupos_flecha() const noexcept {
+        return resultados_flecha_;
+    }
+    const ResultadoComprobacionGrupoFlecha& ultima_comprobacion_flecha() const noexcept {
+        return ultima_comprobacion_flecha_;
+    }
+
+    static std::string_view nombre_tipo_medicion_flecha(model::TipoMedicionFlecha t) noexcept;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+    std::vector<std::uint32_t> target_barra_ids_;
+
+    // Pestaña 0: Piezas
+    std::string nombre_nueva_pieza_{"Pieza continua"};
+    std::size_t selected_pieza_idx_{0};
+
+    // Pestaña 1: Agrupaciones
+    std::string nombre_nueva_agrupacion_{"Agrupación de barras"};
+    std::string perfil_agrupacion_{"IPE 300"};
+    std::string material_agrupacion_{"S275"};
+    std::size_t selected_agrupacion_idx_{0};
+
+    // Pestaña 2: Grupos de flecha
+    model::TipoMedicionFlecha tipo_medicion_flecha_{model::TipoMedicionFlecha::SecanteEntreExtremos};
+    double divisor_limite_flecha_l_n_{300.0};
+    std::size_t selected_grupo_flecha_idx_{0};
+    std::vector<ResultadoComprobacionGrupoFlecha> resultados_flecha_;
+    ResultadoComprobacionGrupoFlecha ultima_comprobacion_flecha_{};
+
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Configuración de Listados de Obra por Capítulos
+ * (`Archivo_Listados`, `Ayuda_MemoriaCalculo`, `listados.dll`, `plalist.dll` /
+ * `ActiveModalDialog::ConfiguradorListadosObra` — Fase 19 / A-054).
+ */
+class DialogoConfiguradorListadosObra {
+public:
+    static constexpr int kWidthPx  = 920;
+    static constexpr int kHeightPx = 620;
+
+    struct SeleccionCapituloItem {
+        io::CapituloListadoObra capitulo{io::CapituloListadoObra::DatosGeneralesYNormativa};
+        std::string codigo;
+        std::string titulo;
+        bool incluido{true};
+    };
+
+    DialogoConfiguradorListadosObra();
+
+    void load_from_obra(
+        const model::Obra& obra,
+        const solver::SolverSummary* solver_summary = nullptr,
+        const codes::ResumenComprobacionObra* design_summary = nullptr,
+        const std::vector<connections::PlacaAnclaje3d>* baseplates = nullptr,
+        const std::vector<connections::UnionEstructural3d>* connections = nullptr,
+        const foundation::ModeloCompletoCimentacion* foundation_model = nullptr);
+
+    const std::vector<SeleccionCapituloItem>& capitulos_configurables() const noexcept { return items_; }
+    std::vector<SeleccionCapituloItem>& capitulos_configurables_mut() noexcept { return items_; }
+
+    bool is_capitulo_incluido(io::CapituloListadoObra cap) const noexcept;
+    void set_capitulo_incluido(io::CapituloListadoObra cap, bool incluido) noexcept;
+    void toggle_capitulo(io::CapituloListadoObra cap) noexcept;
+    void toggle_capitulo_index(std::size_t idx) noexcept;
+    void seleccionar_todos_los_capitulos(bool incluir_todos = true) noexcept;
+    std::vector<io::CapituloListadoObra> capitulos_seleccionados() const;
+
+    io::FormatoExportacionListado formato_activo() const noexcept { return formato_activo_; }
+    void set_formato_activo(io::FormatoExportacionListado fmt) noexcept { formato_activo_ = fmt; }
+
+    const io::DocumentoListadoObra& regenerar_previsualizacion(
+        const model::Obra& obra,
+        const solver::SolverSummary* solver_summary = nullptr,
+        const codes::ResumenComprobacionObra* design_summary = nullptr,
+        const std::vector<connections::PlacaAnclaje3d>* baseplates = nullptr,
+        const std::vector<connections::UnionEstructural3d>* connections = nullptr,
+        const foundation::ModeloCompletoCimentacion* foundation_model = nullptr);
+
+    const io::DocumentoListadoObra& documento_actual() const noexcept { return documento_actual_; }
+    const std::string& texto_previsualizacion() const noexcept { return preview_text_; }
+
+    std::string exportar_en_formato(io::FormatoExportacionListado fmt) const;
+    std::string exportar_formato_activo() const { return exportar_en_formato(formato_activo_); }
+    bool exportar_a_fichero(
+        const std::filesystem::path& path,
+        io::FormatoExportacionListado fmt,
+        std::string& out_payload) const;
+
+    static std::string_view nombre_capitulo(io::CapituloListadoObra cap) noexcept;
+    static std::string_view nombre_formato(io::FormatoExportacionListado fmt) noexcept;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::vector<SeleccionCapituloItem> items_;
+    io::FormatoExportacionListado formato_activo_{io::FormatoExportacionListado::HTML};
+    io::DocumentoListadoObra documento_actual_{};
+    std::string preview_text_;
+    std::string ultimo_mensaje_;
+};
+
 } // namespace cypeclon::gui
 
 

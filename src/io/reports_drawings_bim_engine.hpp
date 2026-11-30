@@ -38,7 +38,14 @@ enum class CapituloListadoObra : std::uint8_t {
     ComprobacionesELU_ELS_Fuego,
     UnionesYPlacasAnclaje,
     CimentacionGeotecniaYEstructura,
-    MedicionPerfilesYMateriales
+    MedicionPerfilesYMateriales,
+
+    // Alias de compatibilidad (Fase 19 / A-054)
+    BarrasYSecciones = BarrasYPerfiles,
+    LaminasYPanyos = LaminasYPanos,
+    ComprobacionesEluElsFuego = ComprobacionesELU_ELS_Fuego,
+    Cimentacion = CimentacionGeotecniaYEstructura,
+    MedicionDePerfilesYMateriales = MedicionPerfilesYMateriales
 };
 
 enum class FormatoExportacionListado : std::uint8_t {
@@ -47,7 +54,10 @@ enum class FormatoExportacionListado : std::uint8_t {
     RTF,
     DOCX_XML,
     PDF,
-    CSV
+    CSV,
+
+    // Alias de compatibilidad (Fase 19 / A-054)
+    DOCX = DOCX_XML
 };
 
 /**

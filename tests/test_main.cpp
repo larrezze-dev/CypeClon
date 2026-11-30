@@ -25,6 +25,7 @@ void run_editors_ed3_phase15_tests();
 void run_phase16_ribbon_cad_pushover_tests();
 void run_phase17_selection_shells_anim_tests();
 void run_labels_levels_drawings_phase18_tests();
+void run_mdi_groups_reports_phase19_tests();
 
 namespace {
 
@@ -145,6 +146,9 @@ int main() {
     run_labels_levels_drawings_phase18_tests();
     std::cout << "[PASS] Fase 18 (A-049 a A-051) Renderizado en Tiempo Real de Etiquetas/Referencias 3D y Coloreado por Capas, Dialogos Modales de Niveles/Plantas y Cuadros de Tirantes/Rotulas Plasticas FEMA 356, y Compositor/Previsualizacion de Planos de Obra y Mediciones" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 18 SUPERADAS CON EXITO ===" << std::endl;
+    run_mdi_groups_reports_phase19_tests();
+    std::cout << "[PASS] Fase 19 (A-052 a A-054) Dialogos Modales de Ventanas 2D/3D MDI y Planos de Trabajo (dispoMDI), Piezas Continuas/Agrupaciones/Grupos de Flecha (compflecha) y Configurador de Listados de Obra por Capitulos (12 capitulos + PDF/DOCX/RTF/HTML/TXT/CSV)" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 19 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

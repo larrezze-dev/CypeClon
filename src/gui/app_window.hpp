@@ -65,7 +65,10 @@ enum class ActiveModalDialog : std::uint8_t {
   GestionCapasReferencias = 34,///< Fase 17 (A-048): `Planos_Referencias` / `Planos_MostrarOcultar` / `Obra_opcs_numeracion`
   NivelesPlantas = 35,         ///< Fase 18 (A-050): `Planos_Niveles` / `Obra_Plantas` / `Obra_niveles` — Gestión de Niveles Horizontales
   CuadrosTirantesRotulas = 36, ///< Fase 18 (A-050): `Barra_Tirantes` / `PO_rotulas` / `PO_asignar_rotulas` — Cruces de San Andrés y Rótulas FEMA 356
-  CompositorPlanosObra = 37    ///< Fase 18 (A-051): `Archivo_Planos` / `Obra_Mediciones` — Composición y Previsualización de Planos 2D/3D y Mediciones
+  CompositorPlanosObra = 37,   ///< Fase 18 (A-051): `Archivo_Planos` / `Obra_Mediciones` — Composición y Previsualización de Planos 2D/3D y Mediciones
+  GestionVistasMdi = 38,       ///< Fase 19 (A-052): `Ventana_AbrirNueva` / `Ventana_2D` / `Ventana_3D` / `Ventana_Seleccionar` (`dispoMDI.dll`)
+  PiezasAgrupacionesFlecha = 39, ///< Fase 19 (A-053): `Barra_CrearPieza` / `Barra_Agrupar` / `Barra_Desagrupar` / `Barra_Crear_grupo_flecha` (`compflecha.dll`)
+  ConfiguradorListadosObra = 40 ///< Fase 19 (A-054): `Archivo_Listados` / `Ayuda_MemoriaCalculo` (`listados.dll`, `plalist.dll`)
 };
 
 /**
@@ -420,6 +423,24 @@ public:
   bool confirm_cuadros_tirantes_rotulas_dialog();
   bool open_compositor_planos_obra_dialog();
   bool confirm_compositor_planos_obra_dialog(std::string_view format_ext = "DXF");
+
+  // Fase 19 (A-052, A-053, A-054): Diálogos Modales de Ventanas 2D/3D MDI, Piezas/Agrupaciones/Flecha y Configurador de Listados por Capítulos
+  DialogoGestionVistasMdi &dlg_gestion_vistas_mdi() noexcept { return dlg_gestion_vistas_mdi_; }
+  const DialogoGestionVistasMdi &dlg_gestion_vistas_mdi() const noexcept { return dlg_gestion_vistas_mdi_; }
+
+  DialogoPiezasAgrupacionesFlecha &dlg_piezas_agrupaciones_flecha() noexcept { return dlg_piezas_agrupaciones_flecha_; }
+  const DialogoPiezasAgrupacionesFlecha &dlg_piezas_agrupaciones_flecha() const noexcept { return dlg_piezas_agrupaciones_flecha_; }
+
+  DialogoConfiguradorListadosObra &dlg_configurador_listados_obra() noexcept { return dlg_configurador_listados_obra_; }
+  const DialogoConfiguradorListadosObra &dlg_configurador_listados_obra() const noexcept { return dlg_configurador_listados_obra_; }
+
+  bool open_gestion_vistas_mdi_dialog(ModoCreacionVistaMdi initial_mode = ModoCreacionVistaMdi::Vista3dGeneral);
+  bool confirm_gestion_vistas_mdi_dialog();
+  bool open_piezas_agrupaciones_flecha_dialog(std::size_t initial_tab = 0);
+  bool confirm_piezas_agrupaciones_flecha_dialog();
+  bool open_configurador_listados_obra_dialog();
+  bool confirm_configurador_listados_obra_dialog(
+      io::FormatoExportacionListado formato = io::FormatoExportacionListado::HTML);
 
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
@@ -814,6 +835,11 @@ private:
   DialogoNivelesPlantas dlg_niveles_plantas_{};
   DialogoCuadrosTirantesRotulas dlg_cuadros_tirantes_rotulas_{};
   DialogoCompositorPlanosObra dlg_compositor_planos_obra_{};
+
+  // Fase 19 (A-052, A-053, A-054): Diálogos Modales de Ventanas 2D/3D MDI, Piezas/Agrupaciones/Flecha y Configurador de Listados por Capítulos
+  DialogoGestionVistasMdi dlg_gestion_vistas_mdi_{};
+  DialogoPiezasAgrupacionesFlecha dlg_piezas_agrupaciones_flecha_{};
+  DialogoConfiguradorListadosObra dlg_configurador_listados_obra_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

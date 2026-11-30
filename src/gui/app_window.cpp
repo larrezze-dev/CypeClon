@@ -387,14 +387,46 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return open_exportacion_fichero_dialog(CategoriaExportacionFichero::ModeloBim);
     }
     if (command_id == "Ayuda_MemoriaCalculo" || command_id == "Archivo_Listados") {
-        last_report_doc_ = io::ReportsDrawingsBimEngine::generate_project_report(
-            obra_, &last_solver_summary_, &last_design_summary_,
-            &last_baseplates_, &last_connections_, &last_foundation_model_);
-        last_exported_payload_ = io::ReportsDrawingsBimEngine::export_report(
-            last_report_doc_, io::FormatoExportacionListado::HTML);
-        status_bar_text_ = "Listado y Memoria de Cálculo generados (" +
-                           std::to_string(last_report_doc_.capitulos.size()) + " capítulos).";
-        return true;
+        return open_configurador_listados_obra_dialog();
+    }
+    if (command_id == "Ventana_AbrirNueva" || command_id == "Ventana_2D" ||
+        command_id == "Ventana_3D" || command_id == "Ventana_Seleccionar" ||
+        command_id == "Ventana_SeleccionarVentana") {
+        ModoCreacionVistaMdi modo = ModoCreacionVistaMdi::Vista3dGeneral;
+        if (command_id == "Ventana_2D") {
+            modo = ModoCreacionVistaMdi::Vista2dOrtogonalXY;
+        } else if (command_id == "Ventana_3D") {
+            modo = selected_entity_ids(cad::EntityKind::Barra).empty()
+                       ? ModoCreacionVistaMdi::Vista3dGeneral
+                       : ModoCreacionVistaMdi::Vista3dParcialSeleccion;
+        }
+        if (command_id == "Ventana_AbrirNueva") {
+            const auto id = mdi_manager_.create_view_3d("Vista 3D (" + std::to_string(mdi_manager_.views().size() + 1) + ")");
+            open_gestion_vistas_mdi_dialog(modo);
+            status_bar_text_ = "Nueva vista MDI abierta: ID " + std::to_string(id) + " (Gestor MDI activo)";
+            return true;
+        }
+        return open_gestion_vistas_mdi_dialog(modo);
+    }
+    if (command_id == "Barra_CrearPieza" || command_id == "Barra_Agrupar" ||
+        command_id == "Barra_Desagrupar" || command_id == "Barra_Crear_grupo_flecha" ||
+        command_id == "Barra_Editar_grupo_flecha") {
+        active_receptor_id_ = std::string(command_id);
+        open_ribbon_submenu_.visible = false;
+        if (!selected_entities_.empty()) {
+            apply_active_tool_to_current_selection();
+        }
+        std::size_t tab = 0;
+        if (command_id == "Barra_Agrupar" || command_id == "Barra_Desagrupar") {
+            tab = 1;
+        } else if (command_id == "Barra_Crear_grupo_flecha" || command_id == "Barra_Editar_grupo_flecha") {
+            tab = 2;
+        }
+        if (command_id == "Barra_Desagrupar" && !obra_.estructura().agrupaciones.empty()) {
+            push_obra_undo_snapshot("Desagrupar barras");
+            obra_.desagrupar_barras(obra_.estructura().agrupaciones.back().id);
+        }
+        return open_piezas_agrupaciones_flecha_dialog(tab);
     }
     if (command_id == "Archivo_Planos" || command_id == "Obra_Mediciones") {
         return open_compositor_planos_obra_dialog();
@@ -4598,6 +4630,100 @@ bool AppWindow::confirm_compositor_planos_obra_dialog(std::string_view format_ex
     status_bar_text_ = "Plano compuesto y exportado (" + fmt_up + ", " +
                        std::to_string(last_exported_payload_.size()) + " bytes): " +
                        dlg_compositor_planos_obra_.ultimo_mensaje();
+    return !last_exported_payload_.empty();
+}
+
+// -----------------------------------------------------------------------------
+// Fase 19 (A-052, A-053, A-054): Apertura y confirmación de Diálogos Modales de
+// Gestión de Vistas 2D/3D MDI, Piezas/Agrupaciones/Grupos de Flecha y
+// Configurador de Listados de Obra por Capítulos
+// -----------------------------------------------------------------------------
+
+bool AppWindow::open_gestion_vistas_mdi_dialog(ModoCreacionVistaMdi initial_mode) {
+    auto bar_ids = selected_entity_ids(cad::EntityKind::Barra);
+    dlg_gestion_vistas_mdi_.load_from_mdi(obra_, mdi_manager_, std::move(bar_ids), initial_mode);
+    active_modal_ = ActiveModalDialog::GestionVistasMdi;
+    status_bar_text_ = dlg_gestion_vistas_mdi_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_gestion_vistas_mdi_dialog() {
+    if (active_modal_ != ActiveModalDialog::GestionVistasMdi) {
+        return false;
+    }
+    const std::uint32_t new_id = dlg_gestion_vistas_mdi_.crear_nueva_vista(obra_, mdi_manager_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_gestion_vistas_mdi_.ultimo_mensaje();
+    return new_id != 0;
+}
+
+bool AppWindow::open_piezas_agrupaciones_flecha_dialog(std::size_t initial_tab) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    auto bar_ids = selected_entity_ids(cad::EntityKind::Barra);
+    dlg_piezas_agrupaciones_flecha_.load_from_obra(obra_, &last_solver_summary_, std::move(bar_ids), initial_tab);
+    active_modal_ = ActiveModalDialog::PiezasAgrupacionesFlecha;
+    status_bar_text_ = dlg_piezas_agrupaciones_flecha_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_piezas_agrupaciones_flecha_dialog() {
+    if (active_modal_ != ActiveModalDialog::PiezasAgrupacionesFlecha) {
+        return false;
+    }
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    if (!obra_.estructura().grupos_flecha.empty()) {
+        dlg_piezas_agrupaciones_flecha_.comprobar_flecha_combinada_grupo(obra_, last_solver_summary_, 0);
+    }
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_piezas_agrupaciones_flecha_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::open_configurador_listados_obra_dialog() {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    if (last_design_summary_.comprobaciones_barras.empty() && !obra_.estructura().barras.empty()) {
+        last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
+    }
+    if (last_baseplates_.empty() && !obra_.estructura().barras.empty()) {
+        last_baseplates_ = connections::ConnectionsEngine::generar_todas_las_placas_anclaje(obra_);
+    }
+    if (last_connections_.empty() && !obra_.estructura().barras.empty()) {
+        last_connections_ = connections::ConnectionsEngine::detectar_y_generar_uniones_obra(obra_, last_solver_summary_);
+    }
+    if (last_foundation_model_.zapatas.empty() && !obra_.estructura().nudos.empty()) {
+        last_foundation_model_ = foundation::FoundationEngine::generate_automatic_foundation(
+            obra_, &last_solver_summary_, false, true);
+    }
+    dlg_configurador_listados_obra_.load_from_obra(
+        obra_, &last_solver_summary_, &last_design_summary_,
+        &last_baseplates_, &last_connections_, &last_foundation_model_);
+    last_report_doc_ = dlg_configurador_listados_obra_.documento_actual();
+    last_exported_payload_ = dlg_configurador_listados_obra_.exportar_formato_activo();
+    active_modal_ = ActiveModalDialog::ConfiguradorListadosObra;
+    status_bar_text_ = dlg_configurador_listados_obra_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado formato) {
+    if (active_modal_ != ActiveModalDialog::ConfiguradorListadosObra) {
+        return false;
+    }
+    dlg_configurador_listados_obra_.set_formato_activo(formato);
+    last_report_doc_ = dlg_configurador_listados_obra_.regenerar_previsualizacion(
+        obra_, &last_solver_summary_, &last_design_summary_,
+        &last_baseplates_, &last_connections_, &last_foundation_model_);
+    last_exported_payload_ = dlg_configurador_listados_obra_.exportar_en_formato(formato);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = "Listado de Obra exportado en formato " +
+                       std::string(DialogoConfiguradorListadosObra::nombre_formato(formato)) +
+                       " (" + std::to_string(last_report_doc_.capitulos.size()) + " capítulos, " +
+                       std::to_string(last_exported_payload_.size()) + " bytes).";
     return !last_exported_payload_.empty();
 }
 
@@ -9953,6 +10079,200 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::GestionVistasMdi) {
+        const auto& dlg = ctx->app->dlg_gestion_vistas_mdi();
+        const auto& views = ctx->app->mdi_manager().views();
+        const int mw = DialogoGestionVistasMdi::kWidthPx;
+        const int mh = DialogoGestionVistasMdi::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Creación y Gestión de Vistas 2D/3D MDI (Ventana_AbrirNueva / dispoMDI.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        // Columna izquierda: Crear nueva vista de trabajo (3D general/parcial, 2D XY/XZ/YZ, 3 puntos, pórtico 2 nudos)
+        RectPx grp_new{mx + 14, my + 38, 380, mh - 86};
+        draw_cype_group_box(grp_new, "1. Crear Nueva Vista 2D / 3D de Trabajo");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 24, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista3dGeneral, "Vista 3D General de la Estructura", "MDI_MODO_3D_GEN");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 46, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista3dParcialSeleccion, "Vista 3D Parcial (Elementos seleccionados)", "MDI_MODO_3D_PAR");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 68, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista2dOrtogonalXY, "Vista 2D Ortogonal XY (Planta a cota Z)", "MDI_MODO_2D_XY");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 90, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista2dOrtogonalXZ, "Vista 2D Ortogonal XZ (Pórtico en Y)", "MDI_MODO_2D_XZ");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 112, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista2dOrtogonalYZ, "Vista 2D Ortogonal YZ (Pórtico en X)", "MDI_MODO_2D_YZ");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 134, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista2dPlano3Puntos, "Vista 2D Plano Inclinado por 3 Puntos", "MDI_MODO_2D_3PT");
+        draw_cype_radio({grp_new.x + 12, grp_new.y + 156, 340, 20}, dlg.modo_creacion() == ModoCreacionVistaMdi::Vista2dPortico2Nudos, "Vista 2D Pórtico Vertical entre 2 Nudos", "MDI_MODO_2D_PORT");
+
+        DrawTextUtf8(hdc, {grp_new.x + 12, grp_new.y + 190, 356, 20},
+                     "Título nueva vista: " + dlg.titulo_nueva_vista(),
+                     {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {grp_new.x + 12, grp_new.y + 216, 356, 20},
+                     "Cota / Coordenada plano ortogonal = " + FormatDoubleCompact(dlg.coordenada_plano_ortogonal_m(), 2) +
+                     " m   |   Nudos pórtico: N" + std::to_string(dlg.nudo_portico_a_id()) + " - N" + std::to_string(dlg.nudo_portico_b_id()),
+                     {40, 52, 70}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_button({grp_new.x + 12, grp_new.y + 250, 170, 26}, "+ Crear Vista Ahora", "MDI_BTN_CREATE_VIEW", true);
+
+        // Columna derecha: Selector y gestor de ventanas MDI abiertas
+        RectPx grp_list{mx + 406, my + 38, mw - 420, mh - 86};
+        draw_cype_group_box(grp_list, "2. Ventanas MDI Abiertas (" + std::to_string(views.size()) + ")");
+        int ry = grp_list.y + 26;
+        for (std::size_t i = 0; i < views.size() && i < 8; ++i) {
+            const auto& v = views[i];
+            RectPx row{grp_list.x + 12, ry, grp_list.width - 24, 26};
+            const bool is_sel = (i == dlg.selected_view_index());
+            FillRectColor(hdc, row, is_sel ? RgbColor{220, 236, 255} : RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, row, is_sel ? RgbColor{36, 114, 200} : RgbColor{205, 210, 218});
+            DrawTextUtf8(hdc, {row.x + 8, row.y, row.width - 16, row.height},
+                         "[" + std::to_string(v.id) + "] " + v.title + " (" +
+                         std::string(DialogoGestionVistasMdi::nombre_tipo_vista_mdi(v.type)) + ")" +
+                         (v.id == ctx->app->mdi_manager().active_view_id() ? "  [ACTIVA]" : ""),
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, is_sel ? ctx->font_bold : ctx->font_ui);
+            ctx->hit_regions.push_back({row, "MDI_SEL_VIEW_" + std::to_string(i), v.title});
+            ry += 30;
+        }
+        draw_cype_button({grp_list.x + 12, grp_list.y + grp_list.height - 68, 90, 24}, "Activar", "MDI_BTN_ACTIVATE");
+        draw_cype_button({grp_list.x + 110, grp_list.y + grp_list.height - 68, 95, 24}, "Renombrar", "MDI_BTN_RENAME");
+        draw_cype_button({grp_list.x + 212, grp_list.y + grp_list.height - 68, 90, 24}, "Cerrar Vista", "MDI_BTN_CLOSE");
+        draw_cype_button({grp_list.x + 12, grp_list.y + grp_list.height - 36, 90, 24}, "Cascada", "MDI_BTN_CASCADE");
+        draw_cype_button({grp_list.x + 110, grp_list.y + grp_list.height - 36, 110, 24}, "Mosaico Horiz.", "MDI_BTN_TILE_H");
+        draw_cype_button({grp_list.x + 228, grp_list.y + grp_list.height - 36, 110, 24}, "Mosaico Vert.", "MDI_BTN_TILE_V");
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::PiezasAgrupacionesFlecha) {
+        const auto& dlg = ctx->app->dlg_piezas_agrupaciones_flecha();
+        const int mw = DialogoPiezasAgrupacionesFlecha::kWidthPx;
+        const int mh = DialogoPiezasAgrupacionesFlecha::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Gestión de Piezas, Agrupaciones de Barras y Grupos de Flecha (compflecha.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 240, 24}, "1. Piezas Continuas", "PAF_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 262, my + 34, 250, 24}, "2. Agrupaciones de Barras", "PAF_TAB_1", dlg.active_tab_index() == 1);
+        draw_cype_button({mx + 520, my + 34, 250, 24}, "3. Grupos de Flecha (ELS)", "PAF_TAB_2", dlg.active_tab_index() == 2);
+
+        RectPx grp{mx + 14, my + 64, mw - 28, mh - 112};
+        if (dlg.active_tab_index() == 0) {
+            const auto& piezas = ctx->app->obra().estructura().piezas;
+            draw_cype_group_box(grp, "Piezas Estructurales Continuas (" + std::to_string(piezas.size()) + ")");
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 26, grp.width - 28, 22},
+                         dlg.ultimo_mensaje(), {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            int ry = grp.y + 56;
+            for (std::size_t i = 0; i < piezas.size() && i < 8; ++i) {
+                const auto& pz = piezas[i];
+                RectPx row{grp.x + 14, ry, grp.width - 28, 26};
+                FillRectColor(hdc, row, (i == dlg.selected_pieza_index()) ? RgbColor{225, 238, 255} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, row, {205, 210, 218});
+                DrawTextUtf8(hdc, {row.x + 10, row.y, row.width - 20, row.height},
+                             "Pieza #" + std::to_string(pz.id) + " (" + pz.nombre + "): " +
+                             std::to_string(pz.barra_ids.size()) + " barras  |  Extremos N" +
+                             std::to_string(pz.nudo_extremo_inicial_id) + " -> N" + std::to_string(pz.nudo_extremo_final_id) +
+                             "  |  Longitud total L = " + FormatDoubleCompact(pz.longitud_total_m, 2) + " m",
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ry += 30;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 210, 24}, "+ Crear Pieza Continua", "PAF_BTN_CREATE_PIEZA", true);
+            draw_cype_button({grp.x + 236, grp.y + grp.height - 34, 190, 24}, "Dividir Pieza Activa", "PAF_BTN_SPLIT_PIEZA");
+        } else if (dlg.active_tab_index() == 1) {
+            const auto& ags = ctx->app->obra().estructura().agrupaciones;
+            draw_cype_group_box(grp, "Agrupaciones de Barras con Perfil y Dimensionamiento Común (" + std::to_string(ags.size()) + ")");
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 26, grp.width - 28, 22},
+                         "Perfil común: " + dlg.perfil_agrupacion() + "   |   Material común: " + dlg.material_agrupacion() +
+                         "   |   " + dlg.ultimo_mensaje(),
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            int ry = grp.y + 56;
+            for (std::size_t i = 0; i < ags.size() && i < 8; ++i) {
+                const auto& ag = ags[i];
+                RectPx row{grp.x + 14, ry, grp.width - 28, 26};
+                FillRectColor(hdc, row, (i == dlg.selected_agrupacion_index()) ? RgbColor{225, 238, 255} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, row, {205, 210, 218});
+                DrawTextUtf8(hdc, {row.x + 10, row.y, row.width - 20, row.height},
+                             "Agrupación #" + std::to_string(ag.id) + " (" + ag.nombre + "): " +
+                             std::to_string(ag.barra_ids.size()) + " barras  |  Perfil = " +
+                             ag.perfil_comun + "  |  Material = " + ag.material_comun,
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ry += 30;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 200, 24}, "+ Agrupar Barras", "PAF_BTN_GROUP_BARS", true);
+            draw_cype_button({grp.x + 224, grp.y + grp.height - 34, 200, 24}, "Desagrupar Activa", "PAF_BTN_UNGROUP_BARS");
+        } else {
+            const auto& gfs = ctx->app->obra().estructura().grupos_flecha;
+            draw_cype_group_box(grp, "Grupos de Flecha Continuos Secantes/Tangentes (" + std::to_string(gfs.size()) + ")");
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 26, grp.width - 28, 22},
+                         "Criterio: " + std::string(DialogoPiezasAgrupacionesFlecha::nombre_tipo_medicion_flecha(dlg.tipo_medicion_flecha())) +
+                         "   |   Límite: L/" + FormatDoubleCompact(dlg.divisor_limite_flecha_l_n(), 0),
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            int ry = grp.y + 56;
+            for (std::size_t i = 0; i < gfs.size() && i < 7; ++i) {
+                const auto& gf = gfs[i];
+                RectPx row{grp.x + 14, ry, grp.width - 28, 26};
+                FillRectColor(hdc, row, (i == dlg.selected_grupo_flecha_index()) ? RgbColor{225, 238, 255} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, row, {205, 210, 218});
+                DrawTextUtf8(hdc, {row.x + 10, row.y, row.width - 20, row.height},
+                             "Grupo #" + std::to_string(gf.id) + " (" + gf.nombre + "): " +
+                             std::to_string(gf.barra_ids.size()) + " barras  |  L_ref = " +
+                             FormatDoubleCompact(gf.longitud_referencia_m, 2) + " m  |  " +
+                             std::string(DialogoPiezasAgrupacionesFlecha::nombre_tipo_medicion_flecha(gf.tipo_medicion)),
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ry += 30;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 190, 24}, "+ Crear Grupo Flecha", "PAF_BTN_CREATE_FLECHA", true);
+            draw_cype_button({grp.x + 214, grp.y + grp.height - 34, 150, 24}, "Medición Secante", "PAF_BTN_FLECHA_SEC");
+            draw_cype_button({grp.x + 372, grp.y + grp.height - 34, 150, 24}, "Medición Tangente", "PAF_BTN_FLECHA_TAN");
+            draw_cype_button({grp.x + 530, grp.y + grp.height - 34, 210, 24}, "Comprobar Flecha Grupo", "PAF_BTN_CHECK_FLECHA");
+        }
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::ConfiguradorListadosObra) {
+        const auto& dlg = ctx->app->dlg_configurador_listados_obra();
+        const int mw = DialogoConfiguradorListadosObra::kWidthPx;
+        const int mh = DialogoConfiguradorListadosObra::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Configuración de Listados de Obra por Capítulos (Archivo_Listados — listados.dll / plalist.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        // Columna izquierda: 12 capítulos seleccionables + botones de formato de exportación
+        RectPx grp_caps{mx + 14, my + 36, 380, mh - 84};
+        draw_cype_group_box(grp_caps, "Capítulos a Incluir en DocumentoListadoObra (" +
+                            std::to_string(dlg.documento_actual().capitulos.size()) + "/12)");
+        int cy = grp_caps.y + 24;
+        for (std::size_t i = 0; i < dlg.capitulos_configurables().size(); ++i) {
+            const auto& item = dlg.capitulos_configurables()[i];
+            draw_cype_checkbox({grp_caps.x + 12, cy, grp_caps.width - 24, 20},
+                               item.incluido,
+                               item.codigo + ". " + item.titulo,
+                               "LIST_TOGGLE_CAP_" + std::to_string(i));
+            cy += 23;
+        }
+        draw_cype_button({grp_caps.x + 12, cy + 6, 170, 24}, "Marcar Todos (12)", "LIST_BTN_ALL_ON");
+        draw_cype_button({grp_caps.x + 194, cy + 6, 170, 24}, "Desmarcar Todos", "LIST_BTN_ALL_OFF");
+
+        const int fy = grp_caps.y + grp_caps.height - 64;
+        draw_cype_button({grp_caps.x + 12, fy, 54, 24}, "PDF",  "LIST_EXP_PDF",  dlg.formato_activo() == io::FormatoExportacionListado::PDF);
+        draw_cype_button({grp_caps.x + 72, fy, 58, 24}, "DOCX", "LIST_EXP_DOCX", dlg.formato_activo() == io::FormatoExportacionListado::DOCX_XML);
+        draw_cype_button({grp_caps.x + 136, fy, 54, 24}, "RTF", "LIST_EXP_RTF",  dlg.formato_activo() == io::FormatoExportacionListado::RTF);
+        draw_cype_button({grp_caps.x + 196, fy, 58, 24}, "HTML","LIST_EXP_HTML", dlg.formato_activo() == io::FormatoExportacionListado::HTML);
+        draw_cype_button({grp_caps.x + 260, fy, 52, 24}, "TXT", "LIST_EXP_TXT",  dlg.formato_activo() == io::FormatoExportacionListado::TXT);
+        draw_cype_button({grp_caps.x + 318, fy, 52, 24}, "CSV", "LIST_EXP_CSV",  dlg.formato_activo() == io::FormatoExportacionListado::CSV);
+
+        // Columna derecha: Visor de previsualización del documento estructurado
+        RectPx preview_rc{mx + 406, my + 44, mw - 420, mh - 94};
+        FillRectColor(hdc, preview_rc, {255, 255, 255});
+        DrawBorderRect(hdc, preview_rc, {40, 48, 64});
+        DrawTextUtf8(hdc, {preview_rc.x + 10, preview_rc.y + 8, preview_rc.width - 20, preview_rc.height - 16},
+                     dlg.texto_previsualizacion().substr(0, std::min<std::size_t>(2600, dlg.texto_previsualizacion().size())),
+                     {20, 28, 42}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
 
     // 8.75 Fase 16 (A-042): Popup de Submenú Desplegable del Ribbon (`open_ribbon_submenu`)
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
@@ -12207,6 +12527,64 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "PLAN_EXP_DXF")  { app.confirm_compositor_planos_obra_dialog("DXF"); RefreshAllWindows(ctx); return; }
     if (action == "PLAN_EXP_SVG")  { app.confirm_compositor_planos_obra_dialog("SVG"); RefreshAllWindows(ctx); return; }
     if (action == "PLAN_EXP_PDF")  { app.confirm_compositor_planos_obra_dialog("PDF"); RefreshAllWindows(ctx); return; }
+
+    // Fase 19 (A-052, A-053, A-054): Acciones de Gestión de Vistas MDI, Piezas/Agrupaciones/Flecha y Configurador de Listados por Capítulos
+    if (action == "MDI_MODO_3D_GEN")  { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista3dGeneral); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_MODO_3D_PAR")  { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista3dParcialSeleccion); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_MODO_2D_XY")   { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista2dOrtogonalXY); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_MODO_2D_XZ")   { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista2dOrtogonalXZ); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_MODO_2D_YZ")   { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista2dOrtogonalYZ); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_MODO_2D_3PT")  { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista2dPlano3Puntos); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_MODO_2D_PORT") { app.dlg_gestion_vistas_mdi().set_modo_creacion(ModoCreacionVistaMdi::Vista2dPortico2Nudos); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_BTN_CREATE_VIEW") { app.dlg_gestion_vistas_mdi().crear_nueva_vista(app.obra(), app.mdi_manager()); RefreshAllWindows(ctx); return; }
+    if (action.rfind("MDI_SEL_VIEW_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(13)));
+        app.dlg_gestion_vistas_mdi().set_selected_view_index(app.mdi_manager(), idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "MDI_BTN_ACTIVATE") { app.dlg_gestion_vistas_mdi().activar_vista_seleccionada(app.mdi_manager()); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_BTN_RENAME")   { app.dlg_gestion_vistas_mdi().renombrar_vista_seleccionada(app.mdi_manager()); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_BTN_CLOSE")    { app.dlg_gestion_vistas_mdi().cerrar_vista_seleccionada(app.mdi_manager()); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_BTN_CASCADE")  { app.dlg_gestion_vistas_mdi().disponer_cascada(app.mdi_manager()); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_BTN_TILE_H")   { app.dlg_gestion_vistas_mdi().disponer_mosaico_horizontal(app.mdi_manager()); RefreshAllWindows(ctx); return; }
+    if (action == "MDI_BTN_TILE_V")   { app.dlg_gestion_vistas_mdi().disponer_mosaico_vertical(app.mdi_manager()); RefreshAllWindows(ctx); return; }
+
+    if (action == "PAF_TAB_0")             { app.dlg_piezas_agrupaciones_flecha().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_TAB_1")             { app.dlg_piezas_agrupaciones_flecha().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_TAB_2")             { app.dlg_piezas_agrupaciones_flecha().set_active_tab_index(2); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_CREATE_PIEZA")  { app.push_obra_undo_snapshot("Crear pieza continua"); app.dlg_piezas_agrupaciones_flecha().crear_pieza_continua(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_SPLIT_PIEZA")   { app.push_obra_undo_snapshot("Dividir pieza continua"); app.dlg_piezas_agrupaciones_flecha().dividir_pieza_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_GROUP_BARS")    { app.push_obra_undo_snapshot("Agrupar barras"); app.dlg_piezas_agrupaciones_flecha().agrupar_barras_seleccionadas(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_UNGROUP_BARS")  { app.push_obra_undo_snapshot("Desagrupar barras"); app.dlg_piezas_agrupaciones_flecha().desagrupar_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_CREATE_FLECHA") { app.push_obra_undo_snapshot("Crear grupo de flecha"); app.dlg_piezas_agrupaciones_flecha().crear_grupo_flecha_continuo(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_FLECHA_SEC")    { app.dlg_piezas_agrupaciones_flecha().set_tipo_medicion_flecha(model::TipoMedicionFlecha::SecanteEntreExtremos); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_FLECHA_TAN")    { app.dlg_piezas_agrupaciones_flecha().set_tipo_medicion_flecha(model::TipoMedicionFlecha::TangenteExtremoInicial); RefreshAllWindows(ctx); return; }
+    if (action == "PAF_BTN_CHECK_FLECHA")  { app.dlg_piezas_agrupaciones_flecha().comprobar_flecha_combinada_grupo(app.obra(), app.last_solver_summary(), 0); RefreshAllWindows(ctx); return; }
+
+    if (action.rfind("LIST_TOGGLE_CAP_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(16)));
+        app.dlg_configurador_listados_obra().toggle_capitulo_index(idx);
+        app.dlg_configurador_listados_obra().regenerar_previsualizacion(
+            app.obra(), &app.last_solver_summary(), &app.last_design_summary(),
+            &app.last_baseplates(), &app.last_connections(), &app.last_foundation_model());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "LIST_BTN_ALL_ON" || action == "LIST_BTN_ALL_OFF") {
+        app.dlg_configurador_listados_obra().seleccionar_todos_los_capitulos(action == "LIST_BTN_ALL_ON");
+        app.dlg_configurador_listados_obra().regenerar_previsualizacion(
+            app.obra(), &app.last_solver_summary(), &app.last_design_summary(),
+            &app.last_baseplates(), &app.last_connections(), &app.last_foundation_model());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "LIST_EXP_PDF")  { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::PDF); RefreshAllWindows(ctx); return; }
+    if (action == "LIST_EXP_DOCX") { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::DOCX_XML); RefreshAllWindows(ctx); return; }
+    if (action == "LIST_EXP_RTF")  { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::RTF); RefreshAllWindows(ctx); return; }
+    if (action == "LIST_EXP_HTML") { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::HTML); RefreshAllWindows(ctx); return; }
+    if (action == "LIST_EXP_TXT")  { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::TXT); RefreshAllWindows(ctx); return; }
+    if (action == "LIST_EXP_CSV")  { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::CSV); RefreshAllWindows(ctx); return; }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -12443,6 +12821,12 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_cuadros_tirantes_rotulas_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::CompositorPlanosObra) {
             app.confirm_compositor_planos_obra_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::GestionVistasMdi) {
+            app.confirm_gestion_vistas_mdi_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::PiezasAgrupacionesFlecha) {
+            app.confirm_piezas_agrupaciones_flecha_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::ConfiguradorListadosObra) {
+            app.confirm_configurador_listados_obra_dialog(app.dlg_configurador_listados_obra().formato_activo());
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();
@@ -12594,11 +12978,6 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         ctx->show_deformed_3d = true;
     } else if (cmd_id == "Calculo_esfuerzos" || cmd_id == "PO_Esfuerzos") {
         ctx->show_force_diagrams_3d = true;
-    } else if (cmd_id == "Ayuda_MemoriaCalculo" || cmd_id == "Archivo_Listados") {
-        ctx->show_report_modal = true;
-        ctx->report_modal_title = "Listado Completo y Memoria de Cálculo — " + app.obra().datos_generales().clave;
-        ctx->report_modal_body = io::ReportsDrawingsBimEngine::export_report(
-            app.last_report_document(), io::FormatoExportacionListado::TXT);
     } else if (cmd_id == "exportar_bim" || cmd_id == "vincular_bim" ||
                cmd_id == "Exportacion_A_Tekla" || cmd_id == "Exportacion_A_CIS2" || cmd_id == "Exportacion_A_CSV") {
         ctx->show_report_modal = true;

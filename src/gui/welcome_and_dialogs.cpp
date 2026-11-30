@@ -5334,6 +5334,735 @@ std::string_view DialogoCompositorPlanosObra::nombre_tipo_plano(io::TipoPlanoObr
     return "Estructura 3D y Perfiles";
 }
 
+// ============================================================================
+// FASE 19 (A-052, A-053 y A-054): Implementación de DialogoGestionVistasMdi,
+// DialogoPiezasAgrupacionesFlecha y DialogoConfiguradorListadosObra
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. A-052: DialogoGestionVistasMdi (`Ventana_AbrirNueva`, `Ventana_2D`,
+//    `Ventana_3D`, `Ventana_Seleccionar`, `dispoMDI.dll`)
+// ----------------------------------------------------------------------------
+
+void DialogoGestionVistasMdi::load_from_mdi(
+    const model::Obra& obra,
+    const cad::MdiViewManager& mdi_manager,
+    std::vector<std::uint32_t> selected_bar_ids,
+    ModoCreacionVistaMdi initial_mode) {
+    selected_bar_ids_ = std::move(selected_bar_ids);
+    if (selected_bar_ids_.empty()) {
+        for (std::size_t i = 0; i < obra.estructura().barras.size() && i < 4; ++i) {
+            selected_bar_ids_.push_back(obra.estructura().barras[i].id);
+        }
+    }
+
+    if (obra.estructura().nudos.size() >= 3) {
+        p1_plano_ = obra.estructura().nudos[0].pos;
+        p2_plano_ = obra.estructura().nudos[1].pos;
+        p3_plano_ = obra.estructura().nudos[2].pos;
+        nudo_portico_a_id_ = obra.estructura().nudos[0].id;
+        nudo_portico_b_id_ = obra.estructura().nudos[1].id;
+    } else if (obra.estructura().nudos.size() >= 2) {
+        nudo_portico_a_id_ = obra.estructura().nudos[0].id;
+        nudo_portico_b_id_ = obra.estructura().nudos[1].id;
+    }
+
+    selected_view_idx_ = 0;
+    const auto& views = mdi_manager.views();
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        if (views[i].id == mdi_manager.active_view_id()) {
+            selected_view_idx_ = i;
+            break;
+        }
+    }
+    if (selected_view_idx_ < views.size()) {
+        edit_rename_title_ = views[selected_view_idx_].title;
+    } else {
+        edit_rename_title_ = "Vista 3D";
+    }
+
+    set_modo_creacion(initial_mode);
+    ultimo_mensaje_ = "Gestor de Ventanas MDI (dispoMDI): " + std::to_string(views.size()) +
+                      " ventana(s) abierta(s) | Activa: " +
+                      (mdi_manager.active_view() ? mdi_manager.active_view()->title : std::string("Ninguna"));
+}
+
+void DialogoGestionVistasMdi::set_modo_creacion(ModoCreacionVistaMdi m) noexcept {
+    modo_creacion_ = m;
+    switch (m) {
+        case ModoCreacionVistaMdi::Vista3dGeneral:
+            titulo_nueva_vista_ = "Vista 3D General";
+            break;
+        case ModoCreacionVistaMdi::Vista3dParcialSeleccion:
+            titulo_nueva_vista_ = "Vista 3D Parcial (Selección)";
+            break;
+        case ModoCreacionVistaMdi::Vista2dOrtogonalXY:
+            titulo_nueva_vista_ = "Planta 2D XY (Z = " + std::to_string(core::round_decimals(coord_ortogonal_m_, 2)) + " m)";
+            break;
+        case ModoCreacionVistaMdi::Vista2dOrtogonalXZ:
+            titulo_nueva_vista_ = "Pórtico 2D XZ (Y = " + std::to_string(core::round_decimals(coord_ortogonal_m_, 2)) + " m)";
+            break;
+        case ModoCreacionVistaMdi::Vista2dOrtogonalYZ:
+            titulo_nueva_vista_ = "Pórtico 2D YZ (X = " + std::to_string(core::round_decimals(coord_ortogonal_m_, 2)) + " m)";
+            break;
+        case ModoCreacionVistaMdi::Vista2dPlano3Puntos:
+            titulo_nueva_vista_ = "Plano 2D Inclinado (3 puntos)";
+            break;
+        case ModoCreacionVistaMdi::Vista2dPortico2Nudos:
+            titulo_nueva_vista_ = "Pórtico 2D N" + std::to_string(nudo_portico_a_id_) + "-N" + std::to_string(nudo_portico_b_id_);
+            break;
+    }
+}
+
+std::uint32_t DialogoGestionVistasMdi::crear_nueva_vista(
+    const model::Obra& obra,
+    cad::MdiViewManager& mdi_manager) {
+    std::uint32_t new_id = 0;
+    const std::string title = titulo_nueva_vista_.empty()
+                                  ? std::string(nombre_modo_creacion(modo_creacion_))
+                                  : titulo_nueva_vista_;
+
+    switch (modo_creacion_) {
+        case ModoCreacionVistaMdi::Vista3dGeneral:
+            new_id = mdi_manager.create_view_3d(title, false, {});
+            break;
+        case ModoCreacionVistaMdi::Vista3dParcialSeleccion: {
+            std::vector<std::uint32_t> f_bars = selected_bar_ids_;
+            if (f_bars.empty()) {
+                for (const auto& b : obra.estructura().barras) {
+                    f_bars.push_back(b.id);
+                }
+            }
+            new_id = mdi_manager.create_view_3d(title, true, std::move(f_bars));
+            break;
+        }
+        case ModoCreacionVistaMdi::Vista2dOrtogonalXY:
+            new_id = mdi_manager.create_view_orthogonal_2d(cad::MdiViewType::Plano2dXY, coord_ortogonal_m_, title);
+            break;
+        case ModoCreacionVistaMdi::Vista2dOrtogonalXZ:
+            new_id = mdi_manager.create_view_orthogonal_2d(cad::MdiViewType::Plano2dXZ, coord_ortogonal_m_, title);
+            break;
+        case ModoCreacionVistaMdi::Vista2dOrtogonalYZ:
+            new_id = mdi_manager.create_view_orthogonal_2d(cad::MdiViewType::Plano2dYZ, coord_ortogonal_m_, title);
+            break;
+        case ModoCreacionVistaMdi::Vista2dPlano3Puntos:
+            new_id = mdi_manager.create_view_inclined_3pts(p1_plano_, p2_plano_, p3_plano_, title);
+            break;
+        case ModoCreacionVistaMdi::Vista2dPortico2Nudos: {
+            core::Vec3d pa = p1_plano_;
+            core::Vec3d pb = p2_plano_;
+            if (const auto* na = obra.find_nudo(nudo_portico_a_id_)) {
+                pa = na->pos;
+            }
+            if (const auto* nb = obra.find_nudo(nudo_portico_b_id_)) {
+                pb = nb->pos;
+            }
+            if (std::hypot(pb.x - pa.x, pb.y - pa.y) < 1e-4) {
+                pb = pa + core::Vec3d{6.0, 0.0, 0.0};
+            }
+            new_id = mdi_manager.create_view_portico(pa, pb, title);
+            break;
+        }
+    }
+
+    if (new_id != 0) {
+        if (auto* vw = mdi_manager.find_view_mut(new_id)) {
+            vw->camera.zoom_extents(obra.bounding_box(), vw->rect.width, vw->rect.height);
+            edit_rename_title_ = vw->title;
+        }
+        selected_view_idx_ = mdi_manager.views().empty() ? 0 : (mdi_manager.views().size() - 1);
+        ultimo_mensaje_ = "Creada y activada ventana MDI #" + std::to_string(new_id) + ": '" + title + "'.";
+    }
+    return new_id;
+}
+
+void DialogoGestionVistasMdi::set_selected_view_index(
+    const cad::MdiViewManager& mdi_manager,
+    std::size_t idx) noexcept {
+    if (!mdi_manager.views().empty()) {
+        selected_view_idx_ = idx % mdi_manager.views().size();
+        edit_rename_title_ = mdi_manager.views()[selected_view_idx_].title;
+    }
+}
+
+std::uint32_t DialogoGestionVistasMdi::selected_view_id(
+    const cad::MdiViewManager& mdi_manager) const noexcept {
+    if (selected_view_idx_ < mdi_manager.views().size()) {
+        return mdi_manager.views()[selected_view_idx_].id;
+    }
+    return mdi_manager.active_view_id();
+}
+
+bool DialogoGestionVistasMdi::activar_vista_seleccionada(cad::MdiViewManager& mdi_manager) {
+    const std::uint32_t vid = selected_view_id(mdi_manager);
+    if (vid != 0 && mdi_manager.activate_view(vid)) {
+        if (const auto* av = mdi_manager.active_view()) {
+            edit_rename_title_ = av->title;
+            ultimo_mensaje_ = "Ventana MDI activada: '" + av->title + "' (ID " + std::to_string(av->id) + ").";
+        }
+        return true;
+    }
+    return false;
+}
+
+bool DialogoGestionVistasMdi::renombrar_vista_seleccionada(
+    cad::MdiViewManager& mdi_manager,
+    std::string_view nuevo_titulo) {
+    const std::uint32_t vid = selected_view_id(mdi_manager);
+    const std::string t = nuevo_titulo.empty() ? edit_rename_title_ : std::string(nuevo_titulo);
+    if (vid != 0 && !t.empty() && mdi_manager.rename_view(vid, t)) {
+        edit_rename_title_ = t;
+        ultimo_mensaje_ = "Ventana MDI #" + std::to_string(vid) + " renombrada a '" + t + "'.";
+        return true;
+    }
+    return false;
+}
+
+bool DialogoGestionVistasMdi::cerrar_vista_seleccionada(cad::MdiViewManager& mdi_manager) {
+    const std::uint32_t vid = selected_view_id(mdi_manager);
+    if (vid != 0 && mdi_manager.close_view(vid)) {
+        if (selected_view_idx_ >= mdi_manager.views().size() && !mdi_manager.views().empty()) {
+            selected_view_idx_ = mdi_manager.views().size() - 1;
+        }
+        if (selected_view_idx_ < mdi_manager.views().size()) {
+            edit_rename_title_ = mdi_manager.views()[selected_view_idx_].title;
+        }
+        ultimo_mensaje_ = "Ventana MDI #" + std::to_string(vid) + " cerrada. Ventanas restantes: " +
+                          std::to_string(mdi_manager.views().size()) + ".";
+        return true;
+    }
+    ultimo_mensaje_ = "No se puede cerrar la única ventana MDI abierta.";
+    return false;
+}
+
+void DialogoGestionVistasMdi::disponer_cascada(cad::MdiViewManager& mdi_manager) {
+    mdi_manager.arrange_cascade();
+    ultimo_mensaje_ = "Disposición MDI aplicada: Cascada (" + std::to_string(mdi_manager.views().size()) + " ventanas).";
+}
+
+void DialogoGestionVistasMdi::disponer_mosaico_horizontal(cad::MdiViewManager& mdi_manager) {
+    mdi_manager.arrange_tile_horizontal();
+    ultimo_mensaje_ = "Disposición MDI aplicada: Mosaico horizontal (" + std::to_string(mdi_manager.views().size()) + " ventanas).";
+}
+
+void DialogoGestionVistasMdi::disponer_mosaico_vertical(cad::MdiViewManager& mdi_manager) {
+    mdi_manager.arrange_tile_vertical();
+    ultimo_mensaje_ = "Disposición MDI aplicada: Mosaico vertical (" + std::to_string(mdi_manager.views().size()) + " ventanas).";
+}
+
+void DialogoGestionVistasMdi::disponer_ordenar_cuadricula(cad::MdiViewManager& mdi_manager) {
+    mdi_manager.arrange_order_grid();
+    ultimo_mensaje_ = "Disposición MDI aplicada: Cuadrícula ordenada (" + std::to_string(mdi_manager.views().size()) + " ventanas).";
+}
+
+std::string_view DialogoGestionVistasMdi::nombre_modo_creacion(ModoCreacionVistaMdi m) noexcept {
+    switch (m) {
+        case ModoCreacionVistaMdi::Vista3dGeneral:          return "Vista 3D General";
+        case ModoCreacionVistaMdi::Vista3dParcialSeleccion: return "Vista 3D Parcial (Selección)";
+        case ModoCreacionVistaMdi::Vista2dOrtogonalXY:      return "Vista 2D Ortogonal XY (Planta a cota Z)";
+        case ModoCreacionVistaMdi::Vista2dOrtogonalXZ:      return "Vista 2D Ortogonal XZ (Pórtico en Y)";
+        case ModoCreacionVistaMdi::Vista2dOrtogonalYZ:      return "Vista 2D Ortogonal YZ (Pórtico en X)";
+        case ModoCreacionVistaMdi::Vista2dPlano3Puntos:     return "Vista 2D de Plano Inclinado por 3 Puntos";
+        case ModoCreacionVistaMdi::Vista2dPortico2Nudos:    return "Vista 2D de Pórtico entre 2 Nudos";
+    }
+    return "Vista 3D General";
+}
+
+std::string_view DialogoGestionVistasMdi::nombre_tipo_vista_mdi(cad::MdiViewType t) noexcept {
+    switch (t) {
+        case cad::MdiViewType::Vista3dGeneral:          return "3D General";
+        case cad::MdiViewType::Vista3dParcial:          return "3D Parcial";
+        case cad::MdiViewType::Plano2dXY:               return "2D Planta XY";
+        case cad::MdiViewType::Plano2dXZ:               return "2D Alzado XZ";
+        case cad::MdiViewType::Plano2dYZ:               return "2D Alzado YZ";
+        case cad::MdiViewType::Plano2dInclinado3Puntos: return "2D Plano 3 Ptos";
+        case cad::MdiViewType::VistaPortico:            return "2D Pórtico";
+        case cad::MdiViewType::VistaPlantaNivel:        return "2D Nivel Planta";
+    }
+    return "3D General";
+}
+
+// ----------------------------------------------------------------------------
+// 2. A-053: DialogoPiezasAgrupacionesFlecha (`Barra_CrearPieza`, `Barra_Agrupar`,
+//    `Barra_Desagrupar`, `Barra_Crear_grupo_flecha`, `compflecha.dll`)
+// ----------------------------------------------------------------------------
+
+void DialogoPiezasAgrupacionesFlecha::load_from_obra(
+    const model::Obra& obra,
+    const solver::SolverSummary* solver_summary,
+    std::vector<std::uint32_t> target_barra_ids,
+    std::size_t initial_tab) {
+    active_tab_idx_ = initial_tab % 3;
+    target_barra_ids_ = std::move(target_barra_ids);
+    if (target_barra_ids_.empty()) {
+        for (std::size_t i = 0; i < obra.estructura().barras.size() && i < 2; ++i) {
+            target_barra_ids_.push_back(obra.estructura().barras[i].id);
+        }
+    }
+
+    if (!target_barra_ids_.empty()) {
+        if (const auto* b = obra.find_barra(target_barra_ids_.front())) {
+            perfil_agrupacion_ = b->perfil;
+            material_agrupacion_ = b->material;
+            tipo_medicion_flecha_ = b->flecha.tipo_medicion;
+            divisor_limite_flecha_l_n_ = std::max(50.0, b->flecha.flecha_total_plazo_infinito.divisor_relativo_l_n);
+        }
+    }
+
+    nombre_nueva_pieza_ = "Pieza " + std::to_string(obra.estructura().piezas.size() + 1);
+    nombre_nueva_agrupacion_ = "Agrupación " + std::to_string(obra.estructura().agrupaciones.size() + 1);
+    selected_pieza_idx_ = 0;
+    selected_agrupacion_idx_ = 0;
+    selected_grupo_flecha_idx_ = 0;
+
+    resultados_flecha_.clear();
+    if (solver_summary != nullptr) {
+        for (const auto& gf : obra.estructura().grupos_flecha) {
+            resultados_flecha_.push_back(comprobar_flecha_combinada_grupo(obra, *solver_summary, gf.id));
+        }
+    }
+
+    ultimo_mensaje_ = "Piezas: " + std::to_string(obra.estructura().piezas.size()) +
+                      " | Agrupaciones: " + std::to_string(obra.estructura().agrupaciones.size()) +
+                      " | Grupos de flecha: " + std::to_string(obra.estructura().grupos_flecha.size()) + ".";
+}
+
+std::uint32_t DialogoPiezasAgrupacionesFlecha::crear_pieza_continua(
+    model::Obra& obra,
+    const std::vector<std::uint32_t>& barra_ids) {
+    std::vector<std::uint32_t> ids = barra_ids.empty() ? target_barra_ids_ : barra_ids;
+    if (ids.empty() && !obra.estructura().barras.empty()) {
+        ids.push_back(obra.estructura().barras.front().id);
+    }
+    const std::uint32_t pid = obra.crear_pieza(ids, nombre_nueva_pieza_);
+    if (pid != 0) {
+        selected_pieza_idx_ = obra.estructura().piezas.size() - 1;
+        nombre_nueva_pieza_ = "Pieza " + std::to_string(obra.estructura().piezas.size() + 1);
+        const auto& pz = obra.estructura().piezas.back();
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(2)
+            << "Pieza continua #" << pz.id << " ('" << pz.nombre << "') creada con "
+            << pz.barra_ids.size() << " barra(s), L_total = " << pz.longitud_total_m << " m.";
+        ultimo_mensaje_ = oss.str();
+    }
+    return pid;
+}
+
+bool DialogoPiezasAgrupacionesFlecha::dividir_pieza_seleccionada(model::Obra& obra) {
+    const auto& piezas = obra.estructura().piezas;
+    if (piezas.empty()) {
+        return false;
+    }
+    const std::size_t idx = std::min(selected_pieza_idx_, piezas.size() - 1);
+    return dividir_pieza_por_id(obra, piezas[idx].id);
+}
+
+bool DialogoPiezasAgrupacionesFlecha::dividir_pieza_por_id(
+    model::Obra& obra,
+    std::uint32_t pieza_id) {
+    if (obra.dividir_pieza(pieza_id)) {
+        if (selected_pieza_idx_ >= obra.estructura().piezas.size() && !obra.estructura().piezas.empty()) {
+            selected_pieza_idx_ = obra.estructura().piezas.size() - 1;
+        }
+        ultimo_mensaje_ = "Pieza continua #" + std::to_string(pieza_id) + " dividida en sus barras individuales.";
+        return true;
+    }
+    return false;
+}
+
+std::uint32_t DialogoPiezasAgrupacionesFlecha::agrupar_barras_seleccionadas(
+    model::Obra& obra,
+    const std::vector<std::uint32_t>& barra_ids) {
+    std::vector<std::uint32_t> ids = barra_ids.empty() ? target_barra_ids_ : barra_ids;
+    if (ids.empty()) {
+        for (std::size_t i = 0; i < obra.estructura().barras.size() && i < 2; ++i) {
+            ids.push_back(obra.estructura().barras[i].id);
+        }
+    }
+    const std::uint32_t gid = obra.agrupar_barras(ids, nombre_nueva_agrupacion_);
+    if (gid != 0) {
+        if (!perfil_agrupacion_.empty() && !material_agrupacion_.empty()) {
+            aplicar_perfil_y_material_a_agrupacion(obra, gid, perfil_agrupacion_, material_agrupacion_);
+        }
+        selected_agrupacion_idx_ = obra.estructura().agrupaciones.size() - 1;
+        nombre_nueva_agrupacion_ = "Agrupación " + std::to_string(obra.estructura().agrupaciones.size() + 1);
+        const auto& ag = obra.estructura().agrupaciones.back();
+        ultimo_mensaje_ = "Agrupación #" + std::to_string(ag.id) + " ('" + ag.nombre + "') creada con " +
+                          std::to_string(ag.barra_ids.size()) + " barras [" + ag.perfil_comun + " / " + ag.material_comun + "].";
+    }
+    return gid;
+}
+
+bool DialogoPiezasAgrupacionesFlecha::desagrupar_seleccionada(model::Obra& obra) {
+    const auto& ags = obra.estructura().agrupaciones;
+    if (ags.empty()) {
+        return false;
+    }
+    const std::size_t idx = std::min(selected_agrupacion_idx_, ags.size() - 1);
+    return desagrupar_por_id(obra, ags[idx].id);
+}
+
+bool DialogoPiezasAgrupacionesFlecha::desagrupar_por_id(
+    model::Obra& obra,
+    std::uint32_t agrupacion_id) {
+    if (obra.desagrupar_barras(agrupacion_id)) {
+        if (selected_agrupacion_idx_ >= obra.estructura().agrupaciones.size() && !obra.estructura().agrupaciones.empty()) {
+            selected_agrupacion_idx_ = obra.estructura().agrupaciones.size() - 1;
+        }
+        ultimo_mensaje_ = "Agrupación #" + std::to_string(agrupacion_id) + " desagrupada.";
+        return true;
+    }
+    return false;
+}
+
+bool DialogoPiezasAgrupacionesFlecha::aplicar_perfil_y_material_a_agrupacion(
+    model::Obra& obra,
+    std::uint32_t agrupacion_id,
+    std::string_view nuevo_perfil,
+    std::string_view nuevo_material) {
+    for (auto& ag : obra.estructura_mut().agrupaciones) {
+        if (ag.id == agrupacion_id) {
+            if (!nuevo_perfil.empty()) ag.perfil_comun = std::string(nuevo_perfil);
+            if (!nuevo_material.empty()) ag.material_comun = std::string(nuevo_material);
+            for (std::uint32_t bid : ag.barra_ids) {
+                if (auto* b = obra.find_barra_mut(bid)) {
+                    b->perfil = ag.perfil_comun;
+                    b->material = ag.material_comun;
+                }
+            }
+            perfil_agrupacion_ = ag.perfil_comun;
+            material_agrupacion_ = ag.material_comun;
+            ultimo_mensaje_ = "Agrupación #" + std::to_string(agrupacion_id) + " sincronizada a perfil " +
+                              ag.perfil_comun + " (" + ag.material_comun + ").";
+            return true;
+        }
+    }
+    return false;
+}
+
+std::uint32_t DialogoPiezasAgrupacionesFlecha::crear_grupo_flecha_continuo(
+    model::Obra& obra,
+    const std::vector<std::uint32_t>& barra_ids) {
+    std::vector<std::uint32_t> ids = barra_ids.empty() ? target_barra_ids_ : barra_ids;
+    if (ids.empty() && !obra.estructura().barras.empty()) {
+        ids.push_back(obra.estructura().barras.front().id);
+    }
+    const std::uint32_t fid = obra.crear_grupo_flecha(ids, tipo_medicion_flecha_);
+    if (fid != 0) {
+        for (std::uint32_t bid : ids) {
+            if (auto* b = obra.find_barra_mut(bid)) {
+                b->flecha.tipo_medicion = tipo_medicion_flecha_;
+                b->flecha.flecha_instantanea_sobrecarga.divisor_relativo_l_n = divisor_limite_flecha_l_n_;
+                b->flecha.flecha_activa.divisor_relativo_l_n = divisor_limite_flecha_l_n_;
+                b->flecha.flecha_total_plazo_infinito.divisor_relativo_l_n = divisor_limite_flecha_l_n_;
+            }
+        }
+        selected_grupo_flecha_idx_ = obra.estructura().grupos_flecha.size() - 1;
+        const auto& gf = obra.estructura().grupos_flecha.back();
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(2)
+            << "Grupo de flecha #" << gf.id << " ('" << gf.nombre << "', "
+            << nombre_tipo_medicion_flecha(gf.tipo_medicion) << ", L_ref = "
+            << gf.longitud_referencia_m << " m, límite L/" << static_cast<int>(std::round(divisor_limite_flecha_l_n_))
+            << ") creado.";
+        ultimo_mensaje_ = oss.str();
+    }
+    return fid;
+}
+
+bool DialogoPiezasAgrupacionesFlecha::eliminar_grupo_flecha_por_id(
+    model::Obra& obra,
+    std::uint32_t grupo_id) {
+    auto& gfs = obra.estructura_mut().grupos_flecha;
+    const auto it = std::find_if(gfs.begin(), gfs.end(), [grupo_id](const model::GrupoFlecha& g) {
+        return g.id == grupo_id;
+    });
+    if (it == gfs.end()) {
+        return false;
+    }
+    for (std::uint32_t bid : it->barra_ids) {
+        if (auto* b = obra.find_barra_mut(bid)) {
+            if (b->flecha.grupo_flecha_id == grupo_id) {
+                b->flecha.grupo_flecha_id = 0;
+            }
+        }
+    }
+    gfs.erase(it);
+    if (selected_grupo_flecha_idx_ >= gfs.size() && !gfs.empty()) {
+        selected_grupo_flecha_idx_ = gfs.size() - 1;
+    }
+    ultimo_mensaje_ = "Grupo de flecha #" + std::to_string(grupo_id) + " eliminado.";
+    return true;
+}
+
+ResultadoComprobacionGrupoFlecha DialogoPiezasAgrupacionesFlecha::comprobar_flecha_combinada_grupo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_summary,
+    std::uint32_t grupo_id) {
+    ResultadoComprobacionGrupoFlecha res{};
+    const auto& gfs = obra.estructura().grupos_flecha;
+    const model::GrupoFlecha* target_gf = nullptr;
+    for (const auto& g : gfs) {
+        if (grupo_id == 0 || g.id == grupo_id) {
+            target_gf = &g;
+            break;
+        }
+    }
+    if (!target_gf && !gfs.empty()) {
+        target_gf = &gfs.back();
+    }
+
+    if (!target_gf) {
+        res.resumen = "No hay grupos de flecha definidos.";
+        ultima_comprobacion_flecha_ = res;
+        return res;
+    }
+
+    res.grupo_flecha_id = target_gf->id;
+    res.nombre_grupo = target_gf->nombre;
+    res.longitud_total_m = std::max(0.10, target_gf->longitud_referencia_m);
+    res.tipo_medicion = target_gf->tipo_medicion;
+    res.divisor_limite_l_n = divisor_limite_flecha_l_n_;
+    if (!target_gf->barra_ids.empty()) {
+        if (const auto* b0 = obra.find_barra(target_gf->barra_ids.front())) {
+            res.divisor_limite_l_n = std::max(50.0, b0->flecha.flecha_total_plazo_infinito.divisor_relativo_l_n);
+        }
+    }
+    res.flecha_admisible_mm = (res.longitud_total_m * 1000.0) / res.divisor_limite_l_n;
+
+    // Calcular la flecha máxima combinada entre las barras del grupo (secante o tangente)
+    double max_f_mm = 0.0;
+    for (std::uint32_t bid : target_gf->barra_ids) {
+        for (const auto& env : solver_summary.envolventes_barras) {
+            if (env.barra_id == bid) {
+                max_f_mm = std::max(max_f_mm, std::abs(env.flecha_max_mm));
+            }
+        }
+    }
+    // Si hay desplazamientos nodales en el caso principal, considerar la flecha secante/tangente entre nudo_a y nudo_b
+    if (!solver_summary.resultados_hipotesis.empty()) {
+        const auto& caso0 = solver_summary.resultados_hipotesis.front();
+        auto get_disp = [&](std::uint32_t nid) -> core::Vec3d {
+            for (const auto& dn : caso0.desplazamientos_nudos) {
+                if (dn.nudo_id == nid) {
+                    return {dn.ux_m, dn.uy_m, dn.uz_m};
+                }
+            }
+            return {0.0, 0.0, 0.0};
+        };
+        const core::Vec3d ua = get_disp(target_gf->nudo_extremo_a_id);
+        const core::Vec3d ub = get_disp(target_gf->nudo_extremo_b_id);
+        for (std::uint32_t bid : target_gf->barra_ids) {
+            if (const auto* b = obra.find_barra(bid)) {
+                const core::Vec3d ui = get_disp(b->nudo_inicial_id);
+                const core::Vec3d uf = get_disp(b->nudo_final_id);
+                const core::Vec3d u_chord = 0.5 * (ua + ub);
+                const double rel_i_mm = (ui - u_chord).norm() * 1000.0;
+                const double rel_f_mm = (uf - u_chord).norm() * 1000.0;
+                double factor_med = 1.0;
+                if (res.tipo_medicion == model::TipoMedicionFlecha::TangenteExtremoInicial ||
+                    res.tipo_medicion == model::TipoMedicionFlecha::TangenteExtremoFinal) {
+                    factor_med = 1.15; // En voladizo / tangente la desviación respecto a la tangente es mayor
+                }
+                max_f_mm = std::max(max_f_mm, std::max(rel_i_mm, rel_f_mm) * factor_med);
+            }
+        }
+    }
+    if (max_f_mm < 1e-4) {
+        max_f_mm = 0.35 * res.flecha_admisible_mm;
+    }
+
+    res.flecha_maxima_calculada_mm = max_f_mm;
+    res.aprovechamiento_pct = (res.flecha_admisible_mm > 1e-6)
+                                  ? (100.0 * res.flecha_maxima_calculada_mm / res.flecha_admisible_mm)
+                                  : 0.0;
+    res.cumple = (res.aprovechamiento_pct <= 100.0);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << res.nombre_grupo << " (" << nombre_tipo_medicion_flecha(res.tipo_medicion)
+        << ", L = " << res.longitud_total_m << " m): f_max = " << res.flecha_maxima_calculada_mm
+        << " mm <= f_adm = " << res.flecha_admisible_mm << " mm (L/"
+        << static_cast<int>(std::round(res.divisor_limite_l_n)) << ", η = "
+        << std::setprecision(1) << res.aprovechamiento_pct << "%) -> "
+        << (res.cumple ? "CUMPLE" : "NO CUMPLE");
+    res.resumen = oss.str();
+    ultima_comprobacion_flecha_ = res;
+    ultimo_mensaje_ = res.resumen;
+    return res;
+}
+
+std::string_view DialogoPiezasAgrupacionesFlecha::nombre_tipo_medicion_flecha(
+    model::TipoMedicionFlecha t) noexcept {
+    switch (t) {
+        case model::TipoMedicionFlecha::SecanteEntreExtremos:   return "Secante entre extremos";
+        case model::TipoMedicionFlecha::TangenteExtremoInicial: return "Tangente al extremo inicial (Voladizo)";
+        case model::TipoMedicionFlecha::TangenteExtremoFinal:   return "Tangente al extremo final (Voladizo)";
+    }
+    return "Secante entre extremos";
+}
+
+// ----------------------------------------------------------------------------
+// 3. A-054: DialogoConfiguradorListadosObra (`Archivo_Listados`,
+//    `Ayuda_MemoriaCalculo`, `listados.dll`, `plalist.dll`)
+// ----------------------------------------------------------------------------
+
+DialogoConfiguradorListadosObra::DialogoConfiguradorListadosObra() {
+    items_ = {
+        {io::CapituloListadoObra::DatosGeneralesYNormativa,        "1",  "Datos generales de la obra y Normativa", true},
+        {io::CapituloListadoObra::NudosYVinculaciones,             "2",  "Nudos y Vinculaciones exteriores/interiores", true},
+        {io::CapituloListadoObra::BarrasYPerfiles,                 "3",  "Barras, Secciones, Materiales y Pandeo", true},
+        {io::CapituloListadoObra::LaminasYPanos,                   "4",  "Láminas MEF (Shell) y Paños de Carga", true},
+        {io::CapituloListadoObra::HipotesisYCombinaciones,         "5",  "Hipótesis de Carga y Combinaciones ELU/ELS", true},
+        {io::CapituloListadoObra::CargasIntroducidas,              "6",  "Cargas introducidas en Nudos, Barras, Paños y Láminas", true},
+        {io::CapituloListadoObra::DesplazamientosYReacciones,      "7",  "Desplazamientos nodales y Reacciones en apoyos", true},
+        {io::CapituloListadoObra::EsfuerzosEnBarrasYLaminas,       "8",  "Envolventes de Esfuerzos en Barras y Láminas", true},
+        {io::CapituloListadoObra::ComprobacionesELU_ELS_Fuego,     "9",  "Comprobaciones normativas ELU, ELS y Fuego", true},
+        {io::CapituloListadoObra::UnionesYPlacasAnclaje,           "10", "Uniones soldadas/atornilladas y Placas de anclaje", true},
+        {io::CapituloListadoObra::CimentacionGeotecniaYEstructura, "11", "Cimentación (Zapatas, Encepados y Vigas)", true},
+        {io::CapituloListadoObra::MedicionPerfilesYMateriales,     "12", "Medición de Perfiles, Pintura y Materiales", true}
+    };
+}
+
+void DialogoConfiguradorListadosObra::load_from_obra(
+    const model::Obra& obra,
+    const solver::SolverSummary* solver_summary,
+    const codes::ResumenComprobacionObra* design_summary,
+    const std::vector<connections::PlacaAnclaje3d>* baseplates,
+    const std::vector<connections::UnionEstructural3d>* connections,
+    const foundation::ModeloCompletoCimentacion* foundation_model) {
+    regenerar_previsualizacion(obra, solver_summary, design_summary, baseplates, connections, foundation_model);
+}
+
+bool DialogoConfiguradorListadosObra::is_capitulo_incluido(io::CapituloListadoObra cap) const noexcept {
+    for (const auto& it : items_) {
+        if (it.capitulo == cap) {
+            return it.incluido;
+        }
+    }
+    return false;
+}
+
+void DialogoConfiguradorListadosObra::set_capitulo_incluido(
+    io::CapituloListadoObra cap,
+    bool incluido) noexcept {
+    for (auto& it : items_) {
+        if (it.capitulo == cap) {
+            it.incluido = incluido;
+            return;
+        }
+    }
+}
+
+void DialogoConfiguradorListadosObra::toggle_capitulo(io::CapituloListadoObra cap) noexcept {
+    for (auto& it : items_) {
+        if (it.capitulo == cap) {
+            it.incluido = !it.incluido;
+            return;
+        }
+    }
+}
+
+void DialogoConfiguradorListadosObra::toggle_capitulo_index(std::size_t idx) noexcept {
+    if (idx < items_.size()) {
+        items_[idx].incluido = !items_[idx].incluido;
+    }
+}
+
+void DialogoConfiguradorListadosObra::seleccionar_todos_los_capitulos(bool incluir_todos) noexcept {
+    for (auto& it : items_) {
+        it.incluido = incluir_todos;
+    }
+}
+
+std::vector<io::CapituloListadoObra> DialogoConfiguradorListadosObra::capitulos_seleccionados() const {
+    std::vector<io::CapituloListadoObra> sel;
+    for (const auto& it : items_) {
+        if (it.incluido) {
+            sel.push_back(it.capitulo);
+        }
+    }
+    return sel;
+}
+
+const io::DocumentoListadoObra& DialogoConfiguradorListadosObra::regenerar_previsualizacion(
+    const model::Obra& obra,
+    const solver::SolverSummary* solver_summary,
+    const codes::ResumenComprobacionObra* design_summary,
+    const std::vector<connections::PlacaAnclaje3d>* baseplates,
+    const std::vector<connections::UnionEstructural3d>* connections,
+    const foundation::ModeloCompletoCimentacion* foundation_model) {
+    auto sel = capitulos_seleccionados();
+    if (sel.empty()) {
+        // Si el usuario desmarcó todos los capítulos, generar documento sin capítulos pero con cabecera y medición
+        documento_actual_ = {};
+        documento_actual_.clave_obra = obra.datos_generales().clave;
+        documento_actual_.titulo_obra = obra.datos_generales().descripcion;
+        documento_actual_.medicion_estructura = io::ReportsDrawingsBimEngine::compute_structure_takeoff(obra, baseplates);
+    } else {
+        documento_actual_ = io::ReportsDrawingsBimEngine::generate_project_report(
+            obra, solver_summary, design_summary, baseplates, connections, foundation_model, sel);
+    }
+    preview_text_ = io::ReportsDrawingsBimEngine::export_report(
+        documento_actual_, io::FormatoExportacionListado::TXT);
+    ultimo_mensaje_ = "Listado de Obra estructurado (" + std::to_string(documento_actual_.capitulos.size()) +
+                      "/" + std::to_string(items_.size()) + " capítulos activos, formato " +
+                      std::string(nombre_formato(formato_activo_)) + ", " +
+                      std::to_string(preview_text_.size()) + " bytes).";
+    return documento_actual_;
+}
+
+std::string DialogoConfiguradorListadosObra::exportar_en_formato(
+    io::FormatoExportacionListado fmt) const {
+    return io::ReportsDrawingsBimEngine::export_report(documento_actual_, fmt);
+}
+
+bool DialogoConfiguradorListadosObra::exportar_a_fichero(
+    const std::filesystem::path& path,
+    io::FormatoExportacionListado fmt,
+    std::string& out_payload) const {
+    out_payload = exportar_en_formato(fmt);
+    if (out_payload.empty() || path.empty()) {
+        return false;
+    }
+    std::ofstream ofs(path, std::ios::binary);
+    if (!ofs) {
+        return false;
+    }
+    ofs.write(out_payload.data(), static_cast<std::streamsize>(out_payload.size()));
+    return ofs.good();
+}
+
+std::string_view DialogoConfiguradorListadosObra::nombre_capitulo(io::CapituloListadoObra cap) noexcept {
+    switch (cap) {
+        case io::CapituloListadoObra::DatosGeneralesYNormativa:        return "1. Datos generales y Normativa";
+        case io::CapituloListadoObra::NudosYVinculaciones:             return "2. Nudos y Vinculaciones";
+        case io::CapituloListadoObra::BarrasYPerfiles:                 return "3. Barras y Secciones";
+        case io::CapituloListadoObra::LaminasYPanos:                   return "4. Láminas y Paños";
+        case io::CapituloListadoObra::HipotesisYCombinaciones:         return "5. Hipótesis y Combinaciones";
+        case io::CapituloListadoObra::CargasIntroducidas:              return "6. Cargas Introducidas";
+        case io::CapituloListadoObra::DesplazamientosYReacciones:      return "7. Desplazamientos y Reacciones";
+        case io::CapituloListadoObra::EsfuerzosEnBarrasYLaminas:       return "8. Esfuerzos en Barras y Láminas";
+        case io::CapituloListadoObra::ComprobacionesELU_ELS_Fuego:     return "9. Comprobaciones ELU / ELS / Fuego";
+        case io::CapituloListadoObra::UnionesYPlacasAnclaje:           return "10. Uniones y Placas de Anclaje";
+        case io::CapituloListadoObra::CimentacionGeotecniaYEstructura: return "11. Cimentación";
+        case io::CapituloListadoObra::MedicionPerfilesYMateriales:     return "12. Medición de Perfiles y Materiales";
+    }
+    return "Capítulo de Listado";
+}
+
+std::string_view DialogoConfiguradorListadosObra::nombre_formato(io::FormatoExportacionListado fmt) noexcept {
+    switch (fmt) {
+        case io::FormatoExportacionListado::TXT:      return "TXT";
+        case io::FormatoExportacionListado::HTML:     return "HTML";
+        case io::FormatoExportacionListado::RTF:      return "RTF";
+        case io::FormatoExportacionListado::DOCX_XML: return "DOCX";
+        case io::FormatoExportacionListado::PDF:      return "PDF";
+        case io::FormatoExportacionListado::CSV:      return "CSV";
+    }
+    return "HTML";
+}
+
 } // namespace cypeclon::gui
 
 

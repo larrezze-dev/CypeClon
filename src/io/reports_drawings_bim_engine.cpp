@@ -267,11 +267,43 @@ DocumentoListadoObra ReportsDrawingsBimEngine::generate_project_report(
         doc.capitulos.push_back(std::move(sec));
     }
 
-    // Capítulo 4: Hipótesis y Combinaciones
+    // Capítulo 4: Láminas MEF y Paños de Carga
+    if (should_include_chapter(capitulos_incluidos, CapituloListadoObra::LaminasYPanos)) {
+        SeccionCapituloListado sec;
+        sec.capitulo = CapituloListadoObra::LaminasYPanos;
+        sec.codigo_capitulo = "4";
+        sec.titulo = "Láminas MEF (Elementos Finitos Shell) y Paños de Reparto de Carga";
+        sec.parrafos = {
+            "Láminas MEF introducidas: " + std::to_string(obra.estructura().laminas.size()),
+            "Paños de reparto unidireccional introducidos: " + std::to_string(obra.estructura().panyos.size())
+        };
+        sec.cabeceras_tabla = {"Elemento", "Tipo", "Espesor / Reparto", "Material / Referencia", "Vértices"};
+        for (const auto& l : obra.estructura().laminas) {
+            sec.filas_tabla.push_back({
+                "L" + std::to_string(l.id),
+                "Lámina MEF Shell",
+                fmt_num(l.espesor_m * 100.0, 1) + " cm",
+                l.material,
+                std::to_string(l.vertices.size())
+            });
+        }
+        for (const auto& p : obra.estructura().panyos) {
+            sec.filas_tabla.push_back({
+                "P" + std::to_string(p.id),
+                "Paño de Carga",
+                "(" + fmt_num(p.direccion_reparto.x, 2) + ", " + fmt_num(p.direccion_reparto.y, 2) + ", " + fmt_num(p.direccion_reparto.z, 2) + ")",
+                p.referencia,
+                std::to_string(p.vertices.size())
+            });
+        }
+        doc.capitulos.push_back(std::move(sec));
+    }
+
+    // Capítulo 5: Hipótesis y Combinaciones
     if (should_include_chapter(capitulos_incluidos, CapituloListadoObra::HipotesisYCombinaciones)) {
         SeccionCapituloListado sec;
         sec.capitulo = CapituloListadoObra::HipotesisYCombinaciones;
-        sec.codigo_capitulo = "4";
+        sec.codigo_capitulo = "5";
         sec.titulo = "Hipótesis de Carga y Estados Límite";
         sec.cabeceras_tabla = {"ID", "Código", "Descripción", "Naturaleza"};
         for (const auto& h : obra.estructura().hipotesis) {
@@ -285,7 +317,59 @@ DocumentoListadoObra ReportsDrawingsBimEngine::generate_project_report(
         doc.capitulos.push_back(std::move(sec));
     }
 
-    // Capítulo 5: Desplazamientos y Reacciones
+    // Capítulo 6: Cargas Introducidas en Nudos, Barras, Paños y Láminas
+    if (should_include_chapter(capitulos_incluidos, CapituloListadoObra::CargasIntroducidas)) {
+        SeccionCapituloListado sec;
+        sec.capitulo = CapituloListadoObra::CargasIntroducidas;
+        sec.codigo_capitulo = "6";
+        sec.titulo = "Cargas Introducidas sobre Nudos, Barras, Paños y Láminas";
+        sec.parrafos = {
+            "Cargas puntuales en nudos: " + std::to_string(obra.estructura().cargas_nudos.size()),
+            "Cargas en barras: " + std::to_string(obra.estructura().cargas_lineales.size()),
+            "Cargas superficiales en paños: " + std::to_string(obra.estructura().cargas_superficiales.size()),
+            "Cargas en láminas MEF: " + std::to_string(obra.estructura().cargas_laminas.size())
+        };
+        sec.cabeceras_tabla = {"Tipo Carga", "Elemento Destino", "Hipótesis ID", "Magnitud Principal", "Dirección / Ejes"};
+        for (const auto& cn : obra.estructura().cargas_nudos) {
+            sec.filas_tabla.push_back({
+                "Puntual en Nudo",
+                "N" + std::to_string(cn.nudo_id),
+                "H" + std::to_string(cn.hipotesis_id),
+                "F=(" + fmt_num(cn.fuerzas_kn.x, 1) + ", " + fmt_num(cn.fuerzas_kn.y, 1) + ", " + fmt_num(cn.fuerzas_kn.z, 1) + ") kN",
+                "Ejes generales"
+            });
+        }
+        for (const auto& cb : obra.estructura().cargas_lineales) {
+            sec.filas_tabla.push_back({
+                "Carga en Barra",
+                "B" + std::to_string(cb.barra_id),
+                "H" + std::to_string(cb.hipotesis_id),
+                fmt_num(cb.q_ini_kn_m, 2) + " -> " + fmt_num(cb.q_fin_kn_m, 2) + " kN/m",
+                cb.en_ejes_locales ? "Ejes locales" : "Ejes generales"
+            });
+        }
+        for (const auto& cs : obra.estructura().cargas_superficiales) {
+            sec.filas_tabla.push_back({
+                "Superficial en Paño",
+                "P" + std::to_string(cs.panyo_id),
+                "H" + std::to_string(cs.hipotesis_id),
+                fmt_num(cs.valor_kn_m2, 2) + " kN/m2",
+                cs.en_ejes_locales_panyo ? "Ejes locales" : "Ejes generales"
+            });
+        }
+        for (const auto& cl : obra.estructura().cargas_laminas) {
+            sec.filas_tabla.push_back({
+                "Carga en Lámina",
+                "L" + std::to_string(cl.lamina_id),
+                "H" + std::to_string(cl.hipotesis_id),
+                fmt_num(cl.valor_kn_m2_o_kn, 2) + " kN/m2",
+                "Ejes generales"
+            });
+        }
+        doc.capitulos.push_back(std::move(sec));
+    }
+
+    // Capítulo 7: Desplazamientos y Reacciones
     if (should_include_chapter(capitulos_incluidos, CapituloListadoObra::DesplazamientosYReacciones) &&
         solver_summary != nullptr && !solver_summary->resultados_hipotesis.empty()) {
         SeccionCapituloListado sec;
