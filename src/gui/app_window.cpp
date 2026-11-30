@@ -469,11 +469,29 @@ bool AppWindow::execute_command(std::string_view command_id) {
         active_receptor_id_ = std::string(command_id);
         return open_resistencia_fuego_dialog(0);
     }
-    if (command_id == "opc_diafragmas") {
-        push_obra_undo_snapshot("Generar Diafragmas Rígidos");
-        const auto n_diaf = obra_.generar_diafragmas_por_niveles(0.05);
-        status_bar_text_ = "Diafragmas rígidos de planta actualizados: " + std::to_string(n_diaf) + " plantas.";
-        return true;
+    if (command_id == "opc_diafragmas" || command_id == "gen_diafrags" ||
+        command_id == "mod_ed_diafragma_nudo" || command_id == "Nudo_Ligaduras") {
+        if (command_id == "opc_diafragmas" || command_id == "gen_diafrags") {
+            push_obra_undo_snapshot("Generar Diafragmas Rígidos");
+            obra_.generar_diafragmas_por_niveles(0.05);
+        } else {
+            if (active_receptor_id_ != command_id) {
+                cancel_interactive_tool_step();
+            }
+            active_receptor_id_ = std::string(command_id);
+            open_ribbon_submenu_.visible = false;
+        }
+        const std::size_t initial_tab = (command_id == "Nudo_Ligaduras") ? 1u : 0u;
+        return open_diafragmas_y_ligaduras_dialog(initial_tab);
+    }
+    if (command_id == "vincular_bim" || command_id == "desvincular_BIM" ||
+        command_id == "actualizar_bim" || command_id == "exportar_bim") {
+        last_report_doc_ = io::ReportsDrawingsBimEngine::generate_project_report(
+            obra_, &last_solver_summary_, &last_design_summary_,
+            &last_baseplates_, &last_connections_, &last_foundation_model_);
+        last_exported_payload_ = io::ReportsDrawingsBimEngine::export_to_ifc(
+            obra_, io::VersionEsquemaIfc::IFC4_ADD2_TC1, &last_foundation_model_, &last_baseplates_);
+        return open_bim_server_center_dialog(command_id);
     }
 
     // Fase 16 (A-045): Diálogo modal de Opciones y Tablas de Armado de Cimentación
@@ -696,7 +714,7 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
 
-    // Comandos de Fase 9 (Comprobación ELU/ELS/Fuego, Dimensionamiento Óptimo y Editores H.A. — P-10.1 / P-10.2)
+    // Comandos de Fase 9 y Fase 20 (Comprobación ELU/ELS/Fuego, Selección en Serie y Listados Artículo por Artículo — P-10.1 / P-21.2)
     if (command_id == "Calculo_comprueba_elementos" || command_id == "Calculo_comprobaciones_ELU") {
         if (last_solver_summary_.envolventes_barras.empty() && !obra_.estructura().barras.empty()) {
             last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
@@ -704,6 +722,12 @@ bool AppWindow::execute_command(std::string_view command_id) {
         last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
         last_utilization_colors_ = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
             obra_, last_design_summary_);
+        std::uint32_t target_bid = 0;
+        const auto sel_bars = selected_entity_ids(cad::EntityKind::Barra);
+        if (!sel_bars.empty()) {
+            target_bid = sel_bars.front();
+        }
+        open_comprobacion_barra_detallada_dialog(target_bid);
         status_bar_text_ = "Comprobación de barras completada: " +
                            std::to_string(last_design_summary_.barras_que_cumplen) + "/" +
                            std::to_string(last_design_summary_.comprobaciones_barras.size()) +
@@ -2515,6 +2539,11 @@ bool AppWindow::apply_world_point_to_active_receptor(
         return open_cuadros_tirantes_rotulas_dialog(0);
     }
 
+    if (tool == "Calculo_comprueba_elementos" || tool == "Calculo_comprobaciones_ELU") {
+        const std::uint32_t bid = find_barra_near(1.0);
+        return open_comprobacion_barra_detallada_dialog(bid);
+    }
+
     if (tool == "Resistencia_Fuego_Datos_Comprobacion" ||
         tool == "Resistencia_Fuego_Exposicion_Caras" ||
         tool == "Resistencia_Fuego_Espesor_Revestimiento") {
@@ -2537,6 +2566,7 @@ bool AppWindow::apply_world_point_to_active_receptor(
             if (n1 == nid) return false;
             push_obra_undo_snapshot("Crear ligadura de nudos");
             const auto lid = obra_.add_ligadura_nudos("Ligadura N" + std::to_string(n1) + "-N" + std::to_string(nid), {n1, nid}, true, true, false);
+            dlg_diafragmas_y_ligaduras_.load_from_obra(obra_, {n1, nid}, (tool == "Nudo_Ligaduras") ? 1u : 0u);
             status_bar_text_ = "Ligadura #" + std::to_string(lid) + " creada entre N" + std::to_string(n1) + " y N" + std::to_string(nid) + ".";
             return lid != 0;
         }
@@ -2736,6 +2766,9 @@ bool AppWindow::open_barra_dialog_for_active_receptor(std::uint32_t barra_id) {
     std::vector<std::uint32_t> target_ids = selected_entity_ids(cad::EntityKind::Barra);
     if (std::find(target_ids.begin(), target_ids.end(), barra_id) == target_ids.end()) {
         target_ids.insert(target_ids.begin(), barra_id);
+    }
+    if (active_receptor_id_ == "Calculo_comprueba_elementos" || active_receptor_id_ == "Calculo_comprobaciones_ELU") {
+        return open_comprobacion_barra_detallada_dialog(barra_id);
     }
     if (active_receptor_id_ == "Barra_Describir" || active_receptor_id_ == "Barra_DescribirMaterial") {
         dlg_describir_barra_.load_from_barra(obra_, *b, target_ids);
@@ -4725,6 +4758,99 @@ bool AppWindow::confirm_configurador_listados_obra_dialog(io::FormatoExportacion
                        " (" + std::to_string(last_report_doc_.capitulos.size()) + " capítulos, " +
                        std::to_string(last_exported_payload_.size()) + " bytes).";
     return !last_exported_payload_.empty();
+}
+
+// -----------------------------------------------------------------------------
+// Fase 20 (A-055, A-056, A-057): Apertura y confirmación de Diafragmas Rígidos
+// y Ligaduras de Nudos, Comprobación Normativa Detallada por Barra y BIMserver.center
+// -----------------------------------------------------------------------------
+
+bool AppWindow::open_diafragmas_y_ligaduras_dialog(std::size_t initial_tab) {
+    std::vector<std::uint32_t> sel_nudos = selected_entity_ids(cad::EntityKind::Nudo);
+    dlg_diafragmas_y_ligaduras_.load_from_obra(obra_, sel_nudos, initial_tab);
+    active_modal_ = ActiveModalDialog::DiafragmasYLigaduras;
+    status_bar_text_ = dlg_diafragmas_y_ligaduras_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_diafragmas_y_ligaduras_dialog() {
+    if (active_modal_ != ActiveModalDialog::DiafragmasYLigaduras) {
+        return false;
+    }
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_diafragmas_y_ligaduras_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::open_comprobacion_barra_detallada_dialog(std::uint32_t barra_id) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    if (barra_id == 0) {
+        const auto sel_bars = selected_entity_ids(cad::EntityKind::Barra);
+        if (!sel_bars.empty()) {
+            barra_id = sel_bars.front();
+        }
+    }
+    dlg_comprobacion_barra_detallada_.load_for_barra(obra_, last_solver_summary_, barra_id);
+    last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
+    last_utilization_colors_ = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
+        obra_, last_design_summary_);
+    last_exported_payload_ = dlg_comprobacion_barra_detallada_.listado_justificado_texto();
+    active_modal_ = ActiveModalDialog::ComprobacionBarraDetallada;
+    status_bar_text_ = dlg_comprobacion_barra_detallada_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_comprobacion_barra_detallada_dialog() {
+    if (active_modal_ != ActiveModalDialog::ComprobacionBarraDetallada) {
+        return false;
+    }
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
+    last_utilization_colors_ = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
+        obra_, last_design_summary_);
+    last_exported_payload_ = dlg_comprobacion_barra_detallada_.listado_justificado_texto();
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_comprobacion_barra_detallada_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::open_bim_server_center_dialog(std::string_view comando_inicial) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    if (last_design_summary_.comprobaciones_barras.empty() && !obra_.estructura().barras.empty()) {
+        last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
+    }
+    dlg_bim_server_center_.load_from_obra(obra_, comando_inicial);
+    if (comando_inicial == "exportar_bim") {
+        dlg_bim_server_center_.exportar_y_compartir_paquete_openbim(
+            obra_, &last_solver_summary_, &last_design_summary_,
+            &last_baseplates_, &last_connections_, &last_foundation_model_, false);
+    }
+    if (!dlg_bim_server_center_.ultimo_paquete_exportado().payload_ifc.empty()) {
+        last_exported_payload_ = dlg_bim_server_center_.ultimo_paquete_exportado().payload_ifc;
+    }
+    active_modal_ = ActiveModalDialog::BimServerCenter;
+    status_bar_text_ = dlg_bim_server_center_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_bim_server_center_dialog(bool escribir_en_disco) {
+    if (active_modal_ != ActiveModalDialog::BimServerCenter) {
+        return false;
+    }
+    const auto pkg = dlg_bim_server_center_.exportar_y_compartir_paquete_openbim(
+        obra_, &last_solver_summary_, &last_design_summary_,
+        &last_baseplates_, &last_connections_, &last_foundation_model_,
+        escribir_en_disco);
+    last_exported_payload_ = pkg.payload_ifc;
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_bim_server_center_.ultimo_mensaje();
+    return pkg.exito;
 }
 
 std::string AppWindow::window_title() const {
@@ -10273,6 +10399,226 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::DiafragmasYLigaduras) {
+        const auto& dlg = ctx->app->dlg_diafragmas_y_ligaduras();
+        const auto& obra = ctx->app->obra();
+        const int mw = DialogoDiafragmasYLigaduras::kWidthPx;
+        const int mh = DialogoDiafragmasYLigaduras::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Diafragmas Rígidos de Planta y Ligaduras de Nudos (opc_diafragmas / Nudo_Ligaduras — calcesf.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 280, 26}, "1. Diafragmas Rígidos de Planta", "DIAFLIG_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 302, my + 34, 280, 26}, "2. Ligaduras de Desplazamiento", "DIAFLIG_TAB_1", dlg.active_tab_index() == 1);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Diafragmas Rígidos de Planta (" + std::to_string(obra.estructura().diafragmas.size()) + ")");
+            int ry = grp.y + 24;
+            for (std::size_t i = 0; i < obra.estructura().diafragmas.size() && ry + 26 < grp.y + grp.height - 96; ++i) {
+                const auto& d = obra.estructura().diafragmas[i];
+                const bool sel = (i == dlg.selected_diafragma_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 24};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {190, 196, 206});
+                DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                             "D" + std::to_string(d.id) + " | " + d.nombre + " | Z = " +
+                             FormatDoubleCompact(d.cota_z_m) + " m | Nudos: " + std::to_string(d.nudo_ids.size()) +
+                             (d.activo ? " [ACTIVO]" : " [INACTIVO]"),
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ctx->hit_regions.push_back({rrc, "DIAF_SEL_" + std::to_string(i), d.nombre});
+                ry += 28;
+            }
+            const auto& cm = dlg.ultimo_centro_masas_rigidez();
+            RectPx cm_rc{grp.x + 14, grp.y + grp.height - 88, grp.width - 28, 44};
+            FillRectColor(hdc, cm_rc, {250, 252, 255});
+            DrawBorderRect(hdc, cm_rc, {180, 190, 205});
+            DrawTextUtf8(hdc, {cm_rc.x + 10, cm_rc.y + 4, cm_rc.width - 20, 36},
+                         "Centro de Masas CM = (" + FormatDoubleCompact(cm.centro_masas_m.x) + ", " + FormatDoubleCompact(cm.centro_masas_m.y) + ") m | "
+                         "Centro de Rigidez CR = (" + FormatDoubleCompact(cm.centro_rigidez_m.x) + ", " + FormatDoubleCompact(cm.centro_rigidez_m.y) + ") m | "
+                         "Excentricidad (ex, ey) = (" + FormatDoubleCompact(cm.excentricidad_ex_m) + ", " + FormatDoubleCompact(cm.excentricidad_ey_m) + ") m",
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 210, 24}, "Generar Automático por Plantas", "DIAF_BTN_GEN_AUTO", true);
+            draw_cype_button({grp.x + 232, grp.y + grp.height - 34, 175, 24}, "+ Crear Diafragma en Z", "DIAF_BTN_CREATE");
+            draw_cype_button({grp.x + 415, grp.y + grp.height - 34, 175, 24}, "Consultar CM y CR", "DIAF_BTN_CALC_CM");
+            draw_cype_button({grp.x + 598, grp.y + grp.height - 34, 175, 24}, "Eliminar Diafragma", "DIAF_BTN_DELETE");
+        } else {
+            draw_cype_group_box(grp, "Ligaduras de Desplazamiento entre Nudos (" + std::to_string(obra.estructura().ligaduras.size()) + ")");
+            int ry = grp.y + 24;
+            for (std::size_t i = 0; i < obra.estructura().ligaduras.size() && ry + 26 < grp.y + grp.height - 84; ++i) {
+                const auto& l = obra.estructura().ligaduras[i];
+                const bool sel = (i == dlg.selected_ligadura_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 24};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {190, 196, 206});
+                std::string comps;
+                if (l.ligar_dx) comps += "dX ";
+                if (l.ligar_dy) comps += "dY ";
+                if (l.ligar_dz) comps += "dZ ";
+                DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                             "L" + std::to_string(l.id) + " | " + l.nombre + " | Componentes: [" + comps + "] | Nudos acoplados: " +
+                             std::to_string(l.nudo_ids.size()),
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ctx->hit_regions.push_back({rrc, "LIG_SEL_" + std::to_string(i), l.nombre});
+                ry += 28;
+            }
+            const int cy = grp.y + grp.height - 72;
+            draw_cype_checkbox({grp.x + 14, cy, 180, 22}, dlg.ligar_dx(), "Acoplar Desplazamiento dX", "LIG_CHK_DX");
+            draw_cype_checkbox({grp.x + 210, cy, 180, 22}, dlg.ligar_dy(), "Acoplar Desplazamiento dY", "LIG_CHK_DY");
+            draw_cype_checkbox({grp.x + 406, cy, 180, 22}, dlg.ligar_dz(), "Acoplar Desplazamiento dZ", "LIG_CHK_DZ");
+
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 210, 24}, "+ Crear Ligadura (dX, dY, dZ)", "LIG_BTN_CREATE", true);
+            draw_cype_button({grp.x + 234, grp.y + grp.height - 34, 195, 24}, "Borrar Ligadura Seleccionada", "LIG_BTN_DELETE");
+        }
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::ComprobacionBarraDetallada) {
+        const auto& dlg = ctx->app->dlg_comprobacion_barra_detallada();
+        const int mw = DialogoComprobacionBarraDetallada::kWidthPx;
+        const int mh = DialogoComprobacionBarraDetallada::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Comprobación ELU/ELS/Fuego por Barra, Selección en Serie y Listado Artículo por Artículo (compsec.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        // Cabecera de navegación por barras
+        const auto& cb = dlg.comprobacion_actual();
+        const bool por_aprov = (dlg.criterio_orden_serie() == DialogoComprobacionBarraDetallada::CriterioOrdenTablaSerie::PorAprovechamiento);
+        draw_cype_button({mx + 14, my + 32, 95, 24}, "< Barra Ant.", "CMPBAR_PREV_BAR");
+        draw_cype_button({mx + 115, my + 32, 95, 24}, "Barra Sig. >", "CMPBAR_NEXT_BAR");
+        DrawTextUtf8(hdc, {mx + 222, my + 32, 540, 24},
+                     "Barra B" + std::to_string(dlg.barra_activa_id()) + " (" + cb.perfil_referencia + " — " + cb.material_referencia +
+                     ") | Aprov. ELU = " + FormatDoubleCompact(cb.aprovechamiento_elu_max_pct) + "% | ELS = " +
+                     FormatDoubleCompact(cb.aprovechamiento_els_max_pct) + "% | " + (cb.cumple_global ? "CUMPLE" : "NO CUMPLE"),
+                     cb.cumple_global ? RgbColor{20, 110, 40} : RgbColor{185, 28, 28},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        draw_cype_button({mx + mw - 280, my + 32, 130, 24}, "Ordenar por Peso", "CMPBAR_SORT_PESO", !por_aprov);
+        draw_cype_button({mx + mw - 144, my + 32, 130, 24}, "Ordenar Aprov.%", "CMPBAR_SORT_APROV", por_aprov);
+
+        // Panel izquierdo superior: Tabla de perfiles de la serie
+        RectPx grp_serie{mx + 14, my + 62, 470, 280};
+        draw_cype_group_box(grp_serie, "Perfiles de la Serie " + cb.serie_perfil +
+                            " (" + std::to_string(dlg.tabla_perfiles_serie().size()) + " perfiles)");
+        int sy = grp_serie.y + 22;
+        for (std::size_t i = 0; i < dlg.tabla_perfiles_serie().size() && sy + 20 < grp_serie.y + grp_serie.height - 6; ++i) {
+            const auto& ev = dlg.tabla_perfiles_serie()[i];
+            const bool sel = (i == dlg.selected_perfil_serie_index());
+            const bool is_curr = (ev.perfil_referencia == cb.perfil_referencia);
+            RectPx rrc{grp_serie.x + 10, sy, grp_serie.width - 20, 20};
+            FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, rrc, {205, 210, 218});
+            DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                         (is_curr ? "* " : "  ") + ev.perfil_referencia +
+                         " | " + FormatDoubleCompact(ev.peso_kg_m) + " kg/m" +
+                         " | ELU " + FormatDoubleCompact(ev.aprovechamiento_elu_pct) + "%" +
+                         " | ELS " + FormatDoubleCompact(ev.aprovechamiento_els_pct) + "% " +
+                         (ev.cumple_global ? "[OK]" : "[NO]"),
+                         ev.cumple_global ? RgbColor{20, 90, 35} : RgbColor{175, 35, 35},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+            ctx->hit_regions.push_back({rrc, "CMPBAR_SEL_SERIE_" + std::to_string(i), ev.perfil_referencia});
+            sy += 21;
+        }
+
+        // Panel izquierdo inferior: Desglose de artículos normativos
+        RectPx grp_arts{mx + 14, my + 348, 470, mh - 398};
+        draw_cype_group_box(grp_arts, "Comprobaciones Artículo por Artículo (" + std::to_string(cb.articulos.size()) + ")");
+        int ay = grp_arts.y + 22;
+        for (std::size_t i = 0; i < cb.articulos.size() && ay + 20 < grp_arts.y + grp_arts.height - 6; ++i) {
+            const auto& art = cb.articulos[i];
+            const bool sel = (i == dlg.selected_articulo_index());
+            const bool ok_art = (art.estado != codes::EstadoArticuloComprobacion::NoCumple);
+            RectPx rrc{grp_arts.x + 10, ay, grp_arts.width - 20, 20};
+            FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, rrc, {205, 210, 218});
+            DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                         "[" + art.codigo_id + "] " + art.titulo_comprobacion + " — " +
+                         FormatDoubleCompact(art.aprovechamiento_pct) + "% " + (ok_art ? "[OK]" : "[NO]"),
+                         ok_art ? RgbColor{20, 28, 42} : RgbColor{180, 28, 28},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            ctx->hit_regions.push_back({rrc, "CMPBAR_SEL_ART_" + std::to_string(i), art.codigo_id});
+            ay += 21;
+        }
+
+        // Panel derecho: Visor del listado justificado extenso con fórmulas y valores sustituidos
+        RectPx preview_rc{mx + 496, my + 68, mw - 510, mh - 118};
+        FillRectColor(hdc, preview_rc, {255, 255, 255});
+        DrawBorderRect(hdc, preview_rc, {40, 48, 64});
+        DrawTextUtf8(hdc, {preview_rc.x + 10, preview_rc.y + 8, preview_rc.width - 20, preview_rc.height - 16},
+                     dlg.listado_justificado_texto().substr(0, std::min<std::size_t>(2600, dlg.listado_justificado_texto().size())),
+                     {20, 28, 42}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+
+        draw_cype_checkbox({mx + 14, my + mh - 36, 235, 22}, dlg.aplicar_a_agrupacion(),
+                           "Aplicar a toda la Agrupación", "CMPBAR_CHK_AGRUP");
+        draw_cype_button({mx + 258, my + mh - 36, 210, 24}, "Asignar Perfil Seleccionado", "CMPBAR_BTN_ASSIGN_SEL", true);
+        draw_cype_button({mx + 476, my + mh - 36, 190, 24}, "Asignar Perfil Óptimo", "CMPBAR_BTN_ASSIGN_OPT");
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::BimServerCenter) {
+        const auto& dlg = ctx->app->dlg_bim_server_center();
+        const int mw = DialogoBimServerCenter::kWidthPx;
+        const int mh = DialogoBimServerCenter::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "BIMserver.center — Vinculación, Sincronización y Exportación OpenBIM (bimcenter.dll / bimifc.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        RectPx grp_proj{mx + 14, my + 36, mw - 28, 130};
+        draw_cype_group_box(grp_proj, "Proyecto OpenBIM y Modelo Iniciador IFC (" +
+                            std::string(dlg.vinculado_a_proyecto_bim() ? "VINCULADO: " + dlg.proyecto_activo_id() : "DESVINCULADO") + ")");
+        DrawTextUtf8(hdc, {grp_proj.x + 14, grp_proj.y + 24, grp_proj.width - 28, 22},
+                     "Proyecto Activo: " + dlg.nombre_proyecto_bim() + " [" + dlg.proyecto_activo_id() + "] | Iniciador: " + dlg.ruta_ifc_iniciador(),
+                     {20, 38, 82}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+        DrawTextUtf8(hdc, {grp_proj.x + 14, grp_proj.y + 48, grp_proj.width - 28, 20},
+                     "Directorio Local OpenBIM: " + dlg.directorio_exportacion().string(),
+                     {50, 56, 68}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_button({grp_proj.x + 14, grp_proj.y + 84, 195, 26}, "+ Crear Nuevo Proyecto BIM", "BIM_BTN_NEW_PROJ");
+        draw_cype_button({grp_proj.x + 218, grp_proj.y + 84, 195, 26}, "Vincular Iniciador IFC", "BIM_BTN_VINCULAR", !dlg.vinculado_a_proyecto_bim());
+        draw_cype_button({grp_proj.x + 422, grp_proj.y + 84, 195, 26}, "Desvincular Proyecto BIM", "BIM_BTN_DESVINCULAR");
+        draw_cype_button({grp_proj.x + 626, grp_proj.y + 84, 215, 26}, "Actualizar Aportaciones", "BIM_BTN_ACTUALIZAR", true);
+
+        RectPx grp_ap{mx + 14, my + 174, mw - 28, 220};
+        draw_cype_group_box(grp_ap, "Aportaciones en el Proyecto BIMserver.center (" + std::to_string(dlg.aportaciones_proyecto().size()) + ")");
+        int ay = grp_ap.y + 24;
+        for (std::size_t i = 0; i < dlg.aportaciones_proyecto().size() && ay + 28 < grp_ap.y + grp_ap.height - 10; ++i) {
+            const auto& ap = dlg.aportaciones_proyecto()[i];
+            RectPx rrc{grp_ap.x + 14, ay, grp_ap.width - 28, 26};
+            FillRectColor(hdc, rrc, RgbColor{255, 255, 255});
+            DrawBorderRect(hdc, rrc, {190, 196, 206});
+            DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                         ap.id_aportacion + " | " + ap.nombre_aplicacion + " (" + ap.disciplina + ") | " +
+                         ap.fichero_ifc + " | " + (!ap.tiene_cambios_pendientes ? "[SINCRONIZADA]" : "[CAMBIOS PENDIENTES]"),
+                         !ap.tiene_cambios_pendientes ? RgbColor{20, 95, 40} : RgbColor{180, 95, 15},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            ay += 30;
+        }
+
+        RectPx grp_exp{mx + 14, my + 402, mw - 28, mh - 452};
+        draw_cype_group_box(grp_exp, "Opciones del Paquete de Compartición OpenBIM (exportar_bim)");
+        draw_cype_checkbox({grp_exp.x + 14, grp_exp.y + 26, 250, 22},
+                           dlg.version_esquema_ifc() == io::VersionEsquemaIfc::IFC4_ADD2_TC1,
+                           "Esquema IFC4 ADD2 TC1 (o IFC2x3)", "BIM_CHK_IFC4");
+        draw_cype_checkbox({grp_exp.x + 280, grp_exp.y + 26, 250, 22},
+                           dlg.incluir_modelo_3d_gltf(), "Incluir Modelo 3D glTF 2.0 (.gltf)", "BIM_CHK_GLTF");
+        draw_cype_checkbox({grp_exp.x + 546, grp_exp.y + 26, 280, 22},
+                           dlg.incluir_memoria_calculo_pdf(), "Incluir Memoria de Cálculo (.pdf)", "BIM_CHK_PDF");
+        DrawTextUtf8(hdc, {grp_exp.x + 14, grp_exp.y + 58, grp_exp.width - 28, 42},
+                     "Estado OpenBIM: " + dlg.ultimo_mensaje(),
+                     {20, 48, 92}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_ui);
+
+        draw_cype_button({mx + 14, my + mh - 36, 250, 24}, "Exportar y Compartir Paquete BIM", "BIM_BTN_EXPORTAR", true);
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
 
     // 8.75 Fase 16 (A-042): Popup de Submenú Desplegable del Ribbon (`open_ribbon_submenu`)
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
@@ -12585,6 +12931,81 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "LIST_EXP_HTML") { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::HTML); RefreshAllWindows(ctx); return; }
     if (action == "LIST_EXP_TXT")  { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::TXT); RefreshAllWindows(ctx); return; }
     if (action == "LIST_EXP_CSV")  { app.confirm_configurador_listados_obra_dialog(io::FormatoExportacionListado::CSV); RefreshAllWindows(ctx); return; }
+
+    // Fase 20 (A-055, A-056, A-057): Acciones de Diafragmas y Ligaduras, Comprobación Detallada por Barra y BIMserver.center
+    if (action == "DIAFLIG_TAB_0") { app.dlg_diafragmas_y_ligaduras().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "DIAFLIG_TAB_1") { app.dlg_diafragmas_y_ligaduras().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action.rfind("DIAF_SEL_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(9)));
+        app.dlg_diafragmas_y_ligaduras().set_selected_diafragma_index(app.obra(), idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("LIG_SEL_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(8)));
+        app.dlg_diafragmas_y_ligaduras().set_selected_ligadura_index(app.obra(), idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DIAF_BTN_GEN_AUTO") { app.push_obra_undo_snapshot("Generar diafragmas por niveles"); app.dlg_diafragmas_y_ligaduras().generar_automaticamente_por_niveles(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "DIAF_BTN_CREATE")   { app.push_obra_undo_snapshot("Crear diafragma rígido"); app.dlg_diafragmas_y_ligaduras().crear_diafragma_a_cota_z(app.obra_mut(), app.dlg_diafragmas_y_ligaduras().nombre_diafragma(), app.dlg_diafragmas_y_ligaduras().cota_z_diafragma_m()); RefreshAllWindows(ctx); return; }
+    if (action == "DIAF_BTN_CALC_CM")  { app.dlg_diafragmas_y_ligaduras().consultar_centro_masas_y_rigidez(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "DIAF_BTN_DELETE")   { app.push_obra_undo_snapshot("Eliminar diafragma rígido"); app.dlg_diafragmas_y_ligaduras().eliminar_diafragma_seleccionado(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "LIG_CHK_DX")        { app.dlg_diafragmas_y_ligaduras().set_ligar_dx(!app.dlg_diafragmas_y_ligaduras().ligar_dx()); RefreshAllWindows(ctx); return; }
+    if (action == "LIG_CHK_DY")        { app.dlg_diafragmas_y_ligaduras().set_ligar_dy(!app.dlg_diafragmas_y_ligaduras().ligar_dy()); RefreshAllWindows(ctx); return; }
+    if (action == "LIG_CHK_DZ")        { app.dlg_diafragmas_y_ligaduras().set_ligar_dz(!app.dlg_diafragmas_y_ligaduras().ligar_dz()); RefreshAllWindows(ctx); return; }
+    if (action == "LIG_BTN_CREATE")    { app.push_obra_undo_snapshot("Crear ligadura de nudos"); app.dlg_diafragmas_y_ligaduras().crear_ligadura_desplazamiento(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "LIG_BTN_DELETE")    { app.push_obra_undo_snapshot("Eliminar ligadura de nudos"); app.dlg_diafragmas_y_ligaduras().borrar_ligadura_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+
+    if (action == "CMPBAR_PREV_BAR")   { app.dlg_comprobacion_barra_detallada().barra_anterior(app.obra_mut(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "CMPBAR_NEXT_BAR")   { app.dlg_comprobacion_barra_detallada().barra_siguiente(app.obra_mut(), app.last_solver_summary()); RefreshAllWindows(ctx); return; }
+    if (action == "CMPBAR_SORT_PESO")  { app.dlg_comprobacion_barra_detallada().ordenar_tabla_serie(DialogoComprobacionBarraDetallada::CriterioOrdenTablaSerie::PorPeso); RefreshAllWindows(ctx); return; }
+    if (action == "CMPBAR_SORT_APROV") { app.dlg_comprobacion_barra_detallada().ordenar_tabla_serie(DialogoComprobacionBarraDetallada::CriterioOrdenTablaSerie::PorAprovechamiento); RefreshAllWindows(ctx); return; }
+    if (action.rfind("CMPBAR_SEL_SERIE_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(17)));
+        app.dlg_comprobacion_barra_detallada().set_selected_perfil_serie_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("CMPBAR_SEL_ART_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_comprobacion_barra_detallada().set_selected_articulo_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "CMPBAR_CHK_AGRUP")  { app.dlg_comprobacion_barra_detallada().set_aplicar_a_agrupacion(!app.dlg_comprobacion_barra_detallada().aplicar_a_agrupacion()); RefreshAllWindows(ctx); return; }
+    if (action == "CMPBAR_BTN_ASSIGN_SEL") {
+        app.push_obra_undo_snapshot("Asignar perfil de serie a barra");
+        app.dlg_comprobacion_barra_detallada().asignar_perfil_a_barra_o_agrupacion(app.obra_mut(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "CMPBAR_BTN_ASSIGN_OPT") {
+        app.push_obra_undo_snapshot("Asignar perfil óptimo a barra");
+        app.dlg_comprobacion_barra_detallada().asignar_perfil_optimo_serie(app.obra_mut(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action == "BIM_BTN_NEW_PROJ")    { app.dlg_bim_server_center().crear_nuevo_proyecto_bim("BIM_PRJ_" + app.obra().datos_generales().clave, app.obra().datos_generales().descripcion); RefreshAllWindows(ctx); return; }
+    if (action == "BIM_BTN_VINCULAR")    { app.dlg_bim_server_center().vincular_modelo_iniciador_ifc(app.obra_mut(), app.dlg_bim_server_center().ruta_ifc_iniciador()); RefreshAllWindows(ctx); return; }
+    if (action == "BIM_BTN_DESVINCULAR") { app.dlg_bim_server_center().desvincular_proyecto_bim(); RefreshAllWindows(ctx); return; }
+    if (action == "BIM_BTN_ACTUALIZAR")  { app.dlg_bim_server_center().consultar_y_sincronizar_aportaciones(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "BIM_CHK_IFC4") {
+        const auto next_ifc = (app.dlg_bim_server_center().version_esquema_ifc() == io::VersionEsquemaIfc::IFC4_ADD2_TC1)
+                                  ? io::VersionEsquemaIfc::IFC2x3_TC1
+                                  : io::VersionEsquemaIfc::IFC4_ADD2_TC1;
+        app.dlg_bim_server_center().set_version_esquema_ifc(next_ifc);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "BIM_CHK_GLTF") { app.dlg_bim_server_center().set_incluir_modelo_3d_gltf(!app.dlg_bim_server_center().incluir_modelo_3d_gltf()); RefreshAllWindows(ctx); return; }
+    if (action == "BIM_CHK_PDF")  { app.dlg_bim_server_center().set_incluir_memoria_calculo_pdf(!app.dlg_bim_server_center().incluir_memoria_calculo_pdf()); RefreshAllWindows(ctx); return; }
+    if (action == "BIM_BTN_EXPORTAR") {
+        app.confirm_bim_server_center_dialog(true);
+        RefreshAllWindows(ctx);
+        return;
+    }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -12827,6 +13248,12 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_piezas_agrupaciones_flecha_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::ConfiguradorListadosObra) {
             app.confirm_configurador_listados_obra_dialog(app.dlg_configurador_listados_obra().formato_activo());
+        } else if (app.active_modal_dialog() == ActiveModalDialog::DiafragmasYLigaduras) {
+            app.confirm_diafragmas_y_ligaduras_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::ComprobacionBarraDetallada) {
+            app.confirm_comprobacion_barra_detallada_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::BimServerCenter) {
+            app.confirm_bim_server_center_dialog(true);
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();

@@ -468,8 +468,39 @@ std::size_t Obra::generar_diafragmas_por_niveles(double tolerancia_z_m) {
     n.diafragma_id = 0;
   }
 
+  // Si no hay niveles de planta definidos aún, deducir automáticamente las cotas Z > 0 de los nudos
+  std::vector<NivelPlanta> niveles_efectivos = estructura_.niveles;
+  if (niveles_efectivos.empty()) {
+    std::vector<double> cotas_detectadas;
+    for (const auto &n : estructura_.nudos) {
+      if (n.pos.z <= 1e-4) {
+        continue;
+      }
+      bool existe = false;
+      for (double z_prev : cotas_detectadas) {
+        if (std::abs(n.pos.z - z_prev) <= tolerancia_z_m) {
+          existe = true;
+          break;
+        }
+      }
+      if (!existe) {
+        cotas_detectadas.push_back(n.pos.z);
+      }
+    }
+    std::sort(cotas_detectadas.begin(), cotas_detectadas.end());
+    for (std::size_t i = 0; i < cotas_detectadas.size(); ++i) {
+      NivelPlanta niv{};
+      niv.id = static_cast<std::uint32_t>(i + 1);
+      niv.cota_z_m = cotas_detectadas[i];
+      std::ostringstream oss;
+      oss << std::fixed << std::setprecision(2) << "Planta +" << cotas_detectadas[i] << " m";
+      niv.nombre = oss.str();
+      niveles_efectivos.push_back(std::move(niv));
+    }
+  }
+
   std::size_t count = 0;
-  for (const auto &niv : estructura_.niveles) {
+  for (const auto &niv : niveles_efectivos) {
     if (std::abs(niv.cota_z_m) < 1e-4) {
       continue; // La cota de cimentación Z=0 no lleva diafragma de piso por
                 // defecto

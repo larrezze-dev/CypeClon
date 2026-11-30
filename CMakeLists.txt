@@ -133,7 +133,7 @@ add_executable(CypeClon
 )
 target_link_libraries(CypeClon PRIVATE cypeclon_gui)
 if(MSVC)
-    target_link_options(CypeClon PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup" "/STACK:8388608")
+    target_link_options(CypeClon PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup" "/STACK:16777216")
 endif()
 
 # ==============================================================================
@@ -164,12 +164,13 @@ add_executable(cypeclon_core_tests
     tests/test_selection_shells_anim_phase17.cpp
     tests/test_labels_levels_drawings_phase18.cpp
     tests/test_mdi_groups_reports_phase19.cpp
+    tests/test_diaphragms_checks_bim_phase20.cpp
 )
 target_link_libraries(cypeclon_core_tests PRIVATE
     cypeclon_gui
 )
 if(MSVC)
-    target_link_options(cypeclon_core_tests PRIVATE "/STACK:8388608")
+    target_link_options(cypeclon_core_tests PRIVATE "/STACK:16777216")
 endif()
 
 add_test(NAME CoreUnitTests COMMAND cypeclon_core_tests)

@@ -68,7 +68,10 @@ enum class ActiveModalDialog : std::uint8_t {
   CompositorPlanosObra = 37,   ///< Fase 18 (A-051): `Archivo_Planos` / `Obra_Mediciones` — Composición y Previsualización de Planos 2D/3D y Mediciones
   GestionVistasMdi = 38,       ///< Fase 19 (A-052): `Ventana_AbrirNueva` / `Ventana_2D` / `Ventana_3D` / `Ventana_Seleccionar` (`dispoMDI.dll`)
   PiezasAgrupacionesFlecha = 39, ///< Fase 19 (A-053): `Barra_CrearPieza` / `Barra_Agrupar` / `Barra_Desagrupar` / `Barra_Crear_grupo_flecha` (`compflecha.dll`)
-  ConfiguradorListadosObra = 40 ///< Fase 19 (A-054): `Archivo_Listados` / `Ayuda_MemoriaCalculo` (`listados.dll`, `plalist.dll`)
+  ConfiguradorListadosObra = 40, ///< Fase 19 (A-054): `Archivo_Listados` / `Ayuda_MemoriaCalculo` (`listados.dll`, `plalist.dll`)
+  DiafragmasYLigaduras = 41,   ///< Fase 20 (A-055): `opc_diafragmas` / `mod_ed_diafragma_nudo` / `gen_diafrags` / `Nudo_Ligaduras` (`calcesf.dll`)
+  ComprobacionBarraDetallada = 42, ///< Fase 20 (A-056): `Calculo_comprueba_elementos` / `Calculo_comprobaciones_ELU` (`compsec.dll`, `gestcomp.dll`, `perfil2.dll`)
+  BimServerCenter = 43         ///< Fase 20 (A-057): `vincular_bim` / `desvincular_BIM` / `actualizar_bim` / `exportar_bim` (`bimcenter.dll`, `bimifc.dll`)
 };
 
 /**
@@ -441,6 +444,23 @@ public:
   bool open_configurador_listados_obra_dialog();
   bool confirm_configurador_listados_obra_dialog(
       io::FormatoExportacionListado formato = io::FormatoExportacionListado::HTML);
+
+  // Fase 20 (A-055, A-056, A-057): Diálogos Modales de Diafragmas Rígidos y Ligaduras de Nudos, Comprobación por Barra y BIMserver.center
+  DialogoDiafragmasYLigaduras &dlg_diafragmas_y_ligaduras() noexcept { return dlg_diafragmas_y_ligaduras_; }
+  const DialogoDiafragmasYLigaduras &dlg_diafragmas_y_ligaduras() const noexcept { return dlg_diafragmas_y_ligaduras_; }
+
+  DialogoComprobacionBarraDetallada &dlg_comprobacion_barra_detallada() noexcept { return dlg_comprobacion_barra_detallada_; }
+  const DialogoComprobacionBarraDetallada &dlg_comprobacion_barra_detallada() const noexcept { return dlg_comprobacion_barra_detallada_; }
+
+  DialogoBimServerCenter &dlg_bim_server_center() noexcept { return dlg_bim_server_center_; }
+  const DialogoBimServerCenter &dlg_bim_server_center() const noexcept { return dlg_bim_server_center_; }
+
+  bool open_diafragmas_y_ligaduras_dialog(std::size_t initial_tab = 0);
+  bool confirm_diafragmas_y_ligaduras_dialog();
+  bool open_comprobacion_barra_detallada_dialog(std::uint32_t barra_id = 0);
+  bool confirm_comprobacion_barra_detallada_dialog();
+  bool open_bim_server_center_dialog(std::string_view comando_inicial = "exportar_bim");
+  bool confirm_bim_server_center_dialog(bool escribir_en_disco = true);
 
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
@@ -840,6 +860,11 @@ private:
   DialogoGestionVistasMdi dlg_gestion_vistas_mdi_{};
   DialogoPiezasAgrupacionesFlecha dlg_piezas_agrupaciones_flecha_{};
   DialogoConfiguradorListadosObra dlg_configurador_listados_obra_{};
+
+  // Fase 20 (A-055, A-056, A-057): Diálogos Modales de Diafragmas/Ligaduras, Comprobación por Barra y BIMserver.center
+  DialogoDiafragmasYLigaduras dlg_diafragmas_y_ligaduras_{};
+  DialogoComprobacionBarraDetallada dlg_comprobacion_barra_detallada_{};
+  DialogoBimServerCenter dlg_bim_server_center_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

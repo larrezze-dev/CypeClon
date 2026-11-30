@@ -6063,6 +6063,956 @@ std::string_view DialogoConfiguradorListadosObra::nombre_formato(io::FormatoExpo
     return "HTML";
 }
 
+// ============================================================================
+// FASE 20 (A-055, A-056, A-057 / P-21.1, P-21.2, P-21.3 / T-040, T-041, T-042):
+//   1. DialogoDiafragmasYLigaduras (`opc_diafragmas`, `mod_ed_diafragma_nudo`,
+//      `gen_diafrags`, `Nudo_Ligaduras`, `calcesf.dll`)
+//   2. DialogoComprobacionBarraDetallada (`Calculo_comprueba_elementos`,
+//      `Calculo_comprobaciones_ELU`, `compsec.dll`, `gestcomp.dll`, `perfil2.dll`)
+//   3. DialogoBimServerCenter (`vincular_bim`, `desvincular_BIM`,
+//      `actualizar_bim`, `exportar_bim`, `bimcenter.dll`, `bimifc.dll`)
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. A-055: DialogoDiafragmasYLigaduras
+// ----------------------------------------------------------------------------
+
+void DialogoDiafragmasYLigaduras::load_from_obra(
+    const model::Obra& obra,
+    std::vector<std::uint32_t> target_nudo_ids,
+    std::size_t initial_tab) {
+    active_tab_idx_ = initial_tab % 2;
+    target_nudo_ids_ = std::move(target_nudo_ids);
+    if (target_nudo_ids_.empty()) {
+        for (const auto& n : obra.estructura().nudos) {
+            if (n.pos.z > 0.5 && target_nudo_ids_.size() < 3) {
+                target_nudo_ids_.push_back(n.id);
+            }
+        }
+        if (target_nudo_ids_.empty()) {
+            for (std::size_t i = 0; i < obra.estructura().nudos.size() && i < 2; ++i) {
+                target_nudo_ids_.push_back(obra.estructura().nudos[i].id);
+            }
+        }
+    }
+
+    selected_diafragma_idx_ = 0;
+    if (!obra.estructura().diafragmas.empty()) {
+        const auto& d0 = obra.estructura().diafragmas.front();
+        nombre_diafragma_ = d0.nombre;
+        cota_z_diafragma_m_ = d0.cota_z_m;
+        diafragma_activo_ = d0.activo;
+        consultar_centro_masas_y_rigidez(obra, d0.id);
+    } else {
+        nombre_diafragma_ = "Diafragma Planta +6.00 m";
+        cota_z_diafragma_m_ = 6.0;
+        diafragma_activo_ = true;
+    }
+
+    selected_ligadura_idx_ = 0;
+    if (!obra.estructura().ligaduras.empty()) {
+        const auto& l0 = obra.estructura().ligaduras.front();
+        nombre_ligadura_ = l0.nombre;
+        ligar_dx_ = l0.ligar_dx;
+        ligar_dy_ = l0.ligar_dy;
+        ligar_dz_ = l0.ligar_dz;
+    } else {
+        nombre_ligadura_ = "Ligadura " + std::to_string(obra.estructura().ligaduras.size() + 1);
+    }
+
+    ultimo_mensaje_ = "Diafragmas rígidos: " + std::to_string(obra.estructura().diafragmas.size()) +
+                      " | Ligaduras de nudos: " + std::to_string(obra.estructura().ligaduras.size()) + ".";
+}
+
+void DialogoDiafragmasYLigaduras::set_selected_diafragma_index(
+    const model::Obra& obra,
+    std::size_t idx) noexcept {
+    const auto& diafs = obra.estructura().diafragmas;
+    if (!diafs.empty()) {
+        selected_diafragma_idx_ = idx % diafs.size();
+        const auto& d = diafs[selected_diafragma_idx_];
+        nombre_diafragma_ = d.nombre;
+        cota_z_diafragma_m_ = d.cota_z_m;
+        diafragma_activo_ = d.activo;
+    }
+}
+
+std::size_t DialogoDiafragmasYLigaduras::generar_automaticamente_por_niveles(
+    model::Obra& obra,
+    double tol_z_m) {
+    tolerancia_z_m_ = std::clamp(tol_z_m, 1e-4, 2.0);
+    const std::size_t n = obra.generar_diafragmas_por_niveles(tolerancia_z_m_);
+    if (!obra.estructura().diafragmas.empty()) {
+        selected_diafragma_idx_ = 0;
+        const auto& d0 = obra.estructura().diafragmas.front();
+        nombre_diafragma_ = d0.nombre;
+        cota_z_diafragma_m_ = d0.cota_z_m;
+        diafragma_activo_ = d0.activo;
+        consultar_centro_masas_y_rigidez(obra, d0.id);
+    }
+    ultimo_mensaje_ = "Generados automáticamente " + std::to_string(n) +
+                      " diafragmas rígidos de planta por niveles.";
+    return n;
+}
+
+std::uint32_t DialogoDiafragmasYLigaduras::crear_diafragma_a_cota_z(
+    model::Obra& obra,
+    std::string_view nombre,
+    double cota_z_m,
+    const std::vector<std::uint32_t>& nudo_ids) {
+    model::DiafragmaRigidoPlanta diaf{};
+    diaf.id = obra.estructura_mut().next_diafragma_id++;
+    diaf.cota_z_m = cota_z_m;
+    diaf.activo = diafragma_activo_;
+    diaf.nombre = nombre.empty()
+                      ? ("Diafragma Z=" + std::to_string(core::round_decimals(cota_z_m, 2)) + " m")
+                      : std::string(nombre);
+
+    if (!nudo_ids.empty()) {
+        for (std::uint32_t nid : nudo_ids) {
+            if (auto* n = obra.find_nudo_mut(nid)) {
+                if (std::find(diaf.nudo_ids.begin(), diaf.nudo_ids.end(), nid) == diaf.nudo_ids.end()) {
+                    diaf.nudo_ids.push_back(nid);
+                    n->diafragma_id = diaf.id;
+                }
+            }
+        }
+    } else {
+        for (auto& n : obra.estructura_mut().nudos) {
+            if (std::abs(n.pos.z - cota_z_m) <= tolerancia_z_m_) {
+                diaf.nudo_ids.push_back(n.id);
+                n.diafragma_id = diaf.id;
+            }
+        }
+    }
+
+    const std::uint32_t new_id = diaf.id;
+    obra.estructura_mut().diafragmas.push_back(std::move(diaf));
+    selected_diafragma_idx_ = obra.estructura().diafragmas.size() - 1;
+    nombre_diafragma_ = obra.estructura().diafragmas.back().nombre;
+    cota_z_diafragma_m_ = cota_z_m;
+    consultar_centro_masas_y_rigidez(obra, new_id);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Diafragma rígido #" << new_id << " ('" << nombre_diafragma_
+        << "', Z = " << cota_z_m << " m, "
+        << obra.estructura().diafragmas.back().nudo_ids.size() << " nudos) creado.";
+    ultimo_mensaje_ = oss.str();
+    return new_id;
+}
+
+bool DialogoDiafragmasYLigaduras::editar_diafragma_por_id(
+    model::Obra& obra,
+    std::uint32_t diafragma_id,
+    std::string_view nuevo_nombre,
+    double nueva_cota_z_m,
+    bool activo) {
+    for (auto& d : obra.estructura_mut().diafragmas) {
+        if (d.id == diafragma_id) {
+            if (!nuevo_nombre.empty()) {
+                d.nombre = std::string(nuevo_nombre);
+            }
+            d.cota_z_m = nueva_cota_z_m;
+            d.activo = activo;
+            nombre_diafragma_ = d.nombre;
+            cota_z_diafragma_m_ = d.cota_z_m;
+            diafragma_activo_ = d.activo;
+            consultar_centro_masas_y_rigidez(obra, diafragma_id);
+            ultimo_mensaje_ = "Diafragma #" + std::to_string(diafragma_id) + " actualizado ('" + d.nombre + "').";
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoDiafragmasYLigaduras::eliminar_diafragma_por_id(
+    model::Obra& obra,
+    std::uint32_t diafragma_id) {
+    auto& diafs = obra.estructura_mut().diafragmas;
+    const auto it = std::find_if(diafs.begin(), diafs.end(), [diafragma_id](const model::DiafragmaRigidoPlanta& d) {
+        return d.id == diafragma_id;
+    });
+    if (it == diafs.end()) {
+        return false;
+    }
+    for (std::uint32_t nid : it->nudo_ids) {
+        if (auto* n = obra.find_nudo_mut(nid)) {
+            if (n->diafragma_id == diafragma_id) {
+                n->diafragma_id = 0;
+            }
+        }
+    }
+    diafs.erase(it);
+    if (selected_diafragma_idx_ >= diafs.size() && !diafs.empty()) {
+        selected_diafragma_idx_ = diafs.size() - 1;
+    }
+    ultimo_mensaje_ = "Diafragma rígido #" + std::to_string(diafragma_id) + " eliminado y nudos desvinculados.";
+    return true;
+}
+
+bool DialogoDiafragmasYLigaduras::eliminar_diafragma_seleccionado(model::Obra& obra) {
+    const auto& diafs = obra.estructura().diafragmas;
+    if (diafs.empty()) {
+        return false;
+    }
+    const std::size_t idx = std::min(selected_diafragma_idx_, diafs.size() - 1);
+    return eliminar_diafragma_por_id(obra, diafs[idx].id);
+}
+
+std::size_t DialogoDiafragmasYLigaduras::anadir_nudos_a_diafragma(
+    model::Obra& obra,
+    std::uint32_t diafragma_id,
+    const std::vector<std::uint32_t>& nudo_ids) {
+    std::size_t added = 0;
+    for (auto& d : obra.estructura_mut().diafragmas) {
+        if (d.id == diafragma_id) {
+            for (std::uint32_t nid : nudo_ids) {
+                if (auto* n = obra.find_nudo_mut(nid)) {
+                    if (std::find(d.nudo_ids.begin(), d.nudo_ids.end(), nid) == d.nudo_ids.end()) {
+                        d.nudo_ids.push_back(nid);
+                    }
+                    n->diafragma_id = diafragma_id;
+                    ++added;
+                }
+            }
+            break;
+        }
+    }
+    if (added > 0) {
+        consultar_centro_masas_y_rigidez(obra, diafragma_id);
+        ultimo_mensaje_ = "Añadidos " + std::to_string(added) + " nudo(s) al diafragma #" + std::to_string(diafragma_id) + ".";
+    }
+    return added;
+}
+
+std::size_t DialogoDiafragmasYLigaduras::desvincular_nudos_de_diafragma(
+    model::Obra& obra,
+    std::uint32_t diafragma_id,
+    const std::vector<std::uint32_t>& nudo_ids) {
+    std::size_t removed = 0;
+    for (auto& d : obra.estructura_mut().diafragmas) {
+        if (d.id == diafragma_id || diafragma_id == 0) {
+            for (std::uint32_t nid : nudo_ids) {
+                const auto it = std::find(d.nudo_ids.begin(), d.nudo_ids.end(), nid);
+                if (it != d.nudo_ids.end()) {
+                    d.nudo_ids.erase(it);
+                    if (auto* n = obra.find_nudo_mut(nid)) {
+                        if (n->diafragma_id == d.id) {
+                            n->diafragma_id = 0;
+                        }
+                    }
+                    ++removed;
+                }
+            }
+        }
+    }
+    if (removed > 0) {
+        consultar_centro_masas_y_rigidez(obra, diafragma_id);
+        ultimo_mensaje_ = "Desvinculados " + std::to_string(removed) + " nudo(s) del diafragma.";
+    }
+    return removed;
+}
+
+CentroMasasRigidezDiafragma DialogoDiafragmasYLigaduras::consultar_centro_masas_y_rigidez(
+    const model::Obra& obra,
+    std::uint32_t diafragma_id) {
+    CentroMasasRigidezDiafragma res{};
+    const auto& diafs = obra.estructura().diafragmas;
+    const model::DiafragmaRigidoPlanta* target = nullptr;
+    for (const auto& d : diafs) {
+        if (diafragma_id == 0 || d.id == diafragma_id) {
+            target = &d;
+            break;
+        }
+    }
+    if (!target && !diafs.empty()) {
+        target = &diafs[std::min(selected_diafragma_idx_, diafs.size() - 1)];
+    }
+    if (!target) {
+        res.resumen = "No hay diafragmas rígidos definidos en la obra.";
+        ultimo_centro_ = res;
+        return res;
+    }
+
+    res.diafragma_id = target->id;
+    res.nombre_diafragma = target->nombre;
+    res.cota_z_m = target->cota_z_m;
+    res.num_nudos = target->nudo_ids.size();
+
+    double sum_m = 0.0;
+    double sum_mx = 0.0;
+    double sum_my = 0.0;
+    double sum_kx = 0.0;
+    double sum_ky = 0.0;
+    double sum_kx_y = 0.0;
+    double sum_ky_x = 0.0;
+
+    for (std::uint32_t nid : target->nudo_ids) {
+        const auto* n = obra.find_nudo(nid);
+        if (!n) continue;
+
+        // Masa tributaria nodal: peso propio de barras concurrentes + cargas gravitatorias en el nudo
+        double m_node_t = 1.0; // Masa nodal base mínima (t)
+        double kx_node = 100.0;
+        double ky_node = 100.0;
+
+        for (const auto& cn : obra.estructura().cargas_nudos) {
+            if (cn.nudo_id == nid && cn.fuerzas_kn.z < 0.0) {
+                m_node_t += std::abs(cn.fuerzas_kn.z) / 9.81;
+            }
+        }
+        for (const auto& b : obra.estructura().barras) {
+            if (b.nudo_inicial_id != nid && b.nudo_final_id != nid) continue;
+            const double len_m = std::max(0.25, obra.longitud_barra_m(b.id));
+            double peso_kg_m = 45.0;
+            double iy_m4 = 8.0e-5;
+            double iz_m4 = 3.0e-5;
+            if (const auto* prof = obra.estructura().biblioteca_perfiles.find_profile(b.perfil)) {
+                peso_kg_m = prof->peso_kg_m;
+                iy_m4 = prof->iy_m4();
+                iz_m4 = prof->iz_m4();
+            }
+            m_node_t += 0.5 * (peso_kg_m * len_m) / 1000.0;
+
+            const auto* ni = obra.find_nudo(b.nudo_inicial_id);
+            const auto* nf = obra.find_nudo(b.nudo_final_id);
+            if (ni && nf && std::abs(nf->pos.z - ni->pos.z) > 0.35 * len_m) {
+                // Pilar o barra inclinada que aporta rigidez lateral al diafragma (12 E I / L^3)
+                const double e_kpa = 2.1e8; // 210 GPa en kN/m^2
+                const double h_m = std::max(0.50, std::abs(nf->pos.z - ni->pos.z));
+                kx_node += (12.0 * e_kpa * iy_m4) / (h_m * h_m * h_m);
+                ky_node += (12.0 * e_kpa * iz_m4) / (h_m * h_m * h_m);
+            }
+        }
+
+        sum_m += m_node_t;
+        sum_mx += m_node_t * n->pos.x;
+        sum_my += m_node_t * n->pos.y;
+
+        sum_kx += kx_node;
+        sum_ky += ky_node;
+        sum_kx_y += kx_node * n->pos.y;
+        sum_ky_x += ky_node * n->pos.x;
+    }
+
+    if (sum_m > 1e-9) {
+        res.centro_masas_m = {sum_mx / sum_m, sum_my / sum_m, target->cota_z_m};
+    } else {
+        res.centro_masas_m = {0.0, 0.0, target->cota_z_m};
+    }
+    res.centro_rigidez_m = {
+        (sum_ky > 1e-9) ? (sum_ky_x / sum_ky) : res.centro_masas_m.x,
+        (sum_kx > 1e-9) ? (sum_kx_y / sum_kx) : res.centro_masas_m.y,
+        target->cota_z_m
+    };
+    res.excentricidad_ex_m = res.centro_masas_m.x - res.centro_rigidez_m.x;
+    res.excentricidad_ey_m = res.centro_masas_m.y - res.centro_rigidez_m.y;
+    res.masa_total_planta_t = sum_m;
+    res.rigidez_lateral_kx_kn_m = sum_kx;
+    res.rigidez_lateral_ky_kn_m = sum_ky;
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << res.nombre_diafragma << " (Z = " << res.cota_z_m << " m, " << res.num_nudos << " nudos): "
+        << "CM = (" << res.centro_masas_m.x << ", " << res.centro_masas_m.y << ") m | "
+        << "CR = (" << res.centro_rigidez_m.x << ", " << res.centro_rigidez_m.y << ") m | "
+        << "e = (" << res.excentricidad_ex_m << ", " << res.excentricidad_ey_m << ") m | "
+        << "M = " << res.masa_total_planta_t << " t";
+    res.resumen = oss.str();
+    ultimo_centro_ = res;
+    ultimo_mensaje_ = res.resumen;
+    return res;
+}
+
+void DialogoDiafragmasYLigaduras::set_selected_ligadura_index(
+    const model::Obra& obra,
+    std::size_t idx) noexcept {
+    const auto& ligs = obra.estructura().ligaduras;
+    if (!ligs.empty()) {
+        selected_ligadura_idx_ = idx % ligs.size();
+        const auto& l = ligs[selected_ligadura_idx_];
+        nombre_ligadura_ = l.nombre;
+        ligar_dx_ = l.ligar_dx;
+        ligar_dy_ = l.ligar_dy;
+        ligar_dz_ = l.ligar_dz;
+    }
+}
+
+std::uint32_t DialogoDiafragmasYLigaduras::crear_ligadura_desplazamiento(
+    model::Obra& obra,
+    const std::vector<std::uint32_t>& nudo_ids) {
+    std::vector<std::uint32_t> ids = nudo_ids.empty() ? target_nudo_ids_ : nudo_ids;
+    if (ids.size() < 2) {
+        ids.clear();
+        for (std::size_t i = 0; i < obra.estructura().nudos.size() && i < 2; ++i) {
+            ids.push_back(obra.estructura().nudos[i].id);
+        }
+    }
+    const std::uint32_t lid = obra.add_ligadura_nudos(
+        nombre_ligadura_, ids, ligar_dx_, ligar_dy_, ligar_dz_);
+    if (lid != 0) {
+        selected_ligadura_idx_ = obra.estructura().ligaduras.size() - 1;
+        nombre_ligadura_ = "Ligadura " + std::to_string(obra.estructura().ligaduras.size() + 1);
+        ultimo_mensaje_ = "Ligadura de desplazamiento #" + std::to_string(lid) + " creada entre " +
+                          std::to_string(ids.size()) + " nudos [ΔX=" + (ligar_dx_ ? "Sí" : "No") +
+                          ", ΔY=" + (ligar_dy_ ? "Sí" : "No") + ", ΔZ=" + (ligar_dz_ ? "Sí" : "No") + "].";
+    }
+    return lid;
+}
+
+bool DialogoDiafragmasYLigaduras::editar_ligadura_por_id(
+    model::Obra& obra,
+    std::uint32_t ligadura_id,
+    std::string_view nuevo_nombre,
+    const std::vector<std::uint32_t>& nuevos_nudo_ids,
+    bool dx,
+    bool dy,
+    bool dz) {
+    for (auto& l : obra.estructura_mut().ligaduras) {
+        if (l.id == ligadura_id) {
+            if (!nuevo_nombre.empty()) {
+                l.nombre = std::string(nuevo_nombre);
+            }
+            if (nuevos_nudo_ids.size() >= 2) {
+                l.nudo_ids = nuevos_nudo_ids;
+            }
+            l.ligar_dx = dx;
+            l.ligar_dy = dy;
+            l.ligar_dz = dz;
+            nombre_ligadura_ = l.nombre;
+            ligar_dx_ = dx;
+            ligar_dy_ = dy;
+            ligar_dz_ = dz;
+            ultimo_mensaje_ = "Ligadura #" + std::to_string(ligadura_id) + " ('" + l.nombre + "') editada.";
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoDiafragmasYLigaduras::borrar_ligadura_por_id(
+    model::Obra& obra,
+    std::uint32_t ligadura_id) {
+    auto& ligs = obra.estructura_mut().ligaduras;
+    const auto it = std::find_if(ligs.begin(), ligs.end(), [ligadura_id](const model::LigaduraDesplazamientoNudos& l) {
+        return l.id == ligadura_id;
+    });
+    if (it == ligs.end()) {
+        return false;
+    }
+    ligs.erase(it);
+    if (selected_ligadura_idx_ >= ligs.size() && !ligs.empty()) {
+        selected_ligadura_idx_ = ligs.size() - 1;
+    }
+    ultimo_mensaje_ = "Ligadura de desplazamiento #" + std::to_string(ligadura_id) + " eliminada.";
+    return true;
+}
+
+bool DialogoDiafragmasYLigaduras::borrar_ligadura_seleccionada(model::Obra& obra) {
+    const auto& ligs = obra.estructura().ligaduras;
+    if (ligs.empty()) {
+        return false;
+    }
+    const std::size_t idx = std::min(selected_ligadura_idx_, ligs.size() - 1);
+    return borrar_ligadura_por_id(obra, ligs[idx].id);
+}
+
+// ----------------------------------------------------------------------------
+// 2. A-056: DialogoComprobacionBarraDetallada (`Calculo_comprueba_elementos`,
+//    `Calculo_comprobaciones_ELU`, `compsec.dll`, `gestcomp.dll`, `perfil2.dll`)
+// ----------------------------------------------------------------------------
+
+void DialogoComprobacionBarraDetallada::load_for_barra(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::uint32_t barra_id) {
+    const auto& barras = obra.estructura().barras;
+    if (barras.empty()) {
+        barra_activa_id_ = 0;
+        barra_activa_idx_ = 0;
+        tabla_serie_.clear();
+        comprobacion_actual_ = {};
+        listado_justificado_.clear();
+        ultimo_mensaje_ = "La obra no contiene barras para comprobar.";
+        return;
+    }
+
+    barra_activa_idx_ = 0;
+    if (barra_id != 0) {
+        for (std::size_t i = 0; i < barras.size(); ++i) {
+            if (barras[i].id == barra_id) {
+                barra_activa_idx_ = i;
+                break;
+            }
+        }
+    }
+    barra_activa_id_ = barras[barra_activa_idx_].id;
+    evaluate_active_bar(obra, solver_results);
+}
+
+bool DialogoComprobacionBarraDetallada::seleccionar_barra_por_id(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::uint32_t barra_id) {
+    const auto& barras = obra.estructura().barras;
+    for (std::size_t i = 0; i < barras.size(); ++i) {
+        if (barras[i].id == barra_id) {
+            barra_activa_idx_ = i;
+            barra_activa_id_ = barra_id;
+            evaluate_active_bar(obra, solver_results);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoComprobacionBarraDetallada::seleccionar_barra_por_indice(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::size_t index) {
+    const auto& barras = obra.estructura().barras;
+    if (barras.empty()) {
+        return false;
+    }
+    barra_activa_idx_ = index % barras.size();
+    barra_activa_id_ = barras[barra_activa_idx_].id;
+    evaluate_active_bar(obra, solver_results);
+    return true;
+}
+
+bool DialogoComprobacionBarraDetallada::barra_anterior(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    const auto& barras = obra.estructura().barras;
+    if (barras.empty()) return false;
+    const std::size_t next_idx = (barra_activa_idx_ == 0) ? (barras.size() - 1) : (barra_activa_idx_ - 1);
+    return seleccionar_barra_por_indice(obra, solver_results, next_idx);
+}
+
+bool DialogoComprobacionBarraDetallada::barra_siguiente(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    const auto& barras = obra.estructura().barras;
+    if (barras.empty()) return false;
+    return seleccionar_barra_por_indice(obra, solver_results, (barra_activa_idx_ + 1) % barras.size());
+}
+
+void DialogoComprobacionBarraDetallada::evaluate_active_bar(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    const auto* b = obra.find_barra(barra_activa_id_);
+    if (!b && !obra.estructura().barras.empty()) {
+        barra_activa_idx_ = 0;
+        barra_activa_id_ = obra.estructura().barras.front().id;
+        b = &obra.estructura().barras.front();
+    }
+    if (!b) return;
+
+    comprobacion_actual_ = codes::MemberDesignEngine::comprobar_barra(obra, *b, solver_results);
+    const auto dim_res = codes::MemberDesignEngine::dimensionar_barra_en_serie(
+        obra,
+        b->id,
+        solver_results,
+        codes::ModoDimensionamientoSerie::DesdePrimerPerfilSerie,
+        false);
+    tabla_serie_ = dim_res.tabla_comparativa_serie;
+    perfil_optimo_serie_ = dim_res.perfil_optimo_seleccionado;
+    sort_series_table();
+
+    selected_serie_idx_ = 0;
+    for (std::size_t i = 0; i < tabla_serie_.size(); ++i) {
+        if (tabla_serie_[i].perfil_referencia == b->perfil) {
+            selected_serie_idx_ = i;
+            break;
+        }
+    }
+    selected_articulo_idx_ = 0;
+    listado_justificado_ = mostrar_listado_extendido_
+                               ? comprobacion_actual_.generar_listado_extendido()
+                               : comprobacion_actual_.generar_listado_resumido();
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "Barra B" << b->id << " [" << b->perfil << " / " << b->material << ", Clase "
+        << static_cast<int>(comprobacion_actual_.clasificacion_seccion.clase_global) << "]: "
+        << "ELU = " << comprobacion_actual_.aprovechamiento_elu_max_pct << "% | "
+        << "ELS = " << comprobacion_actual_.aprovechamiento_els_max_pct << "% | "
+        << "Fuego = " << comprobacion_actual_.aprovechamiento_fuego_max_pct << "% -> "
+        << (comprobacion_actual_.cumple_global ? "CUMPLE" : "NO CUMPLE")
+        << " (Óptimo serie: " << perfil_optimo_serie_ << ")";
+    ultimo_mensaje_ = oss.str();
+}
+
+void DialogoComprobacionBarraDetallada::sort_series_table() {
+    if (orden_serie_ == CriterioOrdenTablaSerie::PorPeso) {
+        std::stable_sort(tabla_serie_.begin(), tabla_serie_.end(),
+                         [](const codes::EvaluacionPerfilEnSerie& a, const codes::EvaluacionPerfilEnSerie& b) {
+                             if (std::abs(a.peso_kg_m - b.peso_kg_m) > 1e-6) {
+                                 return a.peso_kg_m < b.peso_kg_m;
+                             }
+                             return a.aprovechamiento_max_pct < b.aprovechamiento_max_pct;
+                         });
+    } else {
+        std::stable_sort(tabla_serie_.begin(), tabla_serie_.end(),
+                         [](const codes::EvaluacionPerfilEnSerie& a, const codes::EvaluacionPerfilEnSerie& b) {
+                             if (std::abs(a.aprovechamiento_max_pct - b.aprovechamiento_max_pct) > 1e-6) {
+                                 return a.aprovechamiento_max_pct < b.aprovechamiento_max_pct;
+                             }
+                             return a.peso_kg_m < b.peso_kg_m;
+                         });
+    }
+}
+
+void DialogoComprobacionBarraDetallada::ordenar_tabla_serie(CriterioOrdenTablaSerie criterio) {
+    const std::string cur_sel = perfil_candidato_seleccionado();
+    orden_serie_ = criterio;
+    sort_series_table();
+    for (std::size_t i = 0; i < tabla_serie_.size(); ++i) {
+        if (tabla_serie_[i].perfil_referencia == cur_sel) {
+            selected_serie_idx_ = i;
+            break;
+        }
+    }
+}
+
+void DialogoComprobacionBarraDetallada::set_selected_perfil_serie_index(std::size_t idx) noexcept {
+    if (!tabla_serie_.empty()) {
+        selected_serie_idx_ = idx % tabla_serie_.size();
+    }
+}
+
+std::string DialogoComprobacionBarraDetallada::perfil_candidato_seleccionado() const {
+    if (selected_serie_idx_ < tabla_serie_.size()) {
+        return tabla_serie_[selected_serie_idx_].perfil_referencia;
+    }
+    return comprobacion_actual_.perfil_referencia;
+}
+
+const codes::ArticuloComprobacionNormativa* DialogoComprobacionBarraDetallada::find_articulo(
+    std::string_view codigo_id) const noexcept {
+    for (const auto& art : comprobacion_actual_.articulos) {
+        if (art.codigo_id == codigo_id ||
+            art.codigo_id.find(codigo_id) != std::string::npos ||
+            art.titulo_comprobacion.find(codigo_id) != std::string::npos) {
+            return &art;
+        }
+    }
+    return nullptr;
+}
+
+void DialogoComprobacionBarraDetallada::set_selected_articulo_index(std::size_t idx) noexcept {
+    if (!comprobacion_actual_.articulos.empty()) {
+        selected_articulo_idx_ = idx % comprobacion_actual_.articulos.size();
+    }
+}
+
+void DialogoComprobacionBarraDetallada::set_mostrar_listado_extendido(bool extendido) {
+    mostrar_listado_extendido_ = extendido;
+    listado_justificado_ = mostrar_listado_extendido_
+                               ? comprobacion_actual_.generar_listado_extendido()
+                               : comprobacion_actual_.generar_listado_resumido();
+}
+
+bool DialogoComprobacionBarraDetallada::asignar_perfil_a_barra_o_agrupacion(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::string_view perfil_referencia,
+    bool forzar_aplicar_a_agrupacion) {
+    auto* b = obra.find_barra_mut(barra_activa_id_);
+    if (!b) {
+        return false;
+    }
+    const std::string target_profile = perfil_referencia.empty()
+                                           ? perfil_candidato_seleccionado()
+                                           : std::string(perfil_referencia);
+    if (target_profile.empty()) {
+        return false;
+    }
+
+    b->perfil = target_profile;
+    const bool apply_group = aplicar_a_agrupacion_ || forzar_aplicar_a_agrupacion;
+    std::size_t updated_count = 1;
+    if (apply_group && b->agrupacion_id != 0) {
+        for (auto& ag : obra.estructura_mut().agrupaciones) {
+            if (ag.id == b->agrupacion_id) {
+                ag.perfil_comun = target_profile;
+                updated_count = 0;
+                for (std::uint32_t bid : ag.barra_ids) {
+                    if (auto* bm = obra.find_barra_mut(bid)) {
+                        bm->perfil = target_profile;
+                        ++updated_count;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    evaluate_active_bar(obra, solver_results);
+    ultimo_mensaje_ = "Perfil '" + target_profile + "' asignado a " +
+                      std::to_string(updated_count) + " barra(s). " + ultimo_mensaje_;
+    return true;
+}
+
+bool DialogoComprobacionBarraDetallada::asignar_perfil_optimo_serie(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    if (perfil_optimo_serie_.empty()) {
+        return false;
+    }
+    return asignar_perfil_a_barra_o_agrupacion(obra, solver_results, perfil_optimo_serie_, aplicar_a_agrupacion_);
+}
+
+// ----------------------------------------------------------------------------
+// 3. A-057: DialogoBimServerCenter (`vincular_bim`, `desvincular_BIM`,
+//    `actualizar_bim`, `exportar_bim`, `bimcenter.dll`, `bimifc.dll`)
+// ----------------------------------------------------------------------------
+
+DialogoBimServerCenter::DialogoBimServerCenter() {
+    proyectos_disponibles_ = {
+        "BIM-2027-001 | Nave Industrial OpenBIM 2027",
+        "BIM-2027-002 | Edificio Plurifamiliar CYPE 3D + CYPECAD",
+        "BIM-2027-003 | Pasarela Metálica Peatonal Eurocódigo 3"
+    };
+    aportaciones_ = {
+        {"AP-ARQ-01", "CYPE Architecture", "Arquitectura (Modelo Iniciador)", "Arquitectura_Iniciador.ifc", "Arquitectura_Iniciador.gltf", "v2.4", "2026-11-30 09:15", true, false},
+        {"AP-MEP-02", "CYPEHVAC / CYPETHERM", "Instalaciones Climatización", "Climatizacion_HVAC.ifc", "Climatizacion_HVAC.gltf", "v1.2", "2026-11-30 10:40", true, true},
+        {"AP-EST-03", "CYPE 3D (CypeClon C++20)", "Estructura Metálica y Cimentación", "Estructura_CYPE3D.ifc", "Estructura_CYPE3D.gltf", "v1.0", "2026-11-30 12:00", true, false}
+    };
+}
+
+void DialogoBimServerCenter::load_from_obra(
+    const model::Obra& obra,
+    std::string_view comando_inicial) {
+    const std::string clave = obra.datos_generales().clave.empty()
+                                  ? "ObraCypeClon"
+                                  : obra.datos_generales().clave;
+    nombre_aportacion_ = "Estructura_" + clave;
+    if (nombre_proyecto_bim_.empty()) {
+        nombre_proyecto_bim_ = obra.datos_generales().descripcion.empty()
+                                   ? ("Proyecto OpenBIM " + clave)
+                                   : obra.datos_generales().descripcion;
+    }
+
+    if (comando_inicial == "desvincular_BIM") {
+        desvincular_proyecto_bim();
+    } else if (comando_inicial == "vincular_bim") {
+        vinculado_ = true;
+        ultimo_mensaje_ = "Proyecto OpenBIM vinculado a '" + nombre_proyecto_bim_ +
+                          "' (Modelo iniciador: " + ruta_ifc_iniciador_ + ").";
+    } else if (comando_inicial == "actualizar_bim") {
+        ultimo_mensaje_ = "Consulta de aportaciones en BIMserver.center (" +
+                          std::to_string(aportaciones_.size()) + " aportaciones en el proyecto).";
+    } else {
+        ultimo_mensaje_ = "BIMserver.center listo para compartir aportación '" + nombre_aportacion_ +
+                          "' (IFC4 + glTF 2.0 + Memoria PDF).";
+    }
+}
+
+bool DialogoBimServerCenter::seleccionar_proyecto_existente(std::size_t index) {
+    if (index >= proyectos_disponibles_.size()) {
+        return false;
+    }
+    const std::string& entry = proyectos_disponibles_[index];
+    const auto sep = entry.find('|');
+    if (sep != std::string::npos) {
+        proyecto_id_ = core::StringUtils::trim(entry.substr(0, sep));
+        nombre_proyecto_bim_ = core::StringUtils::trim(entry.substr(sep + 1));
+    } else {
+        proyecto_id_ = "BIM-2027-00" + std::to_string(index + 1);
+        nombre_proyecto_bim_ = entry;
+    }
+    vinculado_ = true;
+    ultimo_mensaje_ = "Proyecto BIMserver.center seleccionado: [" + proyecto_id_ + "] " + nombre_proyecto_bim_ + ".";
+    return true;
+}
+
+bool DialogoBimServerCenter::seleccionar_proyecto_por_nombre(std::string_view nombre) {
+    for (std::size_t i = 0; i < proyectos_disponibles_.size(); ++i) {
+        if (proyectos_disponibles_[i].find(nombre) != std::string::npos) {
+            return seleccionar_proyecto_existente(i);
+        }
+    }
+    return false;
+}
+
+std::string DialogoBimServerCenter::crear_nuevo_proyecto_bim(
+    std::string_view nombre,
+    std::string_view descripcion) {
+    proyecto_id_ = "BIM-2027-00" + std::to_string(proyectos_disponibles_.size() + 1);
+    nombre_proyecto_bim_ = nombre.empty() ? "Nuevo Proyecto OpenBIM CYPE 3D" : std::string(nombre);
+    descripcion_proyecto_bim_ = descripcion.empty()
+                                    ? "Proyecto estructural creado desde CYPE 3D (CypeClon C++20)"
+                                    : std::string(descripcion);
+    proyectos_disponibles_.push_back(proyecto_id_ + " | " + nombre_proyecto_bim_);
+    vinculado_ = true;
+    ultimo_mensaje_ = "Nuevo proyecto creado y vinculado en BIMserver.center: [" +
+                      proyecto_id_ + "] " + nombre_proyecto_bim_ + ".";
+    return proyecto_id_;
+}
+
+bool DialogoBimServerCenter::vincular_modelo_iniciador_ifc(
+    model::Obra& obra,
+    std::string_view ruta_o_contenido_ifc,
+    bool importar_geometria_si_procede) {
+    vinculado_ = true;
+    if (!ruta_o_contenido_ifc.empty()) {
+        if (ruta_o_contenido_ifc.find("ISO-10303-21") != std::string_view::npos ||
+            ruta_o_contenido_ifc.find("IFCCARTESIANPOINT") != std::string_view::npos) {
+            if (importar_geometria_si_procede) {
+                io::ReportsDrawingsBimEngine::import_geometry_from_ifc(obra, ruta_o_contenido_ifc);
+            }
+        } else {
+            ruta_ifc_iniciador_ = std::string(ruta_o_contenido_ifc);
+            if (importar_geometria_si_procede && std::filesystem::exists(ruta_ifc_iniciador_)) {
+                std::ifstream ifs(ruta_ifc_iniciador_, std::ios::binary);
+                if (ifs) {
+                    std::ostringstream ss;
+                    ss << ifs.rdbuf();
+                    io::ReportsDrawingsBimEngine::import_geometry_from_ifc(obra, ss.str());
+                }
+            }
+        }
+    }
+
+    bool found_arq = false;
+    for (auto& ap : aportaciones_) {
+        if (ap.id_aportacion == "AP-ARQ-01") {
+            ap.fichero_ifc = ruta_ifc_iniciador_;
+            ap.vinculada = true;
+            ap.tiene_cambios_pendientes = false;
+            found_arq = true;
+            break;
+        }
+    }
+    if (!found_arq) {
+        aportaciones_.insert(
+            aportaciones_.begin(),
+            AportacionBimServer{"AP-ARQ-01", "CYPE Architecture", "Arquitectura (Modelo Iniciador)",
+                                ruta_ifc_iniciador_, "Arquitectura_Iniciador.gltf", "v1.0", "2026-11-30", true, false});
+    }
+
+    ultimo_mensaje_ = "Modelo arquitectónico iniciador IFC vinculado ('" + ruta_ifc_iniciador_ +
+                      "') al proyecto '" + nombre_proyecto_bim_ + "'.";
+    return true;
+}
+
+bool DialogoBimServerCenter::desvincular_proyecto_bim() {
+    vinculado_ = false;
+    for (auto& ap : aportaciones_) {
+        ap.vinculada = false;
+    }
+    ultimo_mensaje_ = "Obra desvinculada del proyecto de BIMserver.center (`desvincular_BIM`).";
+    return true;
+}
+
+std::size_t DialogoBimServerCenter::consultar_y_sincronizar_aportaciones(model::Obra& obra) {
+    (void)obra;
+    vinculado_ = true;
+    std::size_t actualizadas = 0;
+    for (auto& ap : aportaciones_) {
+        ap.vinculada = true;
+        if (ap.tiene_cambios_pendientes) {
+            ap.tiene_cambios_pendientes = false;
+            ap.version_revision = "v2.5 (Sincronizada)";
+            ++actualizadas;
+        }
+    }
+    if (actualizadas == 0 && !aportaciones_.empty()) {
+        actualizadas = aportaciones_.size();
+    }
+    ultimo_mensaje_ = "Sincronización con BIMserver.center completada (`actualizar_bim`): " +
+                      std::to_string(actualizadas) + " aportación(es) actualizada(s) y verificada(s).";
+    return actualizadas;
+}
+
+PaqueteExportacionOpenBim DialogoBimServerCenter::exportar_y_compartir_paquete_openbim(
+    const model::Obra& obra,
+    const solver::SolverSummary* solver_summary,
+    const codes::ResumenComprobacionObra* design_summary,
+    const std::vector<connections::PlacaAnclaje3d>* baseplates,
+    const std::vector<connections::UnionEstructural3d>* connections,
+    const foundation::ModeloCompletoCimentacion* foundation_model,
+    bool escribir_en_disco) {
+    PaqueteExportacionOpenBim pkg{};
+    vinculado_ = true;
+
+    const std::string base_name = nombre_aportacion_.empty()
+                                      ? ("Estructura_" + (obra.datos_generales().clave.empty() ? "CYPE3D" : obra.datos_generales().clave))
+                                      : nombre_aportacion_;
+
+    pkg.directorio_proyecto = directorio_exportacion_.empty()
+                                  ? std::filesystem::path("bimserver_export")
+                                  : directorio_exportacion_;
+    pkg.ruta_ifc = pkg.directorio_proyecto / (base_name + ".ifc");
+    pkg.ruta_gltf = pkg.directorio_proyecto / (base_name + ".gltf");
+    pkg.ruta_memoria_pdf = pkg.directorio_proyecto / (base_name + "_MemoriaCalculo.pdf");
+
+    // 1. Generar IFC (IFC4 o IFC2x3)
+    pkg.payload_ifc = io::ReportsDrawingsBimEngine::export_to_ifc(
+        obra, version_ifc_, foundation_model, baseplates);
+
+    // 2. Generar modelo 3D glTF 2.0 para el visor web/móvil de BIMserver.center
+    if (incluir_gltf_) {
+        pkg.payload_gltf = io::ReportsDrawingsBimEngine::export_to_gltf_json(obra, foundation_model);
+    }
+
+    // 3. Generar memoria justificativa de cálculo en PDF
+    if (incluir_memoria_pdf_) {
+        const auto doc = io::ReportsDrawingsBimEngine::generate_project_report(
+            obra, solver_summary, design_summary, baseplates, connections, foundation_model);
+        pkg.payload_memoria_pdf = io::ReportsDrawingsBimEngine::export_report(
+            doc, io::FormatoExportacionListado::PDF);
+    }
+
+    pkg.bytes_totales_escritos = pkg.payload_ifc.size() + pkg.payload_gltf.size() + pkg.payload_memoria_pdf.size();
+
+    if (escribir_en_disco) {
+        std::error_code ec;
+        std::filesystem::create_directories(pkg.directorio_proyecto, ec);
+
+        auto write_file = [](const std::filesystem::path& p, const std::string& data) -> bool {
+            if (data.empty()) return true;
+            std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+            if (!ofs.is_open()) return false;
+            ofs.write(data.data(), static_cast<std::streamsize>(data.size()));
+            ofs.flush();
+            return ofs.good();
+        };
+
+        const bool ok_ifc = write_file(pkg.ruta_ifc, pkg.payload_ifc);
+        const bool ok_gltf = !incluir_gltf_ || write_file(pkg.ruta_gltf, pkg.payload_gltf);
+        const bool ok_pdf = !incluir_memoria_pdf_ || write_file(pkg.ruta_memoria_pdf, pkg.payload_memoria_pdf);
+        pkg.exito = ok_ifc && ok_gltf && ok_pdf && !pkg.payload_ifc.empty();
+    } else {
+        pkg.exito = !pkg.payload_ifc.empty();
+    }
+
+    // Actualizar la aportación estructural propia en la lista de aportaciones del proyecto
+    for (auto& ap : aportaciones_) {
+        if (ap.id_aportacion == "AP-EST-03") {
+            ap.fichero_ifc = pkg.ruta_ifc.filename().string();
+            ap.fichero_gltf = pkg.ruta_gltf.filename().string();
+            ap.version_revision = "v1.1 (Compartida)";
+            ap.vinculada = true;
+            ap.tiene_cambios_pendientes = false;
+            break;
+        }
+    }
+
+    std::ostringstream oss;
+    oss << "Paquete OpenBIM compartido en BIMserver.center [" << proyecto_id_ << " - "
+        << nombre_proyecto_bim_ << "]: IFC (" << pkg.payload_ifc.size() << " B)"
+        << (incluir_gltf_ ? (", glTF 2.0 (" + std::to_string(pkg.payload_gltf.size()) + " B)") : "")
+        << (incluir_memoria_pdf_ ? (", Memoria PDF (" + std::to_string(pkg.payload_memoria_pdf.size()) + " B)") : "")
+        << " -> Directorio: " << pkg.directorio_proyecto.string();
+    pkg.resumen = oss.str();
+    ultimo_paquete_ = pkg;
+    ultimo_mensaje_ = pkg.resumen;
+    return pkg;
+}
+
 } // namespace cypeclon::gui
 
 

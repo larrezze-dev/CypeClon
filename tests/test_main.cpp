@@ -26,6 +26,7 @@ void run_phase16_ribbon_cad_pushover_tests();
 void run_phase17_selection_shells_anim_tests();
 void run_labels_levels_drawings_phase18_tests();
 void run_mdi_groups_reports_phase19_tests();
+void run_diaphragms_checks_bim_phase20_tests();
 
 namespace {
 
@@ -149,6 +150,9 @@ int main() {
     run_mdi_groups_reports_phase19_tests();
     std::cout << "[PASS] Fase 19 (A-052 a A-054) Dialogos Modales de Ventanas 2D/3D MDI y Planos de Trabajo (dispoMDI), Piezas Continuas/Agrupaciones/Grupos de Flecha (compflecha) y Configurador de Listados de Obra por Capitulos (12 capitulos + PDF/DOCX/RTF/HTML/TXT/CSV)" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 19 SUPERADAS CON EXITO ===" << std::endl;
+    run_diaphragms_checks_bim_phase20_tests();
+    std::cout << "[PASS] Fase 20 (A-055 a A-057) Dialogos Modales de Diafragmas Rigidos de Planta y Ligaduras de Nudos (CM/CR), Comprobacion ELU/ELS/Fuego por Barra + Seleccion en Serie + Listado Articulo por Articulo (compsec/perfil2) y Sincronizacion/Exportacion OpenBIM con BIMserver.center (IFC4 + glTF 2.0 + PDF)" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 20 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

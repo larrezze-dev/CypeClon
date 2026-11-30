@@ -185,9 +185,9 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 54 / 54 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-052, A-053 y A-054 (Fase 19: Diálogos Modales de Ventanas 2D/3D MDI y Planos de Trabajo,
-        Piezas Continuas / Agrupaciones / Grupos de Flecha, y Configurador de Listados de Obra por Capítulos)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 57 / 57 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-055, A-056 y A-057 (Fase 20: Diálogos Modales de Diafragmas Rígidos de Planta y Ligaduras de Nudos,
+        Comprobación ELU/ELS/Fuego por Barra + Selección en Serie + Listado Artículo por Artículo, y Sincronización OpenBIM con BIMserver.center)</p>
     </div>
   </header>
 
@@ -195,15 +195,15 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">54 de 54 tareas atómicas completadas (Fases 0 a 19)</div>
+      <div class="kpi-sub">57 de 57 tareas atómicas completadas (Fases 0 a 20)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">20 / 20</div>
-      <div class="kpi-sub">Fases 0 a 19 finalizadas al 100%</div>
+      <div class="kpi-value">21 / 21</div>
+      <div class="kpi-sub">Fases 0 a 20 finalizadas al 100%</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -218,8 +218,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">20 / 20</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 19)</div>
+      <div class="kpi-value">21 / 21</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 20)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -269,6 +269,8 @@
           (T-034 a T-036)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 19: Diálogos Modales de Ventanas 2D/3D MDI, Piezas/Agrupaciones/Flecha y Configurador de Listados por Capítulos
           (T-037 a T-039)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 20: Diálogos Modales de Diafragmas Rígidos y Ligaduras de Nudos, Comprobación por Barra y BIMserver.center
+          (T-040 a T-042)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -670,6 +672,39 @@
             <code>PDF</code>, <code>DOCX</code>, <code>RTF</code>, <code>HTML</code>, <code>TXT</code> y <code>CSV</code>)</td>
           <td><code>listados.dll</code>, <code>plalist.dll</code>, <code>cypedocu.dll</code>, <code>mppzperf.dll</code>,
             <code>csvlib.dll</code> / <code>test_mdi_groups_reports_phase19.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-055</strong></td>
+          <td>Fase 20 (P-21.1)</td>
+          <td>Diálogo Modal Interactivo de Gestión de Diafragmas Rígidos de Planta y Ligaduras de Desplazamiento entre Nudos
+            (<code>DialogoDiafragmasYLigaduras</code>: <code>opc_diafragmas</code>, <code>mod_ed_diafragma_nudo</code>,
+            <code>gen_diafrags</code>, <code>Nudo_Ligaduras</code> con 2 pestañas, Centro de Masas CM y Centro de Rigidez CR,
+            y acoplamiento ΔX, ΔY, ΔZ)</td>
+          <td><code>calcesf.dll</code>, <code>cyopensees.dll</code>, <code>ed3dlib.dll</code> /
+            <code>test_diaphragms_checks_bim_phase20.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-056</strong></td>
+          <td>Fase 20 (P-21.2)</td>
+          <td>Diálogo Modal Interactivo de Comprobación Normativa ELU/ELS/Fuego por Barra, Selección de Perfil en Serie y
+            Listado Justificado Artículo por Artículo (<code>DialogoComprobacionBarraDetallada</code>:
+            <code>Calculo_comprueba_elementos</code>, <code>Calculo_comprobaciones_ELU</code>, ordenación por peso/aprovechamiento,
+            desglose normativo completo y asignación directa a barra o agrupación)</td>
+          <td><code>compsec.dll</code>, <code>cspncomp.dll</code>, <code>normamet.dll</code>, <code>perfil2.dll</code>,
+            <code>gestcomp.dll</code>, <code>rstfuego.dll</code> / <code>test_diaphragms_checks_bim_phase20.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-057</strong></td>
+          <td>Fase 20 (P-21.3)</td>
+          <td>Diálogo Modal Interactivo de Vinculación, Actualización y Compartición con BIMserver.center
+            (<code>DialogoBimServerCenter</code>: <code>vincular_bim</code>, <code>desvincular_BIM</code>,
+            <code>actualizar_bim</code>, <code>exportar_bim</code> con paquete OpenBIM simultáneo <code>IFC4</code>/<code>IFC2x3</code> +
+            <code>glTF 2.0</code> + memoria <code>PDF</code>)</td>
+          <td><code>bimcenter.dll</code>, <code>bimifc.dll</code>, <code>bsifcpsets.dll</code>, <code>ed3dlib.dll</code> /
+            <code>test_diaphragms_checks_bim_phase20.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>

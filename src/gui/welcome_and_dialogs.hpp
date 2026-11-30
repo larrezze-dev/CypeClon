@@ -2710,6 +2710,384 @@ private:
     std::string ultimo_mensaje_;
 };
 
+// ============================================================================
+// FASE 20 (A-055, A-056, A-057 / P-21.1, P-21.2, P-21.3 / T-040, T-041, T-042):
+//   - A-055: Diálogo Modal Interactivo de Gestión de Diafragmas Rígidos de Planta y
+//            Ligaduras de Desplazamiento entre Nudos (`opc_diafragmas`,
+//            `mod_ed_diafragma_nudo`, `gen_diafrags`, `Nudo_Ligaduras`, `calcesf.dll`)
+//   - A-056: Diálogo Modal Interactivo de Comprobación Normativa ELU/ELS/Fuego por Barra,
+//            Selección de Perfil en Serie y Listado Justificado Artículo por Artículo
+//            (`Calculo_comprueba_elementos`, `Calculo_comprobaciones_ELU`,
+//             `compsec.dll`, `gestcomp.dll`, `perfil2.dll`)
+//   - A-057: Diálogo Modal Interactivo de Vinculación, Actualización y Compartición con
+//            BIMserver.center (`vincular_bim`, `desvincular_BIM`, `actualizar_bim`,
+//            `exportar_bim`, `bimcenter.dll`, `bimifc.dll`)
+// ============================================================================
+
+/**
+ * @brief Resultado del cálculo del Centro de Masas y Centro de Rigidez de un
+ * `DiafragmaRigidoPlanta` (`calcesf.dll`: `esport3d_diafragma_crea`, `cyopensees.dll`: `cyosdiafrigid_crea` — Fase 20 / A-055).
+ */
+struct CentroMasasRigidezDiafragma {
+    std::uint32_t diafragma_id{0};
+    std::string nombre_diafragma;
+    double cota_z_m{0.0};
+    std::size_t num_nudos{0};
+    core::Vec3d centro_masas_m{0.0, 0.0, 0.0};
+    core::Vec3d centro_rigidez_m{0.0, 0.0, 0.0};
+    double excentricidad_ex_m{0.0};
+    double excentricidad_ey_m{0.0};
+    double masa_total_planta_t{0.0};
+    double rigidez_lateral_kx_kn_m{0.0};
+    double rigidez_lateral_ky_kn_m{0.0};
+    std::string resumen;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Diafragmas Rígidos de Planta y
+ * Ligaduras de Desplazamiento entre Nudos (`opc_diafragmas`, `mod_ed_diafragma_nudo`,
+ * `gen_diafrags`, `Nudo_Ligaduras`, `calcesf.dll` /
+ * `ActiveModalDialog::DiafragmasYLigaduras` — Fase 20 / A-055).
+ */
+class DialogoDiafragmasYLigaduras {
+public:
+    static constexpr int kWidthPx  = 860;
+    static constexpr int kHeightPx = 560;
+
+    void load_from_obra(
+        const model::Obra& obra,
+        std::vector<std::uint32_t> target_nudo_ids = {},
+        std::size_t initial_tab = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    const std::vector<std::uint32_t>& target_nudo_ids() const noexcept { return target_nudo_ids_; }
+    void set_target_nudo_ids(std::vector<std::uint32_t> ids) { target_nudo_ids_ = std::move(ids); }
+
+    // --- Pestaña 0: Diafragmas rígidos de planta (`DiafragmaRigidoPlanta`) ---
+    const std::string& nombre_diafragma() const noexcept { return nombre_diafragma_; }
+    void set_nombre_diafragma(std::string n) { nombre_diafragma_ = std::move(n); }
+    double cota_z_diafragma_m() const noexcept { return cota_z_diafragma_m_; }
+    void set_cota_z_diafragma_m(double z_m) noexcept { cota_z_diafragma_m_ = z_m; }
+    double tolerancia_z_m() const noexcept { return tolerancia_z_m_; }
+    void set_tolerancia_z_m(double tol_m) noexcept { tolerancia_z_m_ = std::clamp(tol_m, 1e-4, 2.0); }
+    bool diafragma_activo() const noexcept { return diafragma_activo_; }
+    void set_diafragma_activo(bool act) noexcept { diafragma_activo_ = act; }
+
+    std::size_t selected_diafragma_index() const noexcept { return selected_diafragma_idx_; }
+    void set_selected_diafragma_index(const model::Obra& obra, std::size_t idx) noexcept;
+
+    std::size_t generar_automaticamente_por_niveles(model::Obra& obra, double tol_z_m = 0.05);
+    std::uint32_t crear_diafragma_a_cota_z(
+        model::Obra& obra,
+        std::string_view nombre,
+        double cota_z_m,
+        const std::vector<std::uint32_t>& nudo_ids = {});
+    bool editar_diafragma_por_id(
+        model::Obra& obra,
+        std::uint32_t diafragma_id,
+        std::string_view nuevo_nombre,
+        double nueva_cota_z_m,
+        bool activo = true);
+    bool eliminar_diafragma_por_id(model::Obra& obra, std::uint32_t diafragma_id);
+    bool eliminar_diafragma_seleccionado(model::Obra& obra);
+    std::size_t anadir_nudos_a_diafragma(
+        model::Obra& obra,
+        std::uint32_t diafragma_id,
+        const std::vector<std::uint32_t>& nudo_ids);
+    std::size_t desvincular_nudos_de_diafragma(
+        model::Obra& obra,
+        std::uint32_t diafragma_id,
+        const std::vector<std::uint32_t>& nudo_ids);
+    CentroMasasRigidezDiafragma consultar_centro_masas_y_rigidez(
+        const model::Obra& obra,
+        std::uint32_t diafragma_id = 0);
+    const CentroMasasRigidezDiafragma& ultimo_centro_masas_rigidez() const noexcept {
+        return ultimo_centro_;
+    }
+
+    // --- Pestaña 1: Ligaduras de desplazamiento (`LigaduraDesplazamientoNudos`) ---
+    const std::string& nombre_ligadura() const noexcept { return nombre_ligadura_; }
+    void set_nombre_ligadura(std::string n) { nombre_ligadura_ = std::move(n); }
+    bool ligar_dx() const noexcept { return ligar_dx_; }
+    void set_ligar_dx(bool v) noexcept { ligar_dx_ = v; }
+    bool ligar_dy() const noexcept { return ligar_dy_; }
+    void set_ligar_dy(bool v) noexcept { ligar_dy_ = v; }
+    bool ligar_dz() const noexcept { return ligar_dz_; }
+    void set_ligar_dz(bool v) noexcept { ligar_dz_ = v; }
+    void set_componentes_ligadura(bool dx, bool dy, bool dz) noexcept {
+        ligar_dx_ = dx;
+        ligar_dy_ = dy;
+        ligar_dz_ = dz;
+    }
+
+    std::size_t selected_ligadura_index() const noexcept { return selected_ligadura_idx_; }
+    void set_selected_ligadura_index(const model::Obra& obra, std::size_t idx) noexcept;
+
+    std::uint32_t crear_ligadura_desplazamiento(
+        model::Obra& obra,
+        const std::vector<std::uint32_t>& nudo_ids = {});
+    bool editar_ligadura_por_id(
+        model::Obra& obra,
+        std::uint32_t ligadura_id,
+        std::string_view nuevo_nombre,
+        const std::vector<std::uint32_t>& nuevos_nudo_ids,
+        bool dx,
+        bool dy,
+        bool dz);
+    bool borrar_ligadura_por_id(model::Obra& obra, std::uint32_t ligadura_id);
+    bool borrar_ligadura_seleccionada(model::Obra& obra);
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+    std::vector<std::uint32_t> target_nudo_ids_;
+
+    // Pestaña 0: Diafragmas rígidos
+    std::string nombre_diafragma_{"Diafragma Planta +6.00 m"};
+    double cota_z_diafragma_m_{6.0};
+    double tolerancia_z_m_{0.05};
+    bool diafragma_activo_{true};
+    std::size_t selected_diafragma_idx_{0};
+    CentroMasasRigidezDiafragma ultimo_centro_{};
+
+    // Pestaña 1: Ligaduras de desplazamiento
+    std::string nombre_ligadura_{"Ligadura 1"};
+    bool ligar_dx_{true};
+    bool ligar_dy_{true};
+    bool ligar_dz_{false};
+    std::size_t selected_ligadura_idx_{0};
+
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Comprobación Normativa ELU/ELS/Fuego por Barra,
+ * Selección de Perfil en Serie y Listado Justificado Artículo por Artículo
+ * (`Calculo_comprueba_elementos`, `Calculo_comprobaciones_ELU`, `compsec.dll`,
+ * `gestcomp.dll`, `perfil2.dll` / `ActiveModalDialog::ComprobacionBarraDetallada` — Fase 20 / A-056).
+ */
+class DialogoComprobacionBarraDetallada {
+public:
+    static constexpr int kWidthPx  = 940;
+    static constexpr int kHeightPx = 630;
+
+    enum class CriterioOrdenTablaSerie : std::uint8_t {
+        PorPeso = 0,
+        PorAprovechamiento = 1
+    };
+
+    void load_for_barra(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::uint32_t barra_id = 0);
+
+    std::uint32_t barra_activa_id() const noexcept { return barra_activa_id_; }
+    std::size_t barra_activa_index() const noexcept { return barra_activa_idx_; }
+
+    bool seleccionar_barra_por_id(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::uint32_t barra_id);
+    bool seleccionar_barra_por_indice(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::size_t index);
+    bool barra_anterior(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results);
+    bool barra_siguiente(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results);
+
+    // (1) Tabla interactiva con todos los perfiles de su serie ordenados por peso o aprovechamiento
+    const std::vector<codes::EvaluacionPerfilEnSerie>& tabla_perfiles_serie() const noexcept {
+        return tabla_serie_;
+    }
+    CriterioOrdenTablaSerie criterio_orden_serie() const noexcept { return orden_serie_; }
+    void ordenar_tabla_serie(CriterioOrdenTablaSerie criterio);
+    std::size_t selected_perfil_serie_index() const noexcept { return selected_serie_idx_; }
+    void set_selected_perfil_serie_index(std::size_t idx) noexcept;
+    std::string perfil_candidato_seleccionado() const;
+
+    // (2) Desglose de todas las comprobaciones normativas artículo por artículo
+    const codes::ResultadoComprobacionBarra& comprobacion_actual() const noexcept {
+        return comprobacion_actual_;
+    }
+    const std::vector<codes::ArticuloComprobacionNormativa>& articulos_comprobacion() const noexcept {
+        return comprobacion_actual_.articulos;
+    }
+    const codes::ArticuloComprobacionNormativa* find_articulo(std::string_view codigo_id) const noexcept;
+    std::size_t selected_articulo_index() const noexcept { return selected_articulo_idx_; }
+    void set_selected_articulo_index(std::size_t idx) noexcept;
+
+    // (3) Visor del listado justificado extenso con fórmulas y valores numéricos sustituidos
+    bool mostrar_listado_extendido() const noexcept { return mostrar_listado_extendido_; }
+    void set_mostrar_listado_extendido(bool extendido);
+    const std::string& listado_justificado_texto() const noexcept { return listado_justificado_; }
+
+    // (4) Asignación directa de cualquier perfil de la serie a la barra o a su agrupación
+    bool aplicar_a_agrupacion() const noexcept { return aplicar_a_agrupacion_; }
+    void set_aplicar_a_agrupacion(bool aplicar) noexcept { aplicar_a_agrupacion_ = aplicar; }
+
+    bool asignar_perfil_a_barra_o_agrupacion(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::string_view perfil_referencia = "",
+        bool forzar_aplicar_a_agrupacion = false);
+
+    bool asignar_perfil_optimo_serie(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results);
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    void evaluate_active_bar(model::Obra& obra, const solver::SolverSummary& solver_results);
+    void sort_series_table();
+
+    std::uint32_t barra_activa_id_{0};
+    std::size_t barra_activa_idx_{0};
+    CriterioOrdenTablaSerie orden_serie_{CriterioOrdenTablaSerie::PorPeso};
+    std::vector<codes::EvaluacionPerfilEnSerie> tabla_serie_;
+    std::size_t selected_serie_idx_{0};
+    std::string perfil_optimo_serie_;
+
+    codes::ResultadoComprobacionBarra comprobacion_actual_{};
+    std::size_t selected_articulo_idx_{0};
+    bool mostrar_listado_extendido_{true};
+    bool aplicar_a_agrupacion_{true};
+    std::string listado_justificado_;
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Aportación individual dentro de un proyecto OpenBIM de `BIMserver.center`
+ * (`bimcenter.dll`: `biceapirest_*`, `bicecontrol_*` — Fase 20 / A-057).
+ */
+struct AportacionBimServer {
+    std::string id_aportacion;
+    std::string nombre_aplicacion;
+    std::string disciplina;
+    std::string fichero_ifc;
+    std::string fichero_gltf;
+    std::string version_revision;
+    std::string fecha_actualizacion;
+    bool vinculada{true};
+    bool tiene_cambios_pendientes{false};
+};
+
+/**
+ * @briefResultado de la exportación/compartición simultánea del paquete OpenBIM
+ * (`IFC4`/`IFC2x3` + `glTF 2.0` + memoria `PDF`) en el directorio del proyecto (`exportar_bim` — Fase 20 / A-057).
+ */
+struct PaqueteExportacionOpenBim {
+    bool exito{false};
+    std::filesystem::path directorio_proyecto;
+    std::filesystem::path ruta_ifc;
+    std::filesystem::path ruta_gltf;
+    std::filesystem::path ruta_memoria_pdf;
+    std::string payload_ifc;
+    std::string payload_gltf;
+    std::string payload_memoria_pdf;
+    std::size_t bytes_totales_escritos{0};
+    std::string resumen;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Vinculación, Actualización y Compartición con
+ * BIMserver.center (`vincular_bim`, `desvincular_BIM`, `actualizar_bim`, `exportar_bim`,
+ * `bimcenter.dll`, `bimifc.dll` / `ActiveModalDialog::BimServerCenter` — Fase 20 / A-057).
+ */
+class DialogoBimServerCenter {
+public:
+    static constexpr int kWidthPx  = 880;
+    static constexpr int kHeightPx = 580;
+
+    DialogoBimServerCenter();
+
+    void load_from_obra(
+        const model::Obra& obra,
+        std::string_view comando_inicial = "exportar_bim");
+
+    // 1. Selección / Creación de proyecto en BIMserver.center
+    const std::string& usuario_cuenta() const noexcept { return usuario_cuenta_; }
+    void set_usuario_cuenta(std::string u) { usuario_cuenta_ = std::move(u); }
+
+    const std::string& proyecto_activo_id() const noexcept { return proyecto_id_; }
+    const std::string& nombre_proyecto_bim() const noexcept { return nombre_proyecto_bim_; }
+    void set_nombre_proyecto_bim(std::string n) { nombre_proyecto_bim_ = std::move(n); }
+
+    const std::vector<std::string>& proyectos_disponibles() const noexcept { return proyectos_disponibles_; }
+    bool seleccionar_proyecto_existente(std::size_t index);
+    bool seleccionar_proyecto_por_nombre(std::string_view nombre);
+    std::string crear_nuevo_proyecto_bim(std::string_view nombre, std::string_view descripcion = "");
+
+    // 2. Vinculación / Desvinculación de modelo arquitectónico iniciador IFC (`vincular_bim` / `desvincular_BIM`)
+    bool vinculado_a_proyecto_bim() const noexcept { return vinculado_; }
+    const std::string& ruta_ifc_iniciador() const noexcept { return ruta_ifc_iniciador_; }
+    void set_ruta_ifc_iniciador(std::string ruta) { ruta_ifc_iniciador_ = std::move(ruta); }
+
+    bool vincular_modelo_iniciador_ifc(
+        model::Obra& obra,
+        std::string_view ruta_o_contenido_ifc = "",
+        bool importar_geometria_si_procede = false);
+    bool desvincular_proyecto_bim();
+
+    // 3. Consulta y sincronización de cambios de aportaciones (`actualizar_bim`)
+    const std::vector<AportacionBimServer>& aportaciones_proyecto() const noexcept { return aportaciones_; }
+    std::size_t consultar_y_sincronizar_aportaciones(model::Obra& obra);
+
+    // 4. Exportación / Compartición simultánea del paquete OpenBIM (`exportar_bim`: IFC4/IFC2x3 + glTF 2.0 + PDF)
+    io::VersionEsquemaIfc version_esquema_ifc() const noexcept { return version_ifc_; }
+    void set_version_esquema_ifc(io::VersionEsquemaIfc v) noexcept { version_ifc_ = v; }
+    bool incluir_modelo_3d_gltf() const noexcept { return incluir_gltf_; }
+    void set_incluir_modelo_3d_gltf(bool inc) noexcept { incluir_gltf_ = inc; }
+    bool incluir_memoria_calculo_pdf() const noexcept { return incluir_memoria_pdf_; }
+    void set_incluir_memoria_calculo_pdf(bool inc) noexcept { incluir_memoria_pdf_ = inc; }
+
+    const std::filesystem::path& directorio_exportacion() const noexcept { return directorio_exportacion_; }
+    void set_directorio_exportacion(std::filesystem::path dir) { directorio_exportacion_ = std::move(dir); }
+
+    const std::string& nombre_aportacion() const noexcept { return nombre_aportacion_; }
+    void set_nombre_aportacion(std::string n) { nombre_aportacion_ = std::move(n); }
+
+    PaqueteExportacionOpenBim exportar_y_compartir_paquete_openbim(
+        const model::Obra& obra,
+        const solver::SolverSummary* solver_summary = nullptr,
+        const codes::ResumenComprobacionObra* design_summary = nullptr,
+        const std::vector<connections::PlacaAnclaje3d>* baseplates = nullptr,
+        const std::vector<connections::UnionEstructural3d>* connections = nullptr,
+        const foundation::ModeloCompletoCimentacion* foundation_model = nullptr,
+        bool escribir_en_disco = true);
+
+    const PaqueteExportacionOpenBim& ultimo_paquete_exportado() const noexcept {
+        return ultimo_paquete_;
+    }
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::string usuario_cuenta_{"ingenieria@bimserver.center"};
+    std::string proyecto_id_{"BIM-2027-001"};
+    std::string nombre_proyecto_bim_{"Nave Industrial OpenBIM 2027"};
+    std::string descripcion_proyecto_bim_{"Proyecto estructural sincronizado con CYPE 3D (CypeClon C++20)"};
+    std::vector<std::string> proyectos_disponibles_;
+
+    bool vinculado_{true};
+    std::string ruta_ifc_iniciador_{"Arquitectura_Iniciador.ifc"};
+    std::vector<AportacionBimServer> aportaciones_;
+
+    io::VersionEsquemaIfc version_ifc_{io::VersionEsquemaIfc::IFC4_ADD2_TC1};
+    bool incluir_gltf_{true};
+    bool incluir_memoria_pdf_{true};
+    std::string nombre_aportacion_{"Estructura_CYPE3D"};
+    std::filesystem::path directorio_exportacion_{"bimserver_export"};
+    PaqueteExportacionOpenBim ultimo_paquete_{};
+    std::string ultimo_mensaje_;
+};
+
 } // namespace cypeclon::gui
 
 
