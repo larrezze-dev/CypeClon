@@ -27,6 +27,7 @@ void run_phase17_selection_shells_anim_tests();
 void run_labels_levels_drawings_phase18_tests();
 void run_mdi_groups_reports_phase19_tests();
 void run_diaphragms_checks_bim_phase20_tests();
+void run_loadcases_dxf_modal_buckling_phase21_tests();
 
 namespace {
 
@@ -153,6 +154,9 @@ int main() {
     run_diaphragms_checks_bim_phase20_tests();
     std::cout << "[PASS] Fase 20 (A-055 a A-057) Dialogos Modales de Diafragmas Rigidos de Planta y Ligaduras de Nudos (CM/CR), Comprobacion ELU/ELS/Fuego por Barra + Seleccion en Serie + Listado Articulo por Articulo (compsec/perfil2) y Sincronizacion/Exportacion OpenBIM con BIMserver.center (IFC4 + glTF 2.0 + PDF)" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 20 SUPERADAS CON EXITO ===" << std::endl;
+    run_loadcases_dxf_modal_buckling_phase21_tests();
+    std::cout << "[PASS] Fase 21 (A-058 a A-060) Dialogos Modales de Gestion de Hipotesis Adicionales/Simultaneidad y Combinaciones ELU/ELS (ghipocal/sestlim/combs), Plantillas DXF/DWG 2D/3D de Referencia y Escalas/Filtro de Cargas (dxflib/cyplanobj) y Analisis Sismico Dinamico Modal Espectral + Estabilidad Global/Pandeo Lineal (sismocal/cyopensees)" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 21 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

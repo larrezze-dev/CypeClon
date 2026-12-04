@@ -3088,6 +3088,391 @@ private:
     std::string ultimo_mensaje_;
 };
 
+// ============================================================================
+// FASE 21 (A-058, A-059, A-060 / P-22.1, P-22.2, P-22.3 / T-043, T-044, T-045):
+//   - A-058: Diálogo Modal Interactivo de Gestión de Hipótesis de Carga Adicionales,
+//            Simultaneidad/Compatibilidad y Tablas de Combinaciones ELU/ELS
+//            (`ghipocal.dll`, `sestlim.dll`, `combs.dll`, `Carga_hipotesis_vista`)
+//   - A-059: Diálogo Modal Interactivo de Gestión de Plantillas DXF/DWG 2D/3D de Referencia
+//            (`Planos_PlantillasDXF`, `dxflib.dll`, `cyplanobj.dll`) y Escalas/Filtro de
+//            Visualización de Cargas (`Carga_escalas`, `Carga_hipotesis_vista`, `Carga_visible`)
+//   - A-060: Diálogo Modal Interactivo de Análisis de Estabilidad Global (Modos de Pandeo Lineal
+//            lambda_cr) y Análisis Sísmico Dinámico Modal Espectral
+//            (`Calculo_CalcModal`, `Calculo_CalcPan`, `Calculo_sismo_dinamico`,
+//             `sismocal.dll`, `cyopensees.dll`)
+// ============================================================================
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Hipótesis de Carga Adicionales,
+ * Simultaneidad/Compatibilidad y Tablas de Combinaciones ELU/ELS
+ * (`ghipocal.dll`, `sestlim.dll`, `combs.dll`, `Carga_hipotesis_vista` /
+ * `ActiveModalDialog::HipotesisYCombinaciones` — Fase 21 / A-058).
+ */
+class DialogoHipotesisYCombinaciones {
+public:
+    static constexpr int kWidthPx  = 920;
+    static constexpr int kHeightPx = 610;
+
+    void load_from_obra(const model::Obra& obra, std::size_t initial_tab = 0);
+    bool apply_to_obra(model::Obra& obra);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    // --- Pestaña 0: Hipótesis de carga y simultaneidad (`HipotesisCarga`) ---
+    const std::vector<codes::HipotesisCargaSpec>& hipotesis() const noexcept { return hipotesis_; }
+    std::size_t selected_hipotesis_index() const noexcept { return selected_hip_idx_; }
+    void set_selected_hipotesis_index(std::size_t idx) noexcept;
+
+    const std::string& borrador_codigo() const noexcept { return draft_codigo_; }
+    void set_borrador_codigo(std::string c) { draft_codigo_ = std::move(c); }
+    const std::string& borrador_descripcion() const noexcept { return draft_descripcion_; }
+    void set_borrador_descripcion(std::string d) { draft_descripcion_ = std::move(d); }
+
+    codes::NaturalezaHipotesis borrador_naturaleza() const noexcept { return draft_naturaleza_; }
+    void set_borrador_naturaleza(codes::NaturalezaHipotesis nat) noexcept;
+
+    codes::DisposicionHipotesis borrador_disposicion() const noexcept { return draft_disposicion_; }
+    void set_borrador_disposicion(codes::DisposicionHipotesis disp) noexcept { draft_disposicion_ = disp; }
+
+    codes::CodigoCategoriaUso borrador_categoria_uso() const noexcept { return draft_categoria_uso_; }
+    void set_borrador_categoria_uso(codes::CodigoCategoriaUso cat) noexcept { draft_categoria_uso_ = cat; }
+
+    std::uint32_t borrador_grupo_incompatibilidad() const noexcept { return draft_grupo_incomp_; }
+    void set_borrador_grupo_incompatibilidad(std::uint32_t g) noexcept { draft_grupo_incomp_ = g; }
+
+    std::uint32_t crear_hipotesis_adicional(
+        model::Obra& obra,
+        std::string_view codigo = "",
+        std::string_view descripcion = "",
+        codes::NaturalezaHipotesis naturaleza = codes::NaturalezaHipotesis::SobrecargaUso,
+        codes::DisposicionHipotesis disposicion = codes::DisposicionHipotesis::Compatible,
+        codes::CodigoCategoriaUso categoria_uso = codes::CodigoCategoriaUso::B_Administrativo,
+        std::uint32_t grupo_incompatibilidad = 0);
+
+    bool editar_hipotesis_por_id(
+        model::Obra& obra,
+        std::uint32_t hipotesis_id,
+        std::string_view nuevo_codigo,
+        std::string_view nueva_descripcion,
+        codes::NaturalezaHipotesis naturaleza,
+        codes::DisposicionHipotesis disposicion,
+        codes::CodigoCategoriaUso categoria_uso = codes::CodigoCategoriaUso::G1_CubiertaConservacion,
+        std::uint32_t grupo_incompatibilidad = 0);
+
+    bool editar_hipotesis_seleccionada(model::Obra& obra);
+    bool eliminar_hipotesis_por_id(model::Obra& obra, std::uint32_t hipotesis_id);
+    bool eliminar_hipotesis_seleccionada(model::Obra& obra);
+
+    // --- Pestaña 1: Generador y visor de combinaciones normativas (`CombinacionEstadosLimite`) ---
+    codes::ParametrosGeneracionCombinaciones& parametros_combinaciones_mut() noexcept { return params_comb_; }
+    const codes::ParametrosGeneracionCombinaciones& parametros_combinaciones() const noexcept { return params_comb_; }
+
+    void set_coeficientes_parciales_elu(
+        double gamma_g_desf,
+        double gamma_g_fav,
+        double gamma_q_desf,
+        double gamma_q_fav = 0.0) noexcept;
+
+    std::size_t regenerar_combinaciones();
+    const std::vector<codes::CombinacionGenerada>& todas_las_combinaciones() const noexcept {
+        return combinaciones_;
+    }
+
+    bool filtro_situacion_activo() const noexcept { return filtro_situacion_activo_; }
+    codes::SituacionProyecto situacion_filtro() const noexcept { return situacion_filtro_; }
+    void set_filtro_situacion(bool activar, codes::SituacionProyecto sit = codes::SituacionProyecto::ELU_PersistenteTransitoria) noexcept;
+
+    std::vector<codes::CombinacionGenerada> combinaciones_filtradas() const;
+    std::vector<codes::CombinacionGenerada> consultar_combinaciones_por_situacion(codes::SituacionProyecto sit) const;
+
+    std::size_t selected_combinacion_index() const noexcept { return selected_comb_idx_; }
+    void set_selected_combinacion_index(std::size_t idx) noexcept;
+
+    static std::string_view nombre_naturaleza(codes::NaturalezaHipotesis nat) noexcept;
+    static std::string_view nombre_disposicion(codes::DisposicionHipotesis disp) noexcept;
+    static std::string_view nombre_situacion_proyecto(codes::SituacionProyecto sit) noexcept;
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    void sync_specs_from_obra(const model::Obra& obra);
+
+    std::size_t active_tab_idx_{0};
+    std::vector<codes::HipotesisCargaSpec> hipotesis_;
+    std::size_t selected_hip_idx_{0};
+
+    std::string draft_codigo_{"Q2"};
+    std::string draft_descripcion_{"Sobrecarga de uso adicional"};
+    codes::NaturalezaHipotesis draft_naturaleza_{codes::NaturalezaHipotesis::SobrecargaUso};
+    codes::DisposicionHipotesis draft_disposicion_{codes::DisposicionHipotesis::Compatible};
+    codes::CodigoCategoriaUso draft_categoria_uso_{codes::CodigoCategoriaUso::B_Administrativo};
+    std::uint32_t draft_grupo_incomp_{0};
+
+    codes::ParametrosGeneracionCombinaciones params_comb_{};
+    std::vector<codes::CombinacionGenerada> combinaciones_;
+    bool filtro_situacion_activo_{false};
+    codes::SituacionProyecto situacion_filtro_{codes::SituacionProyecto::ELU_PersistenteTransitoria};
+    std::size_t selected_comb_idx_{0};
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Entrada individual de plantilla DXF/DWG 2D/3D de referencia gestionada en el lienzo 3D
+ * (`Planos_PlantillasDXF`, `dxflib.dll`: `dxfdatos_*`, `cplbufdb_*`, `cyplanobj.dll` — Fase 21 / A-059).
+ */
+struct EntradaPlantillaDxf3d {
+    std::uint32_t id{1};
+    std::string nombre{"Plantilla Planta General"};
+    std::string ruta_fichero{"Planta_Arquitectura_Referencia.dxf"};
+    bool visible{true};
+    bool captura_snap_activa{true};
+    double cota_z_elevacion_m{0.0};
+    double desplazamiento_dx_m{0.0};
+    double desplazamiento_dy_m{0.0};
+    double factor_escala{1.0};
+    double rotacion_planta_deg{0.0};
+    std::vector<cad::DxfLayer> capas;
+    std::vector<cad::DxfPointEntity> puntos;
+    std::vector<cad::DxfLineEntity> lineas;
+};
+
+/**
+ * @brief Filtro por tipo de carga para la visualización en la vista 3D
+ * (`Carga_escalas`, `Carga_hipotesis_vista`, `Carga_visible` — Fase 21 / A-059).
+ */
+struct FiltroTipoCargaVista3d {
+    bool mostrar_cargas_puntuales_nudos{true};
+    bool mostrar_cargas_lineales_barras{true};
+    bool mostrar_cargas_superficiales_panyos{true};
+    bool mostrar_cargas_laminas{true};
+    bool mostrar_cargas_termicas{true};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Gestión de Plantillas DXF/DWG 2D/3D de Referencia
+ * (`Planos_PlantillasDXF`, `dxflib.dll`, `cyplanobj.dll`) y Escalas/Filtro de Visualización de Cargas
+ * (`Carga_escalas`, `Carga_hipotesis_vista`, `Carga_visible` /
+ * `ActiveModalDialog::PlantillasDxfYEscalasCargas` — Fase 21 / A-059).
+ */
+class DialogoPlantillasDxfYEscalasCargas {
+public:
+    static constexpr int kWidthPx  = 900;
+    static constexpr int kHeightPx = 590;
+
+    void load_from_obra_and_cad(
+        const model::Obra& obra,
+        const cad::DxfTemplate& dxf_template,
+        const cad::SnapConfig& snap_config,
+        std::size_t initial_tab = 0);
+
+    bool apply_to_obra_and_cad(
+        model::Obra& obra,
+        cad::DxfTemplate& out_dxf_template,
+        cad::SnapConfig& out_snap_config);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    // --- Pestaña 0: Plantillas DXF/DWG de referencia en el lienzo 3D (`DxfTemplateManager`) ---
+    const std::vector<EntradaPlantillaDxf3d>& plantillas() const noexcept { return plantillas_; }
+    std::size_t selected_plantilla_index() const noexcept { return selected_plantilla_idx_; }
+    void set_selected_plantilla_index(std::size_t idx) noexcept;
+
+    std::uint32_t importar_plantilla_dxf(
+        std::string_view nombre,
+        std::string_view ruta_o_contenido_dxf = "",
+        double cota_z_m = 0.0,
+        double dx_m = 0.0,
+        double dy_m = 0.0,
+        double escala = 1.0,
+        double rotacion_deg = 0.0);
+
+    bool eliminar_plantilla_por_id(std::uint32_t plantilla_id);
+    bool eliminar_plantilla_seleccionada();
+
+    bool set_transformacion_plantilla(
+        std::uint32_t plantilla_id,
+        double cota_z_m,
+        double dx_m,
+        double dy_m,
+        double escala,
+        double rotacion_deg) noexcept;
+
+    bool set_visibilidad_plantilla(std::uint32_t plantilla_id, bool visible) noexcept;
+    bool set_visibilidad_capa_dxf(
+        std::uint32_t plantilla_id,
+        std::string_view nombre_capa,
+        bool visible) noexcept;
+    bool toggle_visibilidad_capa_plantilla_seleccionada(std::size_t layer_idx) noexcept;
+
+    bool captura_snap_plantilla_dxf() const noexcept { return snap_plantilla_dxf_; }
+    void set_captura_snap_plantilla_dxf(
+        bool activar,
+        cad::DxfTemplate* live_dxf_template = nullptr,
+        cad::SnapConfig* live_snap_config = nullptr) noexcept;
+
+    void reconstruir_dxf_template_compuesto(cad::DxfTemplate& out_dxf_template) const;
+
+    // --- Pestaña 1: Escalas y visibilidad de cargas en vista 3D (`ConfigVisualizacionCargas`) ---
+    model::ConfiguracionVisualizacionCargas& config_visualizacion_cargas_mut() noexcept { return config_vis_; }
+    const model::ConfiguracionVisualizacionCargas& config_visualizacion_cargas() const noexcept { return config_vis_; }
+
+    FiltroTipoCargaVista3d& filtro_tipos_carga_mut() noexcept { return filtro_tipos_; }
+    const FiltroTipoCargaVista3d& filtro_tipos_carga() const noexcept { return filtro_tipos_; }
+
+    std::uint32_t hipotesis_activa_vista_id() const noexcept { return config_vis_.hipotesis_activa_vista_id; }
+    bool seleccionar_hipotesis_vista_por_id(model::Obra& obra, std::uint32_t hipotesis_id) noexcept;
+    bool seleccionar_hipotesis_vista_por_codigo(model::Obra& obra, std::string_view codigo) noexcept;
+    std::uint32_t ciclar_siguiente_hipotesis_vista(model::Obra& obra) noexcept;
+
+    void set_cargas_visibles_en_vista(model::Obra& obra, bool visibles) noexcept;
+    void set_mostrar_valores_numericos(model::Obra& obra, bool mostrar) noexcept;
+    void set_escalas_visuales_cargas(
+        model::Obra& obra,
+        double esc_puntuales,
+        double esc_lineales,
+        double esc_superficiales,
+        double esc_termicas) noexcept;
+
+    std::size_t contar_cargas_visibles_en_hipotesis_activa(const model::Obra& obra) const noexcept;
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+    std::vector<EntradaPlantillaDxf3d> plantillas_;
+    std::size_t selected_plantilla_idx_{0};
+    std::uint32_t next_plantilla_id_{1};
+    bool snap_plantilla_dxf_{true};
+
+    model::ConfiguracionVisualizacionCargas config_vis_{};
+    FiltroTipoCargaVista3d filtro_tipos_{};
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Clasificación normativa de traslacionalidad y efectos de 2.º orden según el factor crítico
+ * de pandeo global $\lambda_{cr}$ (Eurocódigo 3 EN 1993-1-1 Art. 5.2.1 / CTE DB SE-A Art. 5.3.1 — Fase 21 / A-060).
+ */
+struct ClasificacionEstabilidadSegundoOrden {
+    double lambda_cr_minimo{0.0};
+    bool requiere_analisis_segundo_orden{false}; ///< true si lambda_cr < 10.0
+    bool inestabilidad_critica{false};           ///< true si lambda_cr < 3.0 (exige análisis no lineal exacto / rigidizar)
+    double factor_amplificacion_sway_k_amp{1.0}; ///< 1 / (1 - 1 / lambda_cr) para 3 <= lambda_cr < 10
+    std::string clasificacion_normativa;         ///< "Intraslacional (1.er Orden suficiente)" / "Traslacional (Requiere 2.º Orden)"
+    std::string recomendacion_ingenieria;
+};
+
+/**
+ * @brief Diálogo modal interactivo de Análisis de Estabilidad Global (Modos de Pandeo Lineal
+ * $\lambda_{cr}$) y Análisis Sísmico Dinámico Modal Espectral
+ * (`Calculo_CalcModal`, `Calculo_CalcPan`, `Calculo_sismo_dinamico`, `sismocal.dll`, `cyopensees.dll` /
+ * `ActiveModalDialog::AnalisisModalYPandeoGlobal` — Fase 21 / A-060).
+ */
+class DialogoAnalisisModalYPandeoGlobal {
+public:
+    static constexpr int kWidthPx  = 940;
+    static constexpr int kHeightPx = 620;
+
+    void load_and_calculate(
+        const model::Obra& obra,
+        solver::SolverSummary& solver_results,
+        std::size_t initial_tab = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    // --- Pestaña 0: Sismo dinámico modal espectral (`ResultadoAnalisisModal`) ---
+    std::uint32_t num_modos_vibracion() const noexcept { return num_modos_vibracion_; }
+    void set_num_modos_vibracion(std::uint32_t n) noexcept { num_modos_vibracion_ = std::clamp(n, 1u, 24u); }
+
+    solver::MetodoCombinacionModal metodo_combinacion_modal() const noexcept { return metodo_combinacion_; }
+    void set_metodo_combinacion_modal(solver::MetodoCombinacionModal m) noexcept { metodo_combinacion_ = m; }
+
+    double amortiguamiento_xi() const noexcept { return amortiguamiento_xi_; }
+    void set_amortiguamiento_xi(double xi) noexcept { amortiguamiento_xi_ = std::clamp(xi, 0.005, 0.30); }
+
+    codes::ConfiguracionSismo& config_espectro_sismico_mut() noexcept { return config_sismo_; }
+    const codes::ConfiguracionSismo& config_espectro_sismico() const noexcept { return config_sismo_; }
+    const std::vector<codes::PuntoEspectroSismico>& curva_espectro_sd() const noexcept { return curva_espectro_; }
+
+    const solver::ModalSpectralAnalysisResult& ejecutar_analisis_modal_espectral(
+        const model::Obra& obra,
+        solver::SolverSummary& solver_results);
+
+    const solver::ModalSpectralAnalysisResult& resultado_modal() const noexcept { return resultado_modal_; }
+    const std::vector<double>& masa_acumulada_x_por_modo() const noexcept { return masa_acum_x_pct_; }
+    const std::vector<double>& masa_acumulada_y_por_modo() const noexcept { return masa_acum_y_pct_; }
+    const std::vector<double>& masa_acumulada_z_por_modo() const noexcept { return masa_acum_z_pct_; }
+
+    std::size_t selected_modo_vibracion_index() const noexcept { return selected_modo_vib_idx_; }
+    void set_selected_modo_vibracion_index(std::size_t idx) noexcept;
+
+    // --- Pestaña 1: Estabilidad global y pandeo lineal (`ResultadoPandeoGlobal`) ---
+    std::uint32_t num_modos_pandeo() const noexcept { return num_modos_pandeo_; }
+    void set_num_modos_pandeo(std::uint32_t n) noexcept { num_modos_pandeo_ = std::clamp(n, 1u, 12u); }
+
+    std::uint32_t hipotesis_pandeo_id() const noexcept { return hipotesis_pandeo_id_; }
+    void set_hipotesis_pandeo_id(std::uint32_t hid) noexcept { hipotesis_pandeo_id_ = std::max(1u, hid); }
+
+    const solver::GlobalBucklingAnalysisResult& ejecutar_analisis_pandeo_global(
+        const model::Obra& obra,
+        solver::SolverSummary& solver_results);
+
+    const solver::GlobalBucklingAnalysisResult& resultado_pandeo() const noexcept { return resultado_pandeo_; }
+    const ClasificacionEstabilidadSegundoOrden& clasificacion_estabilidad() const noexcept {
+        return clasificacion_estabilidad_;
+    }
+
+    std::size_t selected_modo_pandeo_index() const noexcept { return selected_modo_pan_idx_; }
+    void set_selected_modo_pandeo_index(std::size_t idx) noexcept;
+
+    // --- Activación directa en el visor 3D de la deformada del modo seleccionado ---
+    cad::EscenaDeformada3d activar_deformada_modo_vibracion_en_visor_3d(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        cad::EscenaDeformada3d& out_scene,
+        std::uint32_t modo_1based = 0);
+
+    cad::EscenaDeformada3d activar_deformada_modo_pandeo_en_visor_3d(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        cad::EscenaDeformada3d& out_scene,
+        std::uint32_t modo_1based = 0);
+
+    static ClasificacionEstabilidadSegundoOrden clasificar_segun_lambda_cr(double lambda_cr) noexcept;
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    void rebuild_accumulated_masses();
+
+    std::size_t active_tab_idx_{0};
+
+    // Pestaña 0: Modal espectral
+    std::uint32_t num_modos_vibracion_{6};
+    solver::MetodoCombinacionModal metodo_combinacion_{solver::MetodoCombinacionModal::CQC};
+    double amortiguamiento_xi_{0.05};
+    codes::ConfiguracionSismo config_sismo_{};
+    std::vector<codes::PuntoEspectroSismico> curva_espectro_;
+    solver::ModalSpectralAnalysisResult resultado_modal_{};
+    std::vector<double> masa_acum_x_pct_;
+    std::vector<double> masa_acum_y_pct_;
+    std::vector<double> masa_acum_z_pct_;
+    std::size_t selected_modo_vib_idx_{0};
+
+    // Pestaña 1: Pandeo global
+    std::uint32_t num_modos_pandeo_{4};
+    std::uint32_t hipotesis_pandeo_id_{1};
+    solver::GlobalBucklingAnalysisResult resultado_pandeo_{};
+    ClasificacionEstabilidadSegundoOrden clasificacion_estabilidad_{};
+    std::size_t selected_modo_pan_idx_{0};
+
+    std::string ultimo_mensaje_;
+};
+
 } // namespace cypeclon::gui
+
 
 

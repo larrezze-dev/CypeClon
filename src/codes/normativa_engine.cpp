@@ -592,7 +592,38 @@ std::vector<CombinacionGenerada> NormativaEngine::generar_combinaciones(
         }
     }
 
-    // 3. E.L.U. Incendio (`sestlimge_*_accidentales_incendio`)
+    // 3. E.L.U. Accidentales (`ELU_Accidental`: sum(G) + A_d + psi_1,1 * Q_1 + sum(psi_2,i * Q_i))
+    for (const auto& acc : accidentales) {
+        if (acc.naturaleza != NaturalezaHipotesis::Accidental) continue;
+        if (variables.empty()) {
+            std::vector<TerminoCombinacion> terms;
+            for (const auto& g : permanentes) {
+                terms.push_back({g.id, g.codigo, 1.00});
+            }
+            terms.push_back({acc.id, acc.codigo, 1.00});
+            agregar_combinacion(SituacionProyecto::ELU_Accidental, std::move(terms));
+        } else {
+            for (std::size_t i = 0; i < variables.size(); ++i) {
+                std::vector<TerminoCombinacion> terms;
+                for (const auto& g : permanentes) {
+                    terms.push_back({g.id, g.codigo, 1.00});
+                }
+                terms.push_back({acc.id, acc.codigo, 1.00});
+                if (variables[i].psi_1 > 1e-6) {
+                    terms.push_back({variables[i].id, variables[i].codigo, variables[i].psi_1});
+                }
+                for (std::size_t j = 0; j < variables.size(); ++j) {
+                    if (i == j) continue;
+                    if (variables[j].psi_2 > 1e-6 && son_hipotesis_compatibles_entre_si(variables[i], variables[j])) {
+                        terms.push_back({variables[j].id, variables[j].codigo, variables[j].psi_2});
+                    }
+                }
+                agregar_combinacion(SituacionProyecto::ELU_Accidental, std::move(terms));
+            }
+        }
+    }
+
+    // 3b. E.L.U. Incendio (`sestlimge_*_accidentales_incendio`)
     if (params.incluir_combinaciones_incendio) {
         for (std::size_t i = 0; i < variables.size(); ++i) {
             std::vector<TerminoCombinacion> terms;

@@ -71,7 +71,10 @@ enum class ActiveModalDialog : std::uint8_t {
   ConfiguradorListadosObra = 40, ///< Fase 19 (A-054): `Archivo_Listados` / `Ayuda_MemoriaCalculo` (`listados.dll`, `plalist.dll`)
   DiafragmasYLigaduras = 41,   ///< Fase 20 (A-055): `opc_diafragmas` / `mod_ed_diafragma_nudo` / `gen_diafrags` / `Nudo_Ligaduras` (`calcesf.dll`)
   ComprobacionBarraDetallada = 42, ///< Fase 20 (A-056): `Calculo_comprueba_elementos` / `Calculo_comprobaciones_ELU` (`compsec.dll`, `gestcomp.dll`, `perfil2.dll`)
-  BimServerCenter = 43         ///< Fase 20 (A-057): `vincular_bim` / `desvincular_BIM` / `actualizar_bim` / `exportar_bim` (`bimcenter.dll`, `bimifc.dll`)
+  BimServerCenter = 43,        ///< Fase 20 (A-057): `vincular_bim` / `desvincular_BIM` / `actualizar_bim` / `exportar_bim` (`bimcenter.dll`, `bimifc.dll`)
+  HipotesisYCombinaciones = 44,///< Fase 21 (A-058): `ghipocal.dll`, `sestlim.dll`, `combs.dll`, `Carga_hipotesis_vista`
+  PlantillasDxfYEscalasCargas = 45, ///< Fase 21 (A-059): `Planos_PlantillasDXF`, `dxflib.dll`, `cyplanobj.dll`, `Carga_escalas`, `Carga_visible`
+  AnalisisModalYPandeoGlobal = 46   ///< Fase 21 (A-060): `Calculo_CalcModal`, `Calculo_CalcPan`, `Calculo_sismo_dinamico`, `sismocal.dll`, `cyopensees.dll`
 };
 
 /**
@@ -461,6 +464,23 @@ public:
   bool confirm_comprobacion_barra_detallada_dialog();
   bool open_bim_server_center_dialog(std::string_view comando_inicial = "exportar_bim");
   bool confirm_bim_server_center_dialog(bool escribir_en_disco = true);
+
+  // Fase 21 (A-058, A-059, A-060): Diálogos Modales de Hipótesis Adicionales y Combinaciones, Plantillas DXF/DWG y Escalas de Cargas, y Análisis Modal/Pandeo Global
+  DialogoHipotesisYCombinaciones &dlg_hipotesis_y_combinaciones() noexcept { return dlg_hipotesis_y_combinaciones_; }
+  const DialogoHipotesisYCombinaciones &dlg_hipotesis_y_combinaciones() const noexcept { return dlg_hipotesis_y_combinaciones_; }
+
+  DialogoPlantillasDxfYEscalasCargas &dlg_plantillas_dxf_y_escalas_cargas() noexcept { return dlg_plantillas_dxf_y_escalas_cargas_; }
+  const DialogoPlantillasDxfYEscalasCargas &dlg_plantillas_dxf_y_escalas_cargas() const noexcept { return dlg_plantillas_dxf_y_escalas_cargas_; }
+
+  DialogoAnalisisModalYPandeoGlobal &dlg_analisis_modal_y_pandeo_global() noexcept { return dlg_analisis_modal_y_pandeo_global_; }
+  const DialogoAnalisisModalYPandeoGlobal &dlg_analisis_modal_y_pandeo_global() const noexcept { return dlg_analisis_modal_y_pandeo_global_; }
+
+  bool open_hipotesis_y_combinaciones_dialog(std::size_t initial_tab = 0);
+  bool confirm_hipotesis_y_combinaciones_dialog();
+  bool open_plantillas_dxf_y_escalas_cargas_dialog(std::size_t initial_tab = 0);
+  bool confirm_plantillas_dxf_y_escalas_cargas_dialog();
+  bool open_analisis_modal_y_pandeo_global_dialog(std::size_t initial_tab = 0);
+  bool confirm_analisis_modal_y_pandeo_global_dialog();
 
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
@@ -865,6 +885,11 @@ private:
   DialogoDiafragmasYLigaduras dlg_diafragmas_y_ligaduras_{};
   DialogoComprobacionBarraDetallada dlg_comprobacion_barra_detallada_{};
   DialogoBimServerCenter dlg_bim_server_center_{};
+
+  // Fase 21 (A-058, A-059, A-060): Diálogos Modales de Hipótesis/Combinaciones, Plantillas DXF/Escalas de Cargas y Análisis Modal/Pandeo Global
+  DialogoHipotesisYCombinaciones dlg_hipotesis_y_combinaciones_{};
+  DialogoPlantillasDxfYEscalasCargas dlg_plantillas_dxf_y_escalas_cargas_{};
+  DialogoAnalisisModalYPandeoGlobal dlg_analisis_modal_y_pandeo_global_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

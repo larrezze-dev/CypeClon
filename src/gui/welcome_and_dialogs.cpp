@@ -7013,6 +7013,1063 @@ PaqueteExportacionOpenBim DialogoBimServerCenter::exportar_y_compartir_paquete_o
     return pkg;
 }
 
+// ============================================================================
+// FASE 21 (A-058, A-059, A-060 / P-22.1, P-22.2, P-22.3 / T-043, T-044, T-045):
+//   - A-058: DialogoHipotesisYCombinaciones
+//   - A-059: DialogoPlantillasDxfYEscalasCargas
+//   - A-060: DialogoAnalisisModalYPandeoGlobal
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. A-058: DialogoHipotesisYCombinaciones (`ghipocal.dll`, `sestlim.dll`,
+//    `combs.dll`, `combs3.dll`, `catuso.dll`)
+// ----------------------------------------------------------------------------
+
+void DialogoHipotesisYCombinaciones::sync_specs_from_obra(const model::Obra& obra) {
+    hipotesis_.clear();
+    for (const auto& h : obra.estructura().hipotesis) {
+        codes::HipotesisCargaSpec spec{};
+        spec.id = h.id;
+        spec.codigo = h.codigo;
+        spec.descripcion = h.descripcion;
+        spec.naturaleza = static_cast<codes::NaturalezaHipotesis>(std::min<std::uint8_t>(h.naturaleza, 9));
+        spec.disposicion = static_cast<codes::DisposicionHipotesis>(std::min<std::uint8_t>(h.disposicion, 2));
+        spec.categoria_uso = static_cast<codes::CodigoCategoriaUso>(std::min<std::uint8_t>(h.categoria_uso, 7));
+        spec.grupo_incompatibilidad = h.grupo_incompatibilidad;
+        spec.es_automatica = h.es_automatica;
+        spec.actua = h.actua;
+
+        const auto& cat_spec = codes::NormativaEngine::obtener_categoria_uso(spec.categoria_uso);
+        switch (spec.naturaleza) {
+            case codes::NaturalezaHipotesis::PesoPropio:
+            case codes::NaturalezaHipotesis::CargasMuertas:
+            case codes::NaturalezaHipotesis::EmpujesTerreno:
+                spec.psi_0 = 1.0;
+                spec.psi_1 = 1.0;
+                spec.psi_2 = 1.0;
+                break;
+            case codes::NaturalezaHipotesis::SobrecargaUso:
+                spec.psi_0 = cat_spec.psi_0;
+                spec.psi_1 = cat_spec.psi_1;
+                spec.psi_2 = cat_spec.psi_2;
+                break;
+            case codes::NaturalezaHipotesis::Viento:
+            case codes::NaturalezaHipotesis::Temperatura:
+                spec.psi_0 = 0.60;
+                spec.psi_1 = 0.50;
+                spec.psi_2 = 0.00;
+                break;
+            case codes::NaturalezaHipotesis::Nieve:
+                spec.psi_0 = params_comb_.altitud_nieve_mayor_1000m ? 0.70 : 0.50;
+                spec.psi_1 = params_comb_.altitud_nieve_mayor_1000m ? 0.50 : 0.20;
+                spec.psi_2 = params_comb_.altitud_nieve_mayor_1000m ? 0.20 : 0.00;
+                break;
+            case codes::NaturalezaHipotesis::Sismo:
+            case codes::NaturalezaHipotesis::Accidental:
+            case codes::NaturalezaHipotesis::Fuego:
+                spec.psi_0 = 1.0;
+                spec.psi_1 = 1.0;
+                spec.psi_2 = 0.0;
+                break;
+        }
+        hipotesis_.push_back(std::move(spec));
+    }
+
+    if (hipotesis_.empty()) {
+        hipotesis_ = codes::NormativaEngine::crear_hipotesis_por_defecto(true, obra.datos_generales().con_sismo_dinamico, true);
+    }
+    if (selected_hip_idx_ >= hipotesis_.size()) {
+        selected_hip_idx_ = 0;
+    }
+}
+
+void DialogoHipotesisYCombinaciones::load_from_obra(
+    const model::Obra& obra,
+    std::size_t initial_tab) {
+    active_tab_idx_ = initial_tab % 2;
+    const auto& dg = obra.datos_generales();
+    params_comb_.gamma_g_desfavorable = 1.35;
+    params_comb_.gamma_g_favorable = 1.00;
+    params_comb_.gamma_q_desfavorable = 1.50;
+    params_comb_.gamma_q_favorable = 0.00;
+    params_comb_.altitud_nieve_mayor_1000m =
+        (dg.estados_limite.categoria_uso_nieve.find(">") != std::string::npos);
+    params_comb_.incluir_combinaciones_sismicas = dg.con_sismo_dinamico;
+    params_comb_.incluir_combinaciones_incendio = dg.resistencia_al_fuego_activa;
+    params_comb_.incluir_els_desplazamientos = dg.estados_limite.comprobar_desplazamientos;
+    params_comb_.incluir_tensiones_terreno = dg.estados_limite.comprobar_tensiones_terreno;
+
+    for (const auto& h : obra.estructura().hipotesis) {
+        if (h.naturaleza == static_cast<std::uint8_t>(codes::NaturalezaHipotesis::Sismo)) {
+            params_comb_.incluir_combinaciones_sismicas = true;
+        }
+        if (h.naturaleza == static_cast<std::uint8_t>(codes::NaturalezaHipotesis::Fuego) ||
+            h.naturaleza == static_cast<std::uint8_t>(codes::NaturalezaHipotesis::Accidental)) {
+            params_comb_.incluir_combinaciones_incendio = true;
+        }
+    }
+
+    sync_specs_from_obra(obra);
+    if (!hipotesis_.empty()) {
+        set_selected_hipotesis_index(0);
+    }
+    regenerar_combinaciones();
+}
+
+bool DialogoHipotesisYCombinaciones::apply_to_obra(model::Obra& obra) {
+    auto& est = obra.estructura_mut();
+    est.hipotesis.clear();
+    std::uint32_t max_id = 0;
+    for (const auto& s : hipotesis_) {
+        model::HipotesisCargaObra h{};
+        h.id = s.id;
+        h.codigo = s.codigo;
+        h.descripcion = s.descripcion;
+        h.naturaleza = static_cast<std::uint8_t>(s.naturaleza);
+        h.disposicion = static_cast<std::uint8_t>(s.disposicion);
+        h.categoria_uso = static_cast<std::uint8_t>(s.categoria_uso);
+        h.grupo_incompatibilidad = s.grupo_incompatibilidad;
+        h.es_automatica = s.es_automatica;
+        h.actua = s.actua;
+        max_id = std::max(max_id, h.id);
+        est.hipotesis.push_back(std::move(h));
+    }
+    est.next_hipotesis_id = max_id + 1;
+    regenerar_combinaciones();
+    ultimo_mensaje_ = "Guardadas " + std::to_string(est.hipotesis.size()) + " hipótesis y generadas " +
+                      std::to_string(combinaciones_.size()) + " combinaciones normativas ELU/ELS.";
+    return true;
+}
+
+void DialogoHipotesisYCombinaciones::set_selected_hipotesis_index(std::size_t idx) noexcept {
+    if (hipotesis_.empty()) {
+        selected_hip_idx_ = 0;
+        return;
+    }
+    selected_hip_idx_ = idx % hipotesis_.size();
+    const auto& h = hipotesis_[selected_hip_idx_];
+    draft_codigo_ = h.codigo;
+    draft_descripcion_ = h.descripcion;
+    draft_naturaleza_ = h.naturaleza;
+    draft_disposicion_ = h.disposicion;
+    draft_categoria_uso_ = h.categoria_uso;
+    draft_grupo_incomp_ = h.grupo_incompatibilidad;
+}
+
+void DialogoHipotesisYCombinaciones::set_borrador_naturaleza(codes::NaturalezaHipotesis nat) noexcept {
+    draft_naturaleza_ = nat;
+    switch (nat) {
+        case codes::NaturalezaHipotesis::PesoPropio:
+            draft_codigo_ = "PP";
+            draft_descripcion_ = "Peso propio";
+            draft_disposicion_ = codes::DisposicionHipotesis::Simultanea;
+            break;
+        case codes::NaturalezaHipotesis::CargasMuertas:
+            draft_codigo_ = "CM_Adic";
+            draft_descripcion_ = "Cargas muertas adicionales";
+            draft_disposicion_ = codes::DisposicionHipotesis::Simultanea;
+            break;
+        case codes::NaturalezaHipotesis::SobrecargaUso:
+            draft_codigo_ = "Q_Uso";
+            draft_descripcion_ = "Sobrecarga de uso";
+            draft_disposicion_ = codes::DisposicionHipotesis::Compatible;
+            break;
+        case codes::NaturalezaHipotesis::Viento:
+            draft_codigo_ = "V_Adic";
+            draft_descripcion_ = "Acción de viento adicional";
+            draft_disposicion_ = codes::DisposicionHipotesis::Incompatible;
+            draft_grupo_incomp_ = 1;
+            break;
+        case codes::NaturalezaHipotesis::Sismo:
+            draft_codigo_ = "S_Din";
+            draft_descripcion_ = "Acción sísmica";
+            draft_disposicion_ = codes::DisposicionHipotesis::Incompatible;
+            draft_grupo_incomp_ = 2;
+            break;
+        case codes::NaturalezaHipotesis::Nieve:
+            draft_codigo_ = "N_Nieve";
+            draft_descripcion_ = "Sobrecarga de nieve";
+            draft_disposicion_ = codes::DisposicionHipotesis::Compatible;
+            break;
+        case codes::NaturalezaHipotesis::Temperatura:
+            draft_codigo_ = "T_Term";
+            draft_descripcion_ = "Variación uniforme/gradiente de temperatura";
+            draft_disposicion_ = codes::DisposicionHipotesis::Compatible;
+            break;
+        case codes::NaturalezaHipotesis::EmpujesTerreno:
+            draft_codigo_ = "G_Terr";
+            draft_descripcion_ = "Empujes del terreno";
+            draft_disposicion_ = codes::DisposicionHipotesis::Simultanea;
+            break;
+        case codes::NaturalezaHipotesis::Accidental:
+            draft_codigo_ = "A_Impacto";
+            draft_descripcion_ = "Acción accidental";
+            draft_disposicion_ = codes::DisposicionHipotesis::Incompatible;
+            draft_grupo_incomp_ = 3;
+            break;
+        case codes::NaturalezaHipotesis::Fuego:
+            draft_codigo_ = "A_Fuego";
+            draft_descripcion_ = "Situación accidental de incendio";
+            draft_disposicion_ = codes::DisposicionHipotesis::Incompatible;
+            draft_grupo_incomp_ = 4;
+            break;
+    }
+}
+
+std::uint32_t DialogoHipotesisYCombinaciones::crear_hipotesis_adicional(
+    model::Obra& obra,
+    std::string_view codigo,
+    std::string_view descripcion,
+    codes::NaturalezaHipotesis naturaleza,
+    codes::DisposicionHipotesis disposicion,
+    codes::CodigoCategoriaUso categoria_uso,
+    std::uint32_t grupo_incompatibilidad) {
+    const std::string cod = codigo.empty() ? draft_codigo_ : std::string(codigo);
+    const std::string desc = descripcion.empty() ? draft_descripcion_ : std::string(descripcion);
+    std::uint32_t grp = grupo_incompatibilidad;
+    if (disposicion == codes::DisposicionHipotesis::Incompatible && grp == 0) {
+        grp = (naturaleza == codes::NaturalezaHipotesis::Viento) ? 1u
+            : (naturaleza == codes::NaturalezaHipotesis::Sismo)  ? 2u : 3u;
+    }
+
+    if (naturaleza == codes::NaturalezaHipotesis::Sismo) {
+        params_comb_.incluir_combinaciones_sismicas = true;
+    }
+    if (naturaleza == codes::NaturalezaHipotesis::Fuego) {
+        params_comb_.incluir_combinaciones_incendio = true;
+    }
+
+    const std::uint32_t new_id = obra.add_hipotesis_carga(
+        cod,
+        desc,
+        static_cast<std::uint8_t>(naturaleza),
+        static_cast<std::uint8_t>(disposicion),
+        static_cast<std::uint8_t>(categoria_uso),
+        grp,
+        false);
+
+    sync_specs_from_obra(obra);
+    selected_hip_idx_ = hipotesis_.empty() ? 0 : (hipotesis_.size() - 1);
+    set_selected_hipotesis_index(selected_hip_idx_);
+    regenerar_combinaciones();
+
+    ultimo_mensaje_ = "Hipótesis adicional #" + std::to_string(new_id) + " ['" + cod + "' — " +
+                      std::string(nombre_naturaleza(naturaleza)) + ", " +
+                      std::string(nombre_disposicion(disposicion)) + "] creada. Total combinaciones: " +
+                      std::to_string(combinaciones_.size()) + ".";
+    return new_id;
+}
+
+bool DialogoHipotesisYCombinaciones::editar_hipotesis_por_id(
+    model::Obra& obra,
+    std::uint32_t hipotesis_id,
+    std::string_view nuevo_codigo,
+    std::string_view nueva_descripcion,
+    codes::NaturalezaHipotesis naturaleza,
+    codes::DisposicionHipotesis disposicion,
+    codes::CodigoCategoriaUso categoria_uso,
+    std::uint32_t grupo_incompatibilidad) {
+    for (auto& h : obra.estructura_mut().hipotesis) {
+        if (h.id == hipotesis_id) {
+            if (!nuevo_codigo.empty()) h.codigo = std::string(nuevo_codigo);
+            if (!nueva_descripcion.empty()) h.descripcion = std::string(nueva_descripcion);
+            h.naturaleza = static_cast<std::uint8_t>(naturaleza);
+            h.disposicion = static_cast<std::uint8_t>(disposicion);
+            h.categoria_uso = static_cast<std::uint8_t>(categoria_uso);
+            h.grupo_incompatibilidad = grupo_incompatibilidad;
+            if (naturaleza == codes::NaturalezaHipotesis::Sismo) {
+                params_comb_.incluir_combinaciones_sismicas = true;
+            }
+            if (naturaleza == codes::NaturalezaHipotesis::Fuego) {
+                params_comb_.incluir_combinaciones_incendio = true;
+            }
+            sync_specs_from_obra(obra);
+            regenerar_combinaciones();
+            ultimo_mensaje_ = "Hipótesis #" + std::to_string(hipotesis_id) + " ('" + h.codigo + "') actualizada.";
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoHipotesisYCombinaciones::editar_hipotesis_seleccionada(model::Obra& obra) {
+    if (selected_hip_idx_ >= hipotesis_.size()) {
+        return false;
+    }
+    const std::uint32_t hid = hipotesis_[selected_hip_idx_].id;
+    return editar_hipotesis_por_id(
+        obra,
+        hid,
+        draft_codigo_,
+        draft_descripcion_,
+        draft_naturaleza_,
+        draft_disposicion_,
+        draft_categoria_uso_,
+        draft_grupo_incomp_);
+}
+
+bool DialogoHipotesisYCombinaciones::eliminar_hipotesis_por_id(
+    model::Obra& obra,
+    std::uint32_t hipotesis_id) {
+    auto& hips = obra.estructura_mut().hipotesis;
+    if (hips.size() <= 1) {
+        ultimo_mensaje_ = "No se puede eliminar la única hipótesis de la obra.";
+        return false;
+    }
+    const auto it = std::find_if(hips.begin(), hips.end(), [hipotesis_id](const model::HipotesisCargaObra& h) {
+        return h.id == hipotesis_id;
+    });
+    if (it == hips.end() || it->naturaleza == 0) {
+        ultimo_mensaje_ = "La hipótesis de Peso Propio (PP) no puede eliminarse.";
+        return false;
+    }
+    const std::string cod = it->codigo;
+    hips.erase(it);
+    sync_specs_from_obra(obra);
+    if (selected_hip_idx_ >= hipotesis_.size() && !hipotesis_.empty()) {
+        selected_hip_idx_ = hipotesis_.size() - 1;
+    }
+    set_selected_hipotesis_index(selected_hip_idx_);
+    regenerar_combinaciones();
+    ultimo_mensaje_ = "Hipótesis #" + std::to_string(hipotesis_id) + " ('" + cod + "') eliminada.";
+    return true;
+}
+
+bool DialogoHipotesisYCombinaciones::eliminar_hipotesis_seleccionada(model::Obra& obra) {
+    if (selected_hip_idx_ >= hipotesis_.size()) {
+        return false;
+    }
+    return eliminar_hipotesis_por_id(obra, hipotesis_[selected_hip_idx_].id);
+}
+
+void DialogoHipotesisYCombinaciones::set_coeficientes_parciales_elu(
+    double gamma_g_desf,
+    double gamma_g_fav,
+    double gamma_q_desf,
+    double gamma_q_fav) noexcept {
+    params_comb_.gamma_g_desfavorable = std::clamp(gamma_g_desf, 0.50, 3.00);
+    params_comb_.gamma_g_favorable = std::clamp(gamma_g_fav, 0.00, 2.00);
+    params_comb_.gamma_q_desfavorable = std::clamp(gamma_q_desf, 0.50, 3.00);
+    params_comb_.gamma_q_favorable = std::clamp(gamma_q_fav, 0.00, 1.50);
+}
+
+std::size_t DialogoHipotesisYCombinaciones::regenerar_combinaciones() {
+    for (const auto& h : hipotesis_) {
+        if (h.naturaleza == codes::NaturalezaHipotesis::Sismo) {
+            params_comb_.incluir_combinaciones_sismicas = true;
+        }
+        if (h.naturaleza == codes::NaturalezaHipotesis::Fuego) {
+            params_comb_.incluir_combinaciones_incendio = true;
+        }
+    }
+    combinaciones_ = codes::NormativaEngine::generar_combinaciones(hipotesis_, params_comb_);
+    if (selected_comb_idx_ >= combinaciones_.size()) {
+        selected_comb_idx_ = 0;
+    }
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Generadas " << combinaciones_.size() << " combinaciones normativas ("
+        << "γ_G=" << params_comb_.gamma_g_desfavorable << "/" << params_comb_.gamma_g_favorable
+        << ", γ_Q=" << params_comb_.gamma_q_desfavorable << ").";
+    ultimo_mensaje_ = oss.str();
+    return combinaciones_.size();
+}
+
+void DialogoHipotesisYCombinaciones::set_filtro_situacion(
+    bool activar,
+    codes::SituacionProyecto sit) noexcept {
+    filtro_situacion_activo_ = activar;
+    situacion_filtro_ = sit;
+    selected_comb_idx_ = 0;
+}
+
+std::vector<codes::CombinacionGenerada> DialogoHipotesisYCombinaciones::combinaciones_filtradas() const {
+    if (!filtro_situacion_activo_) {
+        return combinaciones_;
+    }
+    return consultar_combinaciones_por_situacion(situacion_filtro_);
+}
+
+std::vector<codes::CombinacionGenerada> DialogoHipotesisYCombinaciones::consultar_combinaciones_por_situacion(
+    codes::SituacionProyecto sit) const {
+    std::vector<codes::CombinacionGenerada> out;
+    for (const auto& c : combinaciones_) {
+        if (c.situacion == sit) {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+void DialogoHipotesisYCombinaciones::set_selected_combinacion_index(std::size_t idx) noexcept {
+    const auto list = combinaciones_filtradas();
+    if (!list.empty()) {
+        selected_comb_idx_ = idx % list.size();
+    } else {
+        selected_comb_idx_ = 0;
+    }
+}
+
+std::string_view DialogoHipotesisYCombinaciones::nombre_naturaleza(codes::NaturalezaHipotesis nat) noexcept {
+    switch (nat) {
+        case codes::NaturalezaHipotesis::PesoPropio:     return "Peso Propio (G1)";
+        case codes::NaturalezaHipotesis::CargasMuertas:  return "Cargas Muertas (G2)";
+        case codes::NaturalezaHipotesis::SobrecargaUso:  return "Sobrecarga de Uso (Q)";
+        case codes::NaturalezaHipotesis::Viento:         return "Viento (Qv)";
+        case codes::NaturalezaHipotesis::Sismo:          return "Sismo (E)";
+        case codes::NaturalezaHipotesis::Nieve:          return "Nieve (Qn)";
+        case codes::NaturalezaHipotesis::Temperatura:    return "Temperatura (Qt)";
+        case codes::NaturalezaHipotesis::EmpujesTerreno: return "Empujes del Terreno (Gt)";
+        case codes::NaturalezaHipotesis::Accidental:     return "Accidental (A)";
+        case codes::NaturalezaHipotesis::Fuego:          return "Incendio / Fuego (Af)";
+    }
+    return "Sobrecarga de Uso (Q)";
+}
+
+std::string_view DialogoHipotesisYCombinaciones::nombre_disposicion(codes::DisposicionHipotesis disp) noexcept {
+    switch (disp) {
+        case codes::DisposicionHipotesis::Simultanea:   return "Simultánea";
+        case codes::DisposicionHipotesis::Compatible:   return "Compatible";
+        case codes::DisposicionHipotesis::Incompatible: return "Incompatible";
+    }
+    return "Compatible";
+}
+
+std::string_view DialogoHipotesisYCombinaciones::nombre_situacion_proyecto(codes::SituacionProyecto sit) noexcept {
+    switch (sit) {
+        case codes::SituacionProyecto::ELU_PersistenteTransitoria:       return "E.L.U. Persistente / Transitoria";
+        case codes::SituacionProyecto::ELU_Accidental:                   return "E.L.U. Accidental";
+        case codes::SituacionProyecto::ELU_Sismica:                      return "E.L.U. Sísmica";
+        case codes::SituacionProyecto::ELU_Incendio:                     return "E.L.U. Incendio (Fuego)";
+        case codes::SituacionProyecto::ELS_Caracteristica:               return "E.L.S. Característica";
+        case codes::SituacionProyecto::ELS_Frecuente:                    return "E.L.S. Frecuente";
+        case codes::SituacionProyecto::ELS_Cuasipermanente:              return "E.L.S. Cuasipermanente";
+        case codes::SituacionProyecto::TensionTerreno_Persistente:       return "Terreno Persistente";
+        case codes::SituacionProyecto::TensionTerreno_AccidentalSismica: return "Terreno Sísmica/Accidental";
+        case codes::SituacionProyecto::AnalisisNoLineal:                 return "Análisis No Lineal";
+    }
+    return "E.L.U. Persistente / Transitoria";
+}
+
+// ----------------------------------------------------------------------------
+// 2. A-059: DialogoPlantillasDxfYEscalasCargas (`Planos_PlantillasDXF`,
+//    `dxflib.dll`, `cyplanobj.dll`, `Carga_escalas`, `Carga_hipotesis_vista`)
+// ----------------------------------------------------------------------------
+
+void DialogoPlantillasDxfYEscalasCargas::load_from_obra_and_cad(
+    const model::Obra& obra,
+    const cad::DxfTemplate& dxf_template,
+    const cad::SnapConfig& snap_config,
+    std::size_t initial_tab) {
+    active_tab_idx_ = initial_tab % 2;
+    config_vis_ = obra.estructura().config_vis_cargas;
+    snap_plantilla_dxf_ = snap_config.snap_plantilla_dxf && dxf_template.active();
+
+    if (plantillas_.empty()) {
+        EntradaPlantillaDxf3d p0{};
+        p0.id = next_plantilla_id_++;
+        p0.nombre = "Plantilla DXF Planta Base +0.00 m";
+        p0.ruta_fichero = "Planta_Cimentacion_Ejes.dxf";
+        p0.visible = true;
+        p0.captura_snap_activa = true;
+        p0.cota_z_elevacion_m = 0.0;
+        p0.desplazamiento_dx_m = 0.0;
+        p0.desplazamiento_dy_m = 0.0;
+        p0.factor_escala = 1.0;
+        p0.rotacion_planta_deg = 0.0;
+        p0.capas = {
+            {"EJES_ARQ", true, 0xEF4444},
+            {"PILARES_DXF", true, 0x0EA5E9},
+            {"COTAS_DXF", true, 0x10B981}
+        };
+        p0.puntos = {
+            {"PILARES_DXF", {0.0, 0.0, 0.0}},
+            {"PILARES_DXF", {16.0, 0.0, 0.0}},
+            {"PILARES_DXF", {0.0, 12.0, 0.0}},
+            {"PILARES_DXF", {16.0, 12.0, 0.0}}
+        };
+        p0.lineas = {
+            {"EJES_ARQ", {0.0, 0.0, 0.0}, {16.0, 0.0, 0.0}},
+            {"EJES_ARQ", {16.0, 0.0, 0.0}, {16.0, 12.0, 0.0}},
+            {"EJES_ARQ", {16.0, 12.0, 0.0}, {0.0, 12.0, 0.0}},
+            {"EJES_ARQ", {0.0, 12.0, 0.0}, {0.0, 0.0, 0.0}}
+        };
+        plantillas_.push_back(std::move(p0));
+    }
+
+    if (selected_plantilla_idx_ >= plantillas_.size()) {
+        selected_plantilla_idx_ = 0;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Plantillas DXF/DWG cargadas: " << plantillas_.size()
+        << " | Hipótesis activa en vista: ID " << config_vis_.hipotesis_activa_vista_id
+        << " (" << contar_cargas_visibles_en_hipotesis_activa(obra) << " cargas visibles).";
+    ultimo_mensaje_ = oss.str();
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::apply_to_obra_and_cad(
+    model::Obra& obra,
+    cad::DxfTemplate& out_dxf_template,
+    cad::SnapConfig& out_snap_config) {
+    obra.estructura_mut().config_vis_cargas = config_vis_;
+    out_snap_config.snap_plantilla_dxf = snap_plantilla_dxf_;
+    reconstruir_dxf_template_compuesto(out_dxf_template);
+    out_dxf_template.set_active(snap_plantilla_dxf_);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Plantillas DXF (" << plantillas_.size() << ", líneas=" << out_dxf_template.lines().size()
+        << ", snap=" << (snap_plantilla_dxf_ ? "ON" : "OFF") << ") y escalas de cargas (P="
+        << config_vis_.escala_cargas_puntuales << ", L=" << config_vis_.escala_cargas_lineales
+        << ", S=" << config_vis_.escala_cargas_superficiales << ", T=" << config_vis_.escala_cargas_termicas
+        << ") aplicadas.";
+    ultimo_mensaje_ = oss.str();
+    return true;
+}
+
+void DialogoPlantillasDxfYEscalasCargas::set_selected_plantilla_index(std::size_t idx) noexcept {
+    if (!plantillas_.empty()) {
+        selected_plantilla_idx_ = idx % plantillas_.size();
+    } else {
+        selected_plantilla_idx_ = 0;
+    }
+}
+
+std::uint32_t DialogoPlantillasDxfYEscalasCargas::importar_plantilla_dxf(
+    std::string_view nombre,
+    std::string_view ruta_o_contenido_dxf,
+    double cota_z_m,
+    double dx_m,
+    double dy_m,
+    double escala,
+    double rotacion_deg) {
+    EntradaPlantillaDxf3d nueva{};
+    nueva.id = next_plantilla_id_++;
+    nueva.nombre = nombre.empty() ? ("Plantilla DXF #" + std::to_string(nueva.id)) : std::string(nombre);
+    nueva.ruta_fichero = ruta_o_contenido_dxf.empty()
+                             ? ("Plantilla_" + std::to_string(nueva.id) + ".dxf")
+                             : std::string(ruta_o_contenido_dxf.substr(0, std::min<std::size_t>(120, ruta_o_contenido_dxf.size())));
+    nueva.visible = true;
+    nueva.captura_snap_activa = true;
+    nueva.cota_z_elevacion_m = cota_z_m;
+    nueva.desplazamiento_dx_m = dx_m;
+    nueva.desplazamiento_dy_m = dy_m;
+    nueva.factor_escala = (std::abs(escala) > 1e-6) ? escala : 1.0;
+    nueva.rotacion_planta_deg = rotacion_deg;
+
+    // Si `ruta_o_contenido_dxf` contiene entidades DXF ASCII (LINE) o apunta a un fichero DXF en disco, parsearlo
+    std::string dxf_payload;
+    if (ruta_o_contenido_dxf.find("LINE") != std::string_view::npos ||
+        ruta_o_contenido_dxf.find("ENTITIES") != std::string_view::npos) {
+        dxf_payload = std::string(ruta_o_contenido_dxf);
+        nueva.ruta_fichero = "Plantilla_Inline_" + std::to_string(nueva.id) + ".dxf";
+    } else if (!ruta_o_contenido_dxf.empty() && std::filesystem::exists(ruta_o_contenido_dxf)) {
+        std::ifstream ifs{std::filesystem::path(ruta_o_contenido_dxf)};
+        if (ifs) {
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            dxf_payload = ss.str();
+        }
+    }
+
+    if (!dxf_payload.empty()) {
+        std::istringstream iss(dxf_payload);
+        std::string line;
+        std::vector<std::string> tokens;
+        while (std::getline(iss, line)) {
+            tokens.push_back(core::StringUtils::trim(line));
+        }
+        auto add_unique_layer = [&](const std::string& lname, std::uint32_t col = 0x38BDF8) {
+            for (const auto& l : nueva.capas) {
+                if (l.name == lname) return;
+            }
+            nueva.capas.push_back({lname, true, col});
+        };
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i] == "LINE") {
+                std::string layer = "0";
+                core::Vec3d p0{0.0, 0.0, 0.0};
+                core::Vec3d p1{0.0, 0.0, 0.0};
+                std::size_t j = i + 1;
+                while (j + 1 < tokens.size() && tokens[j] != "0") {
+                    const std::string& code = tokens[j];
+                    const std::string& val = tokens[j + 1];
+                    try {
+                        if (code == "8") layer = val.empty() ? "0" : val;
+                        else if (code == "10") p0.x = std::stod(val);
+                        else if (code == "20") p0.y = std::stod(val);
+                        else if (code == "30") p0.z = std::stod(val);
+                        else if (code == "11") p1.x = std::stod(val);
+                        else if (code == "21") p1.y = std::stod(val);
+                        else if (code == "31") p1.z = std::stod(val);
+                    } catch (...) {}
+                    j += 2;
+                }
+                add_unique_layer(layer);
+                nueva.lineas.push_back({layer, p0, p1});
+                nueva.puntos.push_back({layer, p0});
+                nueva.puntos.push_back({layer, p1});
+            }
+        }
+    }
+
+    if (nueva.capas.empty()) {
+        nueva.capas = {
+            {"ARQ_MUROS", true, 0x38BDF8},
+            {"ARQ_EJES",  true, 0xF59E0B},
+            {"ARQ_HUECOS",true, 0xA855F7}
+        };
+        nueva.puntos = {
+            {"ARQ_EJES", {0.0, 0.0, 0.0}},
+            {"ARQ_EJES", {8.0, 0.0, 0.0}},
+            {"ARQ_EJES", {16.0, 0.0, 0.0}},
+            {"ARQ_EJES", {8.0, 6.0, 0.0}}
+        };
+        nueva.lineas = {
+            {"ARQ_MUROS", {0.0, 0.0, 0.0}, {16.0, 0.0, 0.0}},
+            {"ARQ_MUROS", {16.0, 0.0, 0.0}, {16.0, 6.0, 0.0}},
+            {"ARQ_MUROS", {16.0, 6.0, 0.0}, {0.0, 6.0, 0.0}},
+            {"ARQ_MUROS", {0.0, 6.0, 0.0}, {0.0, 0.0, 0.0}},
+            {"ARQ_EJES",  {8.0, 0.0, 0.0}, {8.0, 6.0, 0.0}}
+        };
+    }
+
+    plantillas_.push_back(nueva);
+    selected_plantilla_idx_ = plantillas_.size() - 1;
+    ultimo_mensaje_ = "Plantilla DXF #" + std::to_string(nueva.id) + " ('" + nueva.nombre +
+                      "', Z=" + std::to_string(core::round_decimals(cota_z_m, 2)) + " m, " +
+                      std::to_string(nueva.capas.size()) + " capas, " +
+                      std::to_string(nueva.lineas.size()) + " segmentos) importada.";
+    return nueva.id;
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::eliminar_plantilla_por_id(std::uint32_t plantilla_id) {
+    const auto it = std::find_if(plantillas_.begin(), plantillas_.end(), [plantilla_id](const EntradaPlantillaDxf3d& p) {
+        return p.id == plantilla_id;
+    });
+    if (it == plantillas_.end()) {
+        return false;
+    }
+    plantillas_.erase(it);
+    if (selected_plantilla_idx_ >= plantillas_.size() && !plantillas_.empty()) {
+        selected_plantilla_idx_ = plantillas_.size() - 1;
+    }
+    ultimo_mensaje_ = "Plantilla DXF #" + std::to_string(plantilla_id) + " eliminada.";
+    return true;
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::eliminar_plantilla_seleccionada() {
+    if (selected_plantilla_idx_ >= plantillas_.size()) {
+        return false;
+    }
+    return eliminar_plantilla_por_id(plantillas_[selected_plantilla_idx_].id);
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::set_transformacion_plantilla(
+    std::uint32_t plantilla_id,
+    double cota_z_m,
+    double dx_m,
+    double dy_m,
+    double escala,
+    double rotacion_deg) noexcept {
+    for (auto& p : plantillas_) {
+        if (p.id == plantilla_id) {
+            p.cota_z_elevacion_m = cota_z_m;
+            p.desplazamiento_dx_m = dx_m;
+            p.desplazamiento_dy_m = dy_m;
+            p.factor_escala = (std::abs(escala) > 1e-6) ? escala : 1.0;
+            p.rotacion_planta_deg = rotacion_deg;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::set_visibilidad_plantilla(
+    std::uint32_t plantilla_id,
+    bool visible) noexcept {
+    for (auto& p : plantillas_) {
+        if (p.id == plantilla_id) {
+            p.visible = visible;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::set_visibilidad_capa_dxf(
+    std::uint32_t plantilla_id,
+    std::string_view nombre_capa,
+    bool visible) noexcept {
+    for (auto& p : plantillas_) {
+        if (p.id == plantilla_id) {
+            for (auto& c : p.capas) {
+                if (c.name == nombre_capa) {
+                    c.visible = visible;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::toggle_visibilidad_capa_plantilla_seleccionada(
+    std::size_t layer_idx) noexcept {
+    if (selected_plantilla_idx_ >= plantillas_.size()) {
+        return false;
+    }
+    auto& p = plantillas_[selected_plantilla_idx_];
+    if (layer_idx >= p.capas.size()) {
+        return false;
+    }
+    p.capas[layer_idx].visible = !p.capas[layer_idx].visible;
+    return true;
+}
+
+void DialogoPlantillasDxfYEscalasCargas::set_captura_snap_plantilla_dxf(
+    bool activar,
+    cad::DxfTemplate* live_dxf_template,
+    cad::SnapConfig* live_snap_config) noexcept {
+    snap_plantilla_dxf_ = activar;
+    for (auto& p : plantillas_) {
+        p.captura_snap_activa = activar;
+    }
+    if (live_snap_config) {
+        live_snap_config->snap_plantilla_dxf = activar;
+    }
+    if (live_dxf_template) {
+        reconstruir_dxf_template_compuesto(*live_dxf_template);
+        live_dxf_template->set_active(activar);
+    }
+}
+
+void DialogoPlantillasDxfYEscalasCargas::reconstruir_dxf_template_compuesto(
+    cad::DxfTemplate& out_dxf_template) const {
+    out_dxf_template = cad::DxfTemplate{};
+    out_dxf_template.set_active(snap_plantilla_dxf_);
+    out_dxf_template.set_transformation({0.0, 0.0, 0.0}, 1.0, 0.0);
+
+    for (const auto& p : plantillas_) {
+        if (!p.visible) continue;
+        const double rot_rad = p.rotacion_planta_deg * core::kPi / 180.0;
+        const double c = std::cos(rot_rad);
+        const double s = std::sin(rot_rad);
+        const double sc = p.factor_escala;
+
+        auto xform = [&](const core::Vec3d& pt) -> core::Vec3d {
+            const double xs = pt.x * sc;
+            const double ys = pt.y * sc;
+            const double zs = pt.z * sc;
+            return {
+                p.desplazamiento_dx_m + (xs * c - ys * s),
+                p.desplazamiento_dy_m + (xs * s + ys * c),
+                p.cota_z_elevacion_m + zs
+            };
+        };
+
+        const std::string prefix = "T" + std::to_string(p.id) + "_";
+        for (const auto& lyr : p.capas) {
+            out_dxf_template.add_layer(prefix + lyr.name, lyr.visible, lyr.color_rgb);
+        }
+        for (const auto& pt : p.puntos) {
+            out_dxf_template.add_point(prefix + pt.layer, xform(pt.pos));
+        }
+        for (const auto& ln : p.lineas) {
+            out_dxf_template.add_line(prefix + ln.layer, xform(ln.p0), xform(ln.p1));
+        }
+    }
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::seleccionar_hipotesis_vista_por_id(
+    model::Obra& obra,
+    std::uint32_t hipotesis_id) noexcept {
+    for (const auto& h : obra.estructura().hipotesis) {
+        if (h.id == hipotesis_id) {
+            config_vis_.hipotesis_activa_vista_id = hipotesis_id;
+            obra.estructura_mut().config_vis_cargas.hipotesis_activa_vista_id = hipotesis_id;
+            ultimo_mensaje_ = "Hipótesis activa en vista 3D: [" + h.codigo + "] " + h.descripcion + ".";
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoPlantillasDxfYEscalasCargas::seleccionar_hipotesis_vista_por_codigo(
+    model::Obra& obra,
+    std::string_view codigo) noexcept {
+    for (const auto& h : obra.estructura().hipotesis) {
+        if (h.codigo == codigo) {
+            return seleccionar_hipotesis_vista_por_id(obra, h.id);
+        }
+    }
+    return false;
+}
+
+std::uint32_t DialogoPlantillasDxfYEscalasCargas::ciclar_siguiente_hipotesis_vista(
+    model::Obra& obra) noexcept {
+    const auto& hips = obra.estructura().hipotesis;
+    if (hips.empty()) {
+        return config_vis_.hipotesis_activa_vista_id;
+    }
+    std::size_t idx = 0;
+    for (std::size_t i = 0; i < hips.size(); ++i) {
+        if (hips[i].id == config_vis_.hipotesis_activa_vista_id) {
+            idx = (i + 1) % hips.size();
+            break;
+        }
+    }
+    seleccionar_hipotesis_vista_por_id(obra, hips[idx].id);
+    return config_vis_.hipotesis_activa_vista_id;
+}
+
+void DialogoPlantillasDxfYEscalasCargas::set_cargas_visibles_en_vista(
+    model::Obra& obra,
+    bool visibles) noexcept {
+    config_vis_.mostrar_cargas_visibles = visibles;
+    obra.estructura_mut().config_vis_cargas.mostrar_cargas_visibles = visibles;
+}
+
+void DialogoPlantillasDxfYEscalasCargas::set_mostrar_valores_numericos(
+    model::Obra& obra,
+    bool mostrar) noexcept {
+    config_vis_.mostrar_valores_numericos = mostrar;
+    obra.estructura_mut().config_vis_cargas.mostrar_valores_numericos = mostrar;
+}
+
+void DialogoPlantillasDxfYEscalasCargas::set_escalas_visuales_cargas(
+    model::Obra& obra,
+    double esc_puntuales,
+    double esc_lineales,
+    double esc_superficiales,
+    double esc_termicas) noexcept {
+    config_vis_.escala_cargas_puntuales = std::clamp(esc_puntuales, 0.10, 20.0);
+    config_vis_.escala_cargas_lineales = std::clamp(esc_lineales, 0.10, 20.0);
+    config_vis_.escala_cargas_superficiales = std::clamp(esc_superficiales, 0.10, 20.0);
+    config_vis_.escala_cargas_termicas = std::clamp(esc_termicas, 0.10, 20.0);
+    obra.estructura_mut().config_vis_cargas = config_vis_;
+}
+
+std::size_t DialogoPlantillasDxfYEscalasCargas::contar_cargas_visibles_en_hipotesis_activa(
+    const model::Obra& obra) const noexcept {
+    if (!config_vis_.mostrar_cargas_visibles) {
+        return 0;
+    }
+    const std::uint32_t hid = config_vis_.hipotesis_activa_vista_id;
+    std::size_t count = 0;
+
+    if (filtro_tipos_.mostrar_cargas_puntuales_nudos) {
+        for (const auto& cn : obra.estructura().cargas_nudos) {
+            if (cn.hipotesis_id == hid) ++count;
+        }
+    }
+    for (const auto& cb : obra.estructura().cargas_lineales) {
+        if (cb.hipotesis_id != hid) continue;
+        if (cb.tipo == model::TipoCargaBarra::IncrementoTemperatura) {
+            if (filtro_tipos_.mostrar_cargas_termicas) ++count;
+        } else {
+            if (filtro_tipos_.mostrar_cargas_lineales_barras) ++count;
+        }
+    }
+    if (filtro_tipos_.mostrar_cargas_superficiales_panyos) {
+        for (const auto& cs : obra.estructura().cargas_superficiales) {
+            if (cs.hipotesis_id == hid) ++count;
+        }
+    }
+    for (const auto& cl : obra.estructura().cargas_laminas) {
+        if (cl.hipotesis_id != hid) continue;
+        if (cl.tipo == model::TipoCargaLamina::TermicaLamina) {
+            if (filtro_tipos_.mostrar_cargas_termicas) ++count;
+        } else {
+            if (filtro_tipos_.mostrar_cargas_laminas) ++count;
+        }
+    }
+    return count;
+}
+
+// ----------------------------------------------------------------------------
+// 3. A-060: DialogoAnalisisModalYPandeoGlobal (`Calculo_CalcModal`,
+//    `Calculo_CalcPan`, `Calculo_sismo_dinamico`, `sismocal.dll`, `cyopensees.dll`)
+// ----------------------------------------------------------------------------
+
+void DialogoAnalisisModalYPandeoGlobal::load_and_calculate(
+    const model::Obra& obra,
+    solver::SolverSummary& solver_results,
+    std::size_t initial_tab) {
+    active_tab_idx_ = initial_tab % 2;
+    num_modos_vibracion_ = std::max(1u, obra.datos_generales().modos_vibracion_sismo);
+    config_sismo_.activo = true;
+    config_sismo_.aceleracion_basica_ag_g = std::max(0.04, obra.datos_generales().aceleracion_sismica_basica_g);
+    config_sismo_.factor_comportamiento_qx = std::max(1.0, obra.datos_generales().factor_ductilidad_q);
+    config_sismo_.factor_comportamiento_qy = config_sismo_.factor_comportamiento_qx;
+    config_sismo_.comprobar_cortante_basal = obra.datos_generales().comprobar_cortante_basal;
+
+    ejecutar_analisis_modal_espectral(obra, solver_results);
+    ejecutar_analisis_pandeo_global(obra, solver_results);
+}
+
+void DialogoAnalisisModalYPandeoGlobal::rebuild_accumulated_masses() {
+    masa_acum_x_pct_.clear();
+    masa_acum_y_pct_.clear();
+    masa_acum_z_pct_.clear();
+    double ax = 0.0;
+    double ay = 0.0;
+    double az = 0.0;
+    for (const auto& m : resultado_modal_.modos) {
+        ax = std::min(100.0, ax + m.porcentaje_masa_x);
+        ay = std::min(100.0, ay + m.porcentaje_masa_y);
+        az = std::min(100.0, az + m.porcentaje_masa_z);
+        masa_acum_x_pct_.push_back(ax);
+        masa_acum_y_pct_.push_back(ay);
+        masa_acum_z_pct_.push_back(az);
+    }
+}
+
+const solver::ModalSpectralAnalysisResult& DialogoAnalisisModalYPandeoGlobal::ejecutar_analisis_modal_espectral(
+    const model::Obra& obra,
+    solver::SolverSummary& solver_results) {
+    config_sismo_.metodo_superposicion =
+        (metodo_combinacion_ == solver::MetodoCombinacionModal::CQC)
+            ? codes::MetodoSuperposicionModal::CQC
+            : codes::MetodoSuperposicionModal::SRSS;
+    config_sismo_.amortiguamiento_porcentaje = amortiguamiento_xi_ * 100.0;
+    curva_espectro_ = config_sismo_.generar_curva_espectro(60, 4.0);
+
+    resultado_modal_ = solver::SolverEngine::analyze_modal_spectral(
+        obra, num_modos_vibracion_, metodo_combinacion_, amortiguamiento_xi_);
+    solver_results.analisis_modal = resultado_modal_;
+    rebuild_accumulated_masses();
+
+    if (selected_modo_vib_idx_ >= resultado_modal_.modos.size()) {
+        selected_modo_vib_idx_ = 0;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Análisis Modal Espectral ("
+        << (metodo_combinacion_ == solver::MetodoCombinacionModal::CQC ? "CQC" : "SRSS")
+        << ", " << resultado_modal_.modos.size() << " modos): "
+        << "Masa acumulada Mx=" << resultado_modal_.suma_porcentaje_masa_x
+        << "%, My=" << resultado_modal_.suma_porcentaje_masa_y
+        << "% (" << (resultado_modal_.cumple_masa_participativa_90pct ? "CUMPLE >=90%" : "<90%")
+        << ") | V_base,x=" << resultado_modal_.cortante_basal_dinamico_x_kn
+        << " kN (f_esc=" << resultado_modal_.factor_escala_cortante_basal_x
+        << "), V_base,y=" << resultado_modal_.cortante_basal_dinamico_y_kn
+        << " kN (f_esc=" << resultado_modal_.factor_escala_cortante_basal_y << ").";
+    ultimo_mensaje_ = oss.str();
+    return resultado_modal_;
+}
+
+void DialogoAnalisisModalYPandeoGlobal::set_selected_modo_vibracion_index(std::size_t idx) noexcept {
+    if (!resultado_modal_.modos.empty()) {
+        selected_modo_vib_idx_ = idx % resultado_modal_.modos.size();
+    } else {
+        selected_modo_vib_idx_ = 0;
+    }
+}
+
+ClasificacionEstabilidadSegundoOrden DialogoAnalisisModalYPandeoGlobal::clasificar_segun_lambda_cr(
+    double lambda_cr) noexcept {
+    ClasificacionEstabilidadSegundoOrden c{};
+    c.lambda_cr_minimo = lambda_cr;
+    if (lambda_cr <= 0.0) {
+        c.requiere_analisis_segundo_orden = true;
+        c.inestabilidad_critica = true;
+        c.factor_amplificacion_sway_k_amp = 1.0;
+        c.clasificacion_normativa = "Sin convergencia / Inestable";
+        c.recomendacion_ingenieria = "Revisar vinculaciones exteriores y coacciones de la estructura.";
+    } else if (lambda_cr < 3.0) {
+        c.requiere_analisis_segundo_orden = true;
+        c.inestabilidad_critica = true;
+        c.factor_amplificacion_sway_k_amp = 1.0 / std::max(0.10, 1.0 - 1.0 / lambda_cr);
+        c.clasificacion_normativa = "Muy Traslacional (λ_cr < 3.0 — EC3 Art. 5.2.1)";
+        c.recomendacion_ingenieria = "Exige análisis geométricamente no lineal de 2.º orden completo o rigidizar pórticos.";
+    } else if (lambda_cr < 10.0) {
+        c.requiere_analisis_segundo_orden = true;
+        c.inestabilidad_critica = false;
+        c.factor_amplificacion_sway_k_amp = 1.0 / (1.0 - 1.0 / lambda_cr);
+        c.clasificacion_normativa = "Traslacional — Requiere Efectos de 2.º Orden (3.0 <= λ_cr < 10.0 — EC3 / CTE DB SE-A)";
+        c.recomendacion_ingenieria = "Considerar efectos P-Delta / amplificación de esfuerzos horizontales k_amp = 1/(1 - 1/λ_cr).";
+    } else {
+        c.requiere_analisis_segundo_orden = false;
+        c.inestabilidad_critica = false;
+        c.factor_amplificacion_sway_k_amp = 1.0;
+        c.clasificacion_normativa = "Intraslacional — Análisis de 1.er Orden Suficiente (λ_cr >= 10.0 — EC3 / CTE DB SE-A)";
+        c.recomendacion_ingenieria = "Los efectos globales de 2.º orden son despreciables (λ_cr >= 10).";
+    }
+    return c;
+}
+
+const solver::GlobalBucklingAnalysisResult& DialogoAnalisisModalYPandeoGlobal::ejecutar_analisis_pandeo_global(
+    const model::Obra& obra,
+    solver::SolverSummary& solver_results) {
+    resultado_pandeo_ = solver::SolverEngine::analyze_global_buckling(
+        obra, {{hipotesis_pandeo_id_, 1.0}}, num_modos_pandeo_);
+    solver_results.analisis_pandeo_global = resultado_pandeo_;
+    clasificacion_estabilidad_ = clasificar_segun_lambda_cr(resultado_pandeo_.lambda_cr_minimo);
+
+    if (selected_modo_pan_idx_ >= resultado_pandeo_.modos_pandeo.size()) {
+        selected_modo_pan_idx_ = 0;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Estabilidad Global / Pandeo Lineal (" << resultado_pandeo_.modos_pandeo.size()
+        << " modos): λ_cr,1 = " << resultado_pandeo_.lambda_cr_minimo << " -> "
+        << clasificacion_estabilidad_.clasificacion_normativa;
+    ultimo_mensaje_ = oss.str();
+    return resultado_pandeo_;
+}
+
+void DialogoAnalisisModalYPandeoGlobal::set_selected_modo_pandeo_index(std::size_t idx) noexcept {
+    if (!resultado_pandeo_.modos_pandeo.empty()) {
+        selected_modo_pan_idx_ = idx % resultado_pandeo_.modos_pandeo.size();
+    } else {
+        selected_modo_pan_idx_ = 0;
+    }
+}
+
+cad::EscenaDeformada3d DialogoAnalisisModalYPandeoGlobal::activar_deformada_modo_vibracion_en_visor_3d(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    cad::EscenaDeformada3d& out_scene,
+    std::uint32_t modo_1based) {
+    if (modo_1based != 0 && !resultado_modal_.modos.empty()) {
+        selected_modo_vib_idx_ = static_cast<std::size_t>(modo_1based - 1) % resultado_modal_.modos.size();
+    }
+    const std::uint32_t target_mode = static_cast<std::uint32_t>(selected_modo_vib_idx_ + 1);
+    out_scene = cad::ResultsVisualizationEngine::generar_deformada_3d(
+        obra,
+        solver_results,
+        cad::ModoOrigenDeformada::ModoVibracionSismico,
+        target_mode);
+    ultimo_mensaje_ = "Deformada del Modo de Vibración Sísmico #" + std::to_string(target_mode) +
+                      " activada en el visor 3D (" + out_scene.titulo_caso + ").";
+    return out_scene;
+}
+
+cad::EscenaDeformada3d DialogoAnalisisModalYPandeoGlobal::activar_deformada_modo_pandeo_en_visor_3d(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    cad::EscenaDeformada3d& out_scene,
+    std::uint32_t modo_1based) {
+    if (modo_1based != 0 && !resultado_pandeo_.modos_pandeo.empty()) {
+        selected_modo_pan_idx_ = static_cast<std::size_t>(modo_1based - 1) % resultado_pandeo_.modos_pandeo.size();
+    }
+    const std::uint32_t target_mode = static_cast<std::uint32_t>(selected_modo_pan_idx_ + 1);
+    out_scene = cad::ResultsVisualizationEngine::generar_deformada_3d(
+        obra,
+        solver_results,
+        cad::ModoOrigenDeformada::ModoPandeoGlobal,
+        target_mode);
+    ultimo_mensaje_ = "Deformada del Modo de Pandeo Global #" + std::to_string(target_mode) +
+                      " activada en el visor 3D (" + out_scene.titulo_caso + ").";
+    return out_scene;
+}
+
 } // namespace cypeclon::gui
+
 
 

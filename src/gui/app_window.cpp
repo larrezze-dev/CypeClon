@@ -454,6 +454,25 @@ bool AppWindow::execute_command(std::string_view command_id) {
     if (command_id == "Planos_Rejilla") {
         return open_rejilla_trabajo_dialog();
     }
+    if (command_id == "Planos_PlantillasDXF" || command_id == "Obra_PlantillasDXF") {
+        return open_plantillas_dxf_y_escalas_cargas_dialog(0);
+    }
+    if (command_id == "Carga_visible") {
+        auto& vis = obra_.estructura_mut().config_vis_cargas;
+        vis.mostrar_cargas_visibles = !vis.mostrar_cargas_visibles;
+        open_plantillas_dxf_y_escalas_cargas_dialog(1);
+        dlg_plantillas_dxf_y_escalas_cargas_.set_cargas_visibles_en_vista(obra_, vis.mostrar_cargas_visibles);
+        status_bar_text_ = std::string("Visibilidad de cargas en vista 3D: ") +
+                           (vis.mostrar_cargas_visibles ? "ACTIVADA" : "OCULTA");
+        return true;
+    }
+    if (command_id == "Acciones_HipotesisAdicionales" || command_id == "Obra_HipotesisYCombinaciones" ||
+        command_id == "Obra_HipotesisAdicionales") {
+        return open_hipotesis_y_combinaciones_dialog(0);
+    }
+    if (command_id == "Obra_Combinaciones" || command_id == "Calculo_CombinacionesELUELS") {
+        return open_hipotesis_y_combinaciones_dialog(1);
+    }
     if (command_id == "Obra_Importar" || command_id == "Obra_Importar_ascii") {
         return open_importacion_dxf_ifc_dialog(ModoCreacionNuevaObra::ImportacionDxfDwgTxt);
     }
@@ -665,17 +684,42 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return open_cuadros_tirantes_rotulas_dialog(1);
     }
 
-    // Comandos de Fase 6 y Fase 7 (Láminas, Paños y Cargas)
+    // Fase 21 (A-058, A-059, A-060): Diálogos Modales de Hipótesis Adicionales y Combinaciones, Plantillas DXF/DWG y Escalas de Cargas, y Análisis Modal/Pandeo Global
+    if (command_id == "Acciones_HipotesisAdicionales" || command_id == "Obra_HipotesisYCombinaciones" ||
+        command_id == "Obra_HipotesisAdicionales") {
+        return open_hipotesis_y_combinaciones_dialog(0);
+    }
+    if (command_id == "Obra_Combinaciones" || command_id == "Calculo_CombinacionesELUELS") {
+        return open_hipotesis_y_combinaciones_dialog(1);
+    }
+    if (command_id == "Planos_PlantillasDXF" || command_id == "Obra_PlantillasDXF") {
+        return open_plantillas_dxf_y_escalas_cargas_dialog(0);
+    }
+    if (command_id == "Carga_visible") {
+        auto& vis = obra_.estructura_mut().config_vis_cargas;
+        vis.mostrar_cargas_visibles = !vis.mostrar_cargas_visibles;
+        open_plantillas_dxf_y_escalas_cargas_dialog(1);
+        dlg_plantillas_dxf_y_escalas_cargas_.set_cargas_visibles_en_vista(obra_, vis.mostrar_cargas_visibles);
+        status_bar_text_ = std::string("Visibilidad de cargas en vista 3D: ") +
+                           (vis.mostrar_cargas_visibles ? "ACTIVADA" : "OCULTA");
+        return true;
+    }
+
+    // Comandos de Fase 6, Fase 7 y Fase 21 (Láminas, Paños, Cargas, Hipótesis y Escalas)
     if (command_id == "Carga_hipotesis_vista") {
         auto& vis = obra_.estructura_mut().config_vis_cargas;
         const auto& hips = obra_.estructura().hipotesis;
         if (!hips.empty()) {
             vis.hipotesis_activa_vista_id = (vis.hipotesis_activa_vista_id % static_cast<std::uint32_t>(hips.size())) + 1;
         }
+        open_hipotesis_y_combinaciones_dialog(0);
+        dlg_plantillas_dxf_y_escalas_cargas_.load_from_obra_and_cad(
+            obra_, dxf_template_, snap_engine_.config(), 1);
         status_bar_text_ = "Hipótesis de carga activa en vista: ID " + std::to_string(vis.hipotesis_activa_vista_id);
         return true;
     }
     if (command_id == "Carga_escalas") {
+        open_plantillas_dxf_y_escalas_cargas_dialog(1);
         const auto& vis = obra_.estructura().config_vis_cargas;
         status_bar_text_ = "Escalas de dibujo de cargas (Puntual=" + std::to_string(vis.escala_cargas_puntuales) +
                            ", Lineal=" + std::to_string(vis.escala_cargas_lineales) +
@@ -683,7 +727,7 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
 
-    // Comandos de Fase 8 (Cálculo Matricial 3D, MEF, Estabilidad Global y Pushover — P-09.1 / P-09.2)
+    // Comandos de Fase 8 y Fase 21 (Cálculo Matricial 3D, MEF, Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral — P-09.1 / P-09.2 / P-22.3)
     if (command_id == "Calculo_calcular" || command_id == "Calculo_Calcular") {
         last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
         if (obra_.datos_generales().con_sismo_dinamico) {
@@ -695,17 +739,10 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return true;
     }
     if (command_id == "Calculo_CalcModal" || command_id == "Calculo_sismo_dinamico") {
-        last_solver_summary_.analisis_modal = solver::SolverEngine::analyze_modal_spectral(
-            obra_, obra_.datos_generales().modos_vibracion_sismo);
-        status_bar_text_ = "Análisis modal espectral completado: " +
-                           std::to_string(last_solver_summary_.analisis_modal->modos.size()) + " modos.";
-        return true;
+        return open_analisis_modal_y_pandeo_global_dialog(0);
     }
     if (command_id == "Calculo_CalcPan") {
-        last_solver_summary_.analisis_pandeo_global = solver::SolverEngine::analyze_global_buckling(obra_, {{1, 1.0}});
-        const double lcr = last_solver_summary_.analisis_pandeo_global->lambda_cr_minimo;
-        status_bar_text_ = "Análisis de estabilidad global completado (lambda_cr = " + std::to_string(lcr) + ").";
-        return true;
+        return open_analisis_modal_y_pandeo_global_dialog(1);
     }
     if (command_id == "PO_Calcular") {
         last_solver_summary_.analisis_pushover = solver::SolverEngine::analyze_pushover(obra_);
@@ -4851,6 +4888,88 @@ bool AppWindow::confirm_bim_server_center_dialog(bool escribir_en_disco) {
     active_modal_ = ActiveModalDialog::None;
     status_bar_text_ = dlg_bim_server_center_.ultimo_mensaje();
     return pkg.exito;
+}
+
+// -----------------------------------------------------------------------------
+// Fase 21 (A-058, A-059, A-060): Apertura y confirmación de Diálogos Modales de
+// Hipótesis Adicionales y Combinaciones, Plantillas DXF/DWG y Escalas de Cargas,
+// y Análisis de Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral
+// -----------------------------------------------------------------------------
+
+bool AppWindow::open_hipotesis_y_combinaciones_dialog(std::size_t initial_tab) {
+    dlg_hipotesis_y_combinaciones_.load_from_obra(obra_, initial_tab);
+    active_modal_ = ActiveModalDialog::HipotesisYCombinaciones;
+    status_bar_text_ = dlg_hipotesis_y_combinaciones_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_hipotesis_y_combinaciones_dialog() {
+    if (active_modal_ != ActiveModalDialog::HipotesisYCombinaciones) {
+        return false;
+    }
+    push_obra_undo_snapshot("Gestión de Hipótesis y Combinaciones ELU/ELS");
+    const bool ok = dlg_hipotesis_y_combinaciones_.apply_to_obra(obra_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_hipotesis_y_combinaciones_.ultimo_mensaje();
+    return ok;
+}
+
+bool AppWindow::open_plantillas_dxf_y_escalas_cargas_dialog(std::size_t initial_tab) {
+    dlg_plantillas_dxf_y_escalas_cargas_.load_from_obra_and_cad(
+        obra_, dxf_template_, snap_engine_.config(), initial_tab);
+    dlg_plantillas_dxf_y_escalas_cargas_.reconstruir_dxf_template_compuesto(dxf_template_);
+    active_modal_ = ActiveModalDialog::PlantillasDxfYEscalasCargas;
+    status_bar_text_ = dlg_plantillas_dxf_y_escalas_cargas_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_plantillas_dxf_y_escalas_cargas_dialog() {
+    if (active_modal_ != ActiveModalDialog::PlantillasDxfYEscalasCargas) {
+        return false;
+    }
+    push_obra_undo_snapshot("Plantillas DXF y Escalas de Cargas");
+    const bool ok = dlg_plantillas_dxf_y_escalas_cargas_.apply_to_obra_and_cad(
+        obra_, dxf_template_, snap_engine_.config());
+    docking_.cad_captures_mut(obra_.solapa_activa()).plantilla_dxf =
+        snap_engine_.config().snap_plantilla_dxf;
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_plantillas_dxf_y_escalas_cargas_.ultimo_mensaje();
+    return ok;
+}
+
+bool AppWindow::open_analisis_modal_y_pandeo_global_dialog(std::size_t initial_tab) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_analisis_modal_y_pandeo_global_.load_and_calculate(obra_, last_solver_summary_, initial_tab);
+    if (initial_tab == 0) {
+        dlg_analisis_modal_y_pandeo_global_.activar_deformada_modo_vibracion_en_visor_3d(
+            obra_, last_solver_summary_, last_deformed_scene_, 1);
+    } else {
+        dlg_analisis_modal_y_pandeo_global_.activar_deformada_modo_pandeo_en_visor_3d(
+            obra_, last_solver_summary_, last_deformed_scene_, 1);
+    }
+    base_deformed_scene_for_anim_ = last_deformed_scene_;
+    active_modal_ = ActiveModalDialog::AnalisisModalYPandeoGlobal;
+    status_bar_text_ = dlg_analisis_modal_y_pandeo_global_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_analisis_modal_y_pandeo_global_dialog() {
+    if (active_modal_ != ActiveModalDialog::AnalisisModalYPandeoGlobal) {
+        return false;
+    }
+    if (dlg_analisis_modal_y_pandeo_global_.active_tab_index() == 0) {
+        dlg_analisis_modal_y_pandeo_global_.activar_deformada_modo_vibracion_en_visor_3d(
+            obra_, last_solver_summary_, last_deformed_scene_);
+    } else {
+        dlg_analisis_modal_y_pandeo_global_.activar_deformada_modo_pandeo_en_visor_3d(
+            obra_, last_solver_summary_, last_deformed_scene_);
+    }
+    base_deformed_scene_for_anim_ = last_deformed_scene_;
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_analisis_modal_y_pandeo_global_.ultimo_mensaje();
+    return true;
 }
 
 std::string AppWindow::window_title() const {
@@ -10619,6 +10738,318 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::HipotesisYCombinaciones) {
+        const auto& dlg = ctx->app->dlg_hipotesis_y_combinaciones();
+        const int mw = DialogoHipotesisYCombinaciones::kWidthPx;
+        const int mh = DialogoHipotesisYCombinaciones::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Hipótesis de Carga Adicionales, Simultaneidad y Combinaciones ELU/ELS (ghipocal.dll / sestlim.dll / combs.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 310, 26}, "1. Hipótesis de Carga y Simultaneidad", "HIPCMB_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 332, my + 34, 340, 26}, "2. Generador y Visor de Combinaciones Normativas", "HIPCMB_TAB_1", dlg.active_tab_index() == 1);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Hipótesis de Carga de la Obra (" + std::to_string(dlg.hipotesis().size()) + ")");
+            int ry = grp.y + 24;
+            for (std::size_t i = 0; i < dlg.hipotesis().size() && ry + 25 < grp.y + grp.height - 96; ++i) {
+                const auto& h = dlg.hipotesis()[i];
+                const bool sel = (i == dlg.selected_hipotesis_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 24};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {190, 196, 206});
+                DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                             "[" + std::to_string(h.id) + "] " + h.codigo + " — " + h.descripcion +
+                             " | Nat: " + std::string(DialogoHipotesisYCombinaciones::nombre_naturaleza(h.naturaleza)) +
+                             " | Disp: " + std::string(DialogoHipotesisYCombinaciones::nombre_disposicion(h.disposicion)) +
+                             " | ψ0=" + FormatDoubleCompact(h.psi_0, 2) +
+                             ", ψ1=" + FormatDoubleCompact(h.psi_1, 2) +
+                             ", ψ2=" + FormatDoubleCompact(h.psi_2, 2),
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ctx->hit_regions.push_back({rrc, "HIPCMB_SEL_HIP_" + std::to_string(i), h.codigo});
+                ry += 27;
+            }
+            const int by = grp.y + grp.height - 70;
+            draw_cype_button({grp.x + 14, by, 130, 24}, "+ Sobrecarga (Q)", "HIPCMB_ADD_Q", true);
+            draw_cype_button({grp.x + 150, by, 120, 24}, "+ Viento (Qv)", "HIPCMB_ADD_V");
+            draw_cype_button({grp.x + 276, by, 120, 24}, "+ Nieve (Qn)", "HIPCMB_ADD_N");
+            draw_cype_button({grp.x + 402, by, 120, 24}, "+ Sismo (E)", "HIPCMB_ADD_S");
+            draw_cype_button({grp.x + 528, by, 135, 24}, "+ Temperatura (T)", "HIPCMB_ADD_T");
+            draw_cype_button({grp.x + 669, by, 135, 24}, "+ Accidental (A)", "HIPCMB_ADD_A");
+
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 155, 24}, "Disp: Simultánea", "HIPCMB_DISP_SIM",
+                             dlg.borrador_disposicion() == codes::DisposicionHipotesis::Simultanea);
+            draw_cype_button({grp.x + 177, grp.y + grp.height - 34, 155, 24}, "Disp: Compatible", "HIPCMB_DISP_COMP",
+                             dlg.borrador_disposicion() == codes::DisposicionHipotesis::Compatible);
+            draw_cype_button({grp.x + 340, grp.y + grp.height - 34, 165, 24}, "Disp: Incompatible", "HIPCMB_DISP_INC",
+                             dlg.borrador_disposicion() == codes::DisposicionHipotesis::Incompatible);
+            draw_cype_button({grp.x + 515, grp.y + grp.height - 34, 175, 24}, "Eliminar Hipótesis", "HIPCMB_DEL_HIP");
+        } else {
+            const auto combs = dlg.combinaciones_filtradas();
+            draw_cype_group_box(grp, "Combinaciones Explícitas ELU / ELS Generadas (" + std::to_string(combs.size()) + ")");
+            draw_cype_button({grp.x + 14, grp.y + 22, 130, 22}, "Todas (" + std::to_string(dlg.todas_las_combinaciones().size()) + ")",
+                             "HIPCMB_FILT_ALL", !dlg.filtro_situacion_activo());
+            draw_cype_button({grp.x + 150, grp.y + 22, 145, 22}, "ELU Persistente", "HIPCMB_FILT_ELU",
+                             dlg.filtro_situacion_activo() && dlg.situacion_filtro() == codes::SituacionProyecto::ELU_PersistenteTransitoria);
+            draw_cype_button({grp.x + 301, grp.y + 22, 130, 22}, "ELU Sísmica", "HIPCMB_FILT_SIS",
+                             dlg.filtro_situacion_activo() && dlg.situacion_filtro() == codes::SituacionProyecto::ELU_Sismica);
+            draw_cype_button({grp.x + 437, grp.y + 22, 130, 22}, "ELU Incendio", "HIPCMB_FILT_FUE",
+                             dlg.filtro_situacion_activo() && dlg.situacion_filtro() == codes::SituacionProyecto::ELU_Incendio);
+            draw_cype_button({grp.x + 573, grp.y + 22, 140, 22}, "ELS Característica", "HIPCMB_FILT_ELS_C",
+                             dlg.filtro_situacion_activo() && dlg.situacion_filtro() == codes::SituacionProyecto::ELS_Caracteristica);
+            draw_cype_button({grp.x + 719, grp.y + 22, 155, 22}, "ELS Cuasipermanente", "HIPCMB_FILT_ELS_QP",
+                             dlg.filtro_situacion_activo() && dlg.situacion_filtro() == codes::SituacionProyecto::ELS_Cuasipermanente);
+
+            int ry = grp.y + 52;
+            for (std::size_t i = 0; i < combs.size() && ry + 22 < grp.y + grp.height - 40; ++i) {
+                const auto& c = combs[i];
+                const bool sel = (i == dlg.selected_combinacion_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 21};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {205, 210, 218});
+                DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                             "#" + std::to_string(c.id) + " [" +
+                             std::string(DialogoHipotesisYCombinaciones::nombre_situacion_proyecto(c.situacion)) +
+                             "]  " + c.nombre_formula,
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ctx->hit_regions.push_back({rrc, "HIPCMB_SEL_CMB_" + std::to_string(i), c.nombre_formula});
+                ry += 22;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 32, 235, 24}, "Regenerar Combinaciones Normativas", "HIPCMB_REGEN", true);
+        }
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::PlantillasDxfYEscalasCargas) {
+        const auto& dlg = ctx->app->dlg_plantillas_dxf_y_escalas_cargas();
+        const int mw = DialogoPlantillasDxfYEscalasCargas::kWidthPx;
+        const int mh = DialogoPlantillasDxfYEscalasCargas::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Plantillas DXF/DWG 2D/3D de Referencia y Escalas/Visibilidad de Cargas (dxflib.dll / Carga_escalas)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 330, 26}, "1. Plantillas DXF/DWG de Referencia en Lienzo 3D", "DXFCAR_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 352, my + 34, 330, 26}, "2. Escalas y Visibilidad de Cargas en Vista 3D", "DXFCAR_TAB_1", dlg.active_tab_index() == 1);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Gestor de Plantillas DXF/DWG Importadas (" + std::to_string(dlg.plantillas().size()) + ")");
+            int ry = grp.y + 24;
+            for (std::size_t i = 0; i < dlg.plantillas().size() && ry + 26 < grp.y + 180; ++i) {
+                const auto& p = dlg.plantillas()[i];
+                const bool sel = (i == dlg.selected_plantilla_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 24};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {190, 196, 206});
+                DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                             "DXF #" + std::to_string(p.id) + " | " + p.nombre + " (" + p.ruta_fichero + ")" +
+                             " | Z=" + FormatDoubleCompact(p.cota_z_elevacion_m, 2) + " m" +
+                             " | (dX,dY)=(" + FormatDoubleCompact(p.desplazamiento_dx_m, 2) + "," + FormatDoubleCompact(p.desplazamiento_dy_m, 2) + ") m" +
+                             " | Esc=" + FormatDoubleCompact(p.factor_escala, 2) +
+                             " | Rot=" + FormatDoubleCompact(p.rotacion_planta_deg, 1) + "° " +
+                             (p.visible ? "[VISIBLE]" : "[OCULTA]"),
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ctx->hit_regions.push_back({rrc, "DXFCAR_SEL_PLT_" + std::to_string(i), p.nombre});
+                ry += 28;
+            }
+            if (!dlg.plantillas().empty() && dlg.selected_plantilla_index() < dlg.plantillas().size()) {
+                const auto& pl = dlg.plantillas()[dlg.selected_plantilla_index()];
+                int ly = grp.y + 195;
+                DrawTextUtf8(hdc, {grp.x + 14, ly, 420, 20}, "Capas DXF de la plantilla seleccionada:",
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+                ly += 24;
+                for (std::size_t li = 0; li < pl.capas.size() && ly + 22 < grp.y + grp.height - 68; ++li) {
+                    const auto& lyr = pl.capas[li];
+                    draw_cype_checkbox({grp.x + 20, ly, 360, 20}, lyr.visible,
+                                       "Capa DXF: " + lyr.name + " (" + (lyr.visible ? "Visible" : "Oculta") + ")",
+                                       "DXFCAR_TOGGLE_LYR_" + std::to_string(li));
+                    ly += 23;
+                }
+            }
+            draw_cype_checkbox({grp.x + 14, grp.y + grp.height - 64, 380, 22}, dlg.captura_snap_plantilla_dxf(),
+                               "Activar Captura Snap sobre Vértices e Intersecciones DXF", "DXFCAR_CHK_SNAP");
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 34, 210, 24}, "+ Importar Nueva Plantilla DXF", "DXFCAR_BTN_ADD_DXF", true);
+            draw_cype_button({grp.x + 234, grp.y + grp.height - 34, 175, 24}, "Elevar Cota Z (+3.0 m)", "DXFCAR_BTN_Z_UP");
+            draw_cype_button({grp.x + 418, grp.y + grp.height - 34, 175, 24}, "Eliminar Plantilla", "DXFCAR_BTN_DEL_DXF");
+        } else {
+            const auto& vis = dlg.config_visualizacion_cargas();
+            const auto& flt = dlg.filtro_tipos_carga();
+            draw_cype_group_box(grp, "Configuración de Hipótesis Vista, Filtro por Tipo y Escalas de Cargas 3D");
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 28, grp.width - 28, 24},
+                         "Hipótesis activa en vista 3D: ID " + std::to_string(vis.hipotesis_activa_vista_id) +
+                         "   |   Cargas visibles en hipótesis activa: " +
+                         std::to_string(dlg.contar_cargas_visibles_en_hipotesis_activa(ctx->app->obra())),
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            draw_cype_button({grp.x + 14, grp.y + 58, 230, 24}, "Cambiar Hipótesis en Vista >>", "DXFCAR_NEXT_HIP", true);
+            draw_cype_checkbox({grp.x + 260, grp.y + 60, 220, 22}, vis.mostrar_cargas_visibles,
+                               "Mostrar Cargas en Vista 3D", "DXFCAR_CHK_VIS");
+            draw_cype_checkbox({grp.x + 495, grp.y + 60, 250, 22}, vis.mostrar_valores_numericos,
+                               "Mostrar Valores Numéricos (kN)", "DXFCAR_CHK_VALS");
+
+            int fy = grp.y + 104;
+            draw_cype_checkbox({grp.x + 14, fy, 260, 22}, flt.mostrar_cargas_puntuales_nudos, "Filtro: Cargas Puntuales en Nudos", "DXFCAR_FLT_PUNT");
+            draw_cype_checkbox({grp.x + 290, fy, 260, 22}, flt.mostrar_cargas_lineales_barras, "Filtro: Cargas Lineales en Barras", "DXFCAR_FLT_LIN");
+            draw_cype_checkbox({grp.x + 566, fy, 270, 22}, flt.mostrar_cargas_superficiales_panyos, "Filtro: Cargas Superficiales Paños", "DXFCAR_FLT_SUP");
+            fy += 28;
+            draw_cype_checkbox({grp.x + 14, fy, 260, 22}, flt.mostrar_cargas_laminas, "Filtro: Cargas sobre Láminas MEF", "DXFCAR_FLT_LAM");
+            draw_cype_checkbox({grp.x + 290, fy, 260, 22}, flt.mostrar_cargas_termicas, "Filtro: Cargas Térmicas (ΔT)", "DXFCAR_FLT_TERM");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 185, grp.width - 28, 24},
+                         "Factores de Escala Visual: Puntuales = " + FormatDoubleCompact(vis.escala_cargas_puntuales, 2) +
+                         "x  |  Lineales = " + FormatDoubleCompact(vis.escala_cargas_lineales, 2) +
+                         "x  |  Superficiales = " + FormatDoubleCompact(vis.escala_cargas_superficiales, 2) +
+                         "x  |  Térmicas = " + FormatDoubleCompact(vis.escala_cargas_termicas, 2) + "x",
+                         {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            draw_cype_button({grp.x + 14, grp.y + 220, 175, 24}, "Escalas x1.50 (Ampliar)", "DXFCAR_ESC_UP");
+            draw_cype_button({grp.x + 198, grp.y + 220, 175, 24}, "Escalas x1.00 (Normal)", "DXFCAR_ESC_RST");
+        }
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::AnalisisModalYPandeoGlobal) {
+        const auto& dlg = ctx->app->dlg_analisis_modal_y_pandeo_global();
+        const int mw = DialogoAnalisisModalYPandeoGlobal::kWidthPx;
+        const int mh = DialogoAnalisisModalYPandeoGlobal::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Análisis Sísmico Dinámico Modal Espectral y Estabilidad Global / Pandeo Lineal (sismocal.dll / cyopensees.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 340, 26}, "1. Sismo Dinámico Modal Espectral (CQC / SRSS)", "MODPAN_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 362, my + 34, 360, 26}, "2. Estabilidad Global y Pandeo Lineal (λ_cr — EC3/CTE)", "MODPAN_TAB_1", dlg.active_tab_index() == 1);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            const auto& rm = dlg.resultado_modal();
+            draw_cype_group_box(grp, "Espectro de Cálculo Sd(T), Modos de Vibración, Masas Participativas y Cortante Basal");
+
+            // Gráfica GDI del espectro de diseño Sd(T)
+            RectPx plot_rc{grp.x + 14, grp.y + 24, 360, 190};
+            FillRectColor(hdc, plot_rc, {255, 255, 255});
+            DrawBorderRect(hdc, plot_rc, {30, 58, 138});
+            DrawTextUtf8(hdc, {plot_rc.x + 8, plot_rc.y + 4, plot_rc.width - 16, 18},
+                         "Espectro de Cálculo Sd(T) [g] vs Periodo T [s]",
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            const auto& spec_pts = dlg.curva_espectro_sd();
+            if (spec_pts.size() >= 2) {
+                double max_a = 0.10;
+                double max_t = 4.0;
+                for (const auto& sp : spec_pts) {
+                    max_a = std::max(max_a, sp.aceleracion_g);
+                    max_t = std::max(max_t, sp.periodo_s);
+                }
+                HPEN pen_spec = CreatePen(PS_SOLID, 2, RGB(220, 38, 38));
+                HGDIOBJ old_p = SelectObject(hdc, pen_spec);
+                for (std::size_t i = 0; i < spec_pts.size(); ++i) {
+                    const int px = plot_rc.x + 28 + static_cast<int>((spec_pts[i].periodo_s / max_t) * (plot_rc.width - 42));
+                    const int py = plot_rc.bottom() - 22 - static_cast<int>((spec_pts[i].aceleracion_g / max_a) * (plot_rc.height - 48));
+                    if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                    else LineTo(hdc, px, py);
+                }
+                SelectObject(hdc, old_p);
+                DeleteObject(pen_spec);
+            }
+
+            // Resumen de Masa Acumulada (>= 90%) y Cortante Basal CQC/SRSS
+            RectPx sum_rc{grp.x + 386, grp.y + 24, grp.width - 400, 190};
+            FillRectColor(hdc, sum_rc, {250, 252, 255});
+            DrawBorderRect(hdc, sum_rc, {180, 190, 205});
+            DrawTextUtf8(hdc, {sum_rc.x + 10, sum_rc.y + 8, sum_rc.width - 20, 22},
+                         "Combinación Modal: " + std::string(dlg.metodo_combinacion_modal() == solver::MetodoCombinacionModal::CQC ? "CQC (Der Kiureghian)" : "SRSS") +
+                         " | ξ = " + FormatDoubleCompact(dlg.amortiguamiento_xi() * 100.0, 1) + "% | Masa Total = " +
+                         FormatDoubleCompact(rm.masa_total_estructura_ton, 2) + " t",
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            DrawTextUtf8(hdc, {sum_rc.x + 10, sum_rc.y + 36, sum_rc.width - 20, 22},
+                         "Masa Participativa Acumulada: Mx = " + FormatDoubleCompact(rm.suma_porcentaje_masa_x, 1) +
+                         "% | My = " + FormatDoubleCompact(rm.suma_porcentaje_masa_y, 1) +
+                         "% | Mz = " + FormatDoubleCompact(rm.suma_porcentaje_masa_z, 1) + "% -> " +
+                         (rm.cumple_masa_participativa_90pct ? "[CUMPLE >= 90%]" : "[< 90%]"),
+                         rm.cumple_masa_participativa_90pct ? RgbColor{20, 110, 40} : RgbColor{185, 80, 20},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            DrawTextUtf8(hdc, {sum_rc.x + 10, sum_rc.y + 64, sum_rc.width - 20, 22},
+                         "Cortante Basal Dinámico: V_base,x = " + FormatDoubleCompact(rm.cortante_basal_dinamico_x_kn, 2) +
+                         " kN (V_est,min = " + FormatDoubleCompact(rm.cortante_basal_estatico_minimo_x_kn, 2) +
+                         " kN, f_esc,x = " + FormatDoubleCompact(rm.factor_escala_cortante_basal_x, 2) + ")",
+                         {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            DrawTextUtf8(hdc, {sum_rc.x + 10, sum_rc.y + 88, sum_rc.width - 20, 22},
+                         "Cortante Basal Dinámico: V_base,y = " + FormatDoubleCompact(rm.cortante_basal_dinamico_y_kn, 2) +
+                         " kN (V_est,min = " + FormatDoubleCompact(rm.cortante_basal_estatico_minimo_y_kn, 2) +
+                         " kN, f_esc,y = " + FormatDoubleCompact(rm.factor_escala_cortante_basal_y, 2) + ")",
+                         {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+
+            draw_cype_button({sum_rc.x + 10, sum_rc.y + 150, 130, 24}, "Método CQC", "MODPAN_BTN_CQC",
+                             dlg.metodo_combinacion_modal() == solver::MetodoCombinacionModal::CQC);
+            draw_cype_button({sum_rc.x + 148, sum_rc.y + 150, 130, 24}, "Método SRSS", "MODPAN_BTN_SRSS",
+                             dlg.metodo_combinacion_modal() == solver::MetodoCombinacionModal::SRSS);
+            draw_cype_button({sum_rc.x + 286, sum_rc.y + 150, 210, 24}, "Ver Deformada Modo en 3D", "MODPAN_VIEW_VIB_3D", true);
+
+            // Tabla de modos de vibración
+            int ry = grp.y + 224;
+            for (std::size_t i = 0; i < rm.modos.size() && ry + 22 < grp.y + grp.height - 10; ++i) {
+                const auto& m = rm.modos[i];
+                const bool sel = (i == dlg.selected_modo_vibracion_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 21};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {205, 210, 218});
+                const double ac_x = (i < dlg.masa_acumulada_x_por_modo().size()) ? dlg.masa_acumulada_x_por_modo()[i] : m.porcentaje_masa_x;
+                const double ac_y = (i < dlg.masa_acumulada_y_por_modo().size()) ? dlg.masa_acumulada_y_por_modo()[i] : m.porcentaje_masa_y;
+                DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                             "Modo #" + std::to_string(m.modo_index) +
+                             " | T=" + FormatDoubleCompact(m.periodo_s, 3) + " s" +
+                             " | f=" + FormatDoubleCompact(m.frecuencia_hz, 2) + " Hz" +
+                             " | ω=" + FormatDoubleCompact(m.omega_rad_s, 2) + " rad/s" +
+                             " | Mx=" + FormatDoubleCompact(m.porcentaje_masa_x, 1) + "% (Σ=" + FormatDoubleCompact(ac_x, 1) + "%)" +
+                             " | My=" + FormatDoubleCompact(m.porcentaje_masa_y, 1) + "% (Σ=" + FormatDoubleCompact(ac_y, 1) + "%)" +
+                             " | Vx=" + FormatDoubleCompact(m.cortante_basal_x_kn, 1) + " kN",
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ctx->hit_regions.push_back({rrc, "MODPAN_SEL_VIB_" + std::to_string(i), "Modo " + std::to_string(m.modo_index)});
+                ry += 22;
+            }
+        } else {
+            const auto& rp = dlg.resultado_pandeo();
+            const auto& cl = dlg.clasificacion_estabilidad();
+            draw_cype_group_box(grp, "Factores de Carga Crítica de Pandeo Lineal (λ_cr) y Clasificación de 2.º Orden (EC3 / CTE DB SE-A)");
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 28, grp.width - 28, 24},
+                         "Factor Crítico Mínimo: λ_cr,1 = " + FormatDoubleCompact(rp.lambda_cr_minimo, 2) +
+                         "   |   Clasificación: " + cl.clasificacion_normativa,
+                         cl.requiere_analisis_segundo_orden ? RgbColor{185, 28, 28} : RgbColor{20, 110, 40},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 54, grp.width - 28, 22},
+                         "Factor de amplificación k_amp = 1/(1 - 1/λ_cr) = " + FormatDoubleCompact(cl.factor_amplificacion_sway_k_amp, 3) +
+                         "   |   " + cl.recomendacion_ingenieria,
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+
+            int ry = grp.y + 90;
+            for (std::size_t i = 0; i < rp.modos_pandeo.size() && ry + 26 < grp.y + grp.height - 54; ++i) {
+                const auto& mp = rp.modos_pandeo[i];
+                const bool sel = (i == dlg.selected_modo_pandeo_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 25};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {190, 196, 206});
+                DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                             "Modo de Pandeo #" + std::to_string(mp.modo_index) +
+                             "  |  Factor de Carga Crítica λ_cr = " + FormatDoubleCompact(mp.factor_carga_critica_lambda_cr, 3) +
+                             "  |  Criterio EC3 (λ_cr < 10): " +
+                             (mp.pandeo_relevante ? "[TRASLACIONAL — EXIGE 2.º ORDEN]" : "[INTRASLACIONAL — 1.er ORDEN SUFICIENTE]"),
+                             mp.pandeo_relevante ? RgbColor{180, 35, 35} : RgbColor{20, 95, 40},
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ctx->hit_regions.push_back({rrc, "MODPAN_SEL_PAN_" + std::to_string(i), "Modo Pandeo " + std::to_string(mp.modo_index)});
+                ry += 29;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 36, 260, 26}, "Activar Deformada Modo Pandeo en 3D", "MODPAN_VIEW_PAN_3D", true);
+        }
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
 
     // 8.75 Fase 16 (A-042): Popup de Submenú Desplegable del Ribbon (`open_ribbon_submenu`)
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
@@ -13006,6 +13437,158 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         RefreshAllWindows(ctx);
         return;
     }
+
+    // Fase 21 (A-058, A-059, A-060): Acciones de Hipótesis/Combinaciones, Plantillas DXF/Escalas de Cargas y Análisis Modal/Pandeo Global
+    if (action == "HIPCMB_TAB_0") { app.dlg_hipotesis_y_combinaciones().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_TAB_1") { app.dlg_hipotesis_y_combinaciones().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action.rfind("HIPCMB_SEL_HIP_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_hipotesis_y_combinaciones().set_selected_hipotesis_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("HIPCMB_SEL_CMB_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_hipotesis_y_combinaciones().set_selected_combinacion_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "HIPCMB_ADD_Q") { app.push_obra_undo_snapshot("Añadir hipótesis Sobrecarga"); app.dlg_hipotesis_y_combinaciones().crear_hipotesis_adicional(app.obra_mut(), "Q_Uso", "Sobrecarga de uso adicional", codes::NaturalezaHipotesis::SobrecargaUso, app.dlg_hipotesis_y_combinaciones().borrador_disposicion()); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_ADD_V") { app.push_obra_undo_snapshot("Añadir hipótesis Viento"); app.dlg_hipotesis_y_combinaciones().crear_hipotesis_adicional(app.obra_mut(), "V_Adic", "Viento adicional", codes::NaturalezaHipotesis::Viento, codes::DisposicionHipotesis::Incompatible, codes::CodigoCategoriaUso::G1_CubiertaConservacion, 1); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_ADD_N") { app.push_obra_undo_snapshot("Añadir hipótesis Nieve"); app.dlg_hipotesis_y_combinaciones().crear_hipotesis_adicional(app.obra_mut(), "N_Adic", "Nieve adicional", codes::NaturalezaHipotesis::Nieve, codes::DisposicionHipotesis::Compatible); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_ADD_S") { app.push_obra_undo_snapshot("Añadir hipótesis Sismo"); app.dlg_hipotesis_y_combinaciones().crear_hipotesis_adicional(app.obra_mut(), "S_Din", "Sismo dinámico", codes::NaturalezaHipotesis::Sismo, codes::DisposicionHipotesis::Incompatible, codes::CodigoCategoriaUso::G1_CubiertaConservacion, 2); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_ADD_T") { app.push_obra_undo_snapshot("Añadir hipótesis Temperatura"); app.dlg_hipotesis_y_combinaciones().crear_hipotesis_adicional(app.obra_mut(), "T_Term", "Temperatura uniforme", codes::NaturalezaHipotesis::Temperatura, codes::DisposicionHipotesis::Compatible); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_ADD_A") { app.push_obra_undo_snapshot("Añadir hipótesis Accidental"); app.dlg_hipotesis_y_combinaciones().crear_hipotesis_adicional(app.obra_mut(), "A_Acc", "Acción accidental", codes::NaturalezaHipotesis::Accidental, codes::DisposicionHipotesis::Incompatible, codes::CodigoCategoriaUso::G1_CubiertaConservacion, 3); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_DISP_SIM")  { app.dlg_hipotesis_y_combinaciones().set_borrador_disposicion(codes::DisposicionHipotesis::Simultanea); app.dlg_hipotesis_y_combinaciones().editar_hipotesis_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_DISP_COMP") { app.dlg_hipotesis_y_combinaciones().set_borrador_disposicion(codes::DisposicionHipotesis::Compatible); app.dlg_hipotesis_y_combinaciones().editar_hipotesis_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_DISP_INC")  { app.dlg_hipotesis_y_combinaciones().set_borrador_disposicion(codes::DisposicionHipotesis::Incompatible); app.dlg_hipotesis_y_combinaciones().editar_hipotesis_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_DEL_HIP")   { app.push_obra_undo_snapshot("Eliminar hipótesis adicional"); app.dlg_hipotesis_y_combinaciones().eliminar_hipotesis_seleccionada(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_FILT_ALL")    { app.dlg_hipotesis_y_combinaciones().set_filtro_situacion(false); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_FILT_ELU")    { app.dlg_hipotesis_y_combinaciones().set_filtro_situacion(true, codes::SituacionProyecto::ELU_PersistenteTransitoria); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_FILT_SIS")    { app.dlg_hipotesis_y_combinaciones().set_filtro_situacion(true, codes::SituacionProyecto::ELU_Sismica); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_FILT_FUE")    { app.dlg_hipotesis_y_combinaciones().set_filtro_situacion(true, codes::SituacionProyecto::ELU_Incendio); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_FILT_ELS_C")  { app.dlg_hipotesis_y_combinaciones().set_filtro_situacion(true, codes::SituacionProyecto::ELS_Caracteristica); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_FILT_ELS_QP") { app.dlg_hipotesis_y_combinaciones().set_filtro_situacion(true, codes::SituacionProyecto::ELS_Cuasipermanente); RefreshAllWindows(ctx); return; }
+    if (action == "HIPCMB_REGEN")       { app.dlg_hipotesis_y_combinaciones().regenerar_combinaciones(); RefreshAllWindows(ctx); return; }
+
+    if (action == "DXFCAR_TAB_0") { app.dlg_plantillas_dxf_y_escalas_cargas().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_TAB_1") { app.dlg_plantillas_dxf_y_escalas_cargas().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action.rfind("DXFCAR_SEL_PLT_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_plantillas_dxf_y_escalas_cargas().set_selected_plantilla_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("DXFCAR_TOGGLE_LYR_", 0) == 0) {
+        const std::size_t lidx = static_cast<std::size_t>(std::stoul(action.substr(18)));
+        app.dlg_plantillas_dxf_y_escalas_cargas().toggle_visibilidad_capa_plantilla_seleccionada(lidx);
+        app.dlg_plantillas_dxf_y_escalas_cargas().reconstruir_dxf_template_compuesto(app.dxf_template());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_CHK_SNAP") {
+        app.dlg_plantillas_dxf_y_escalas_cargas().set_captura_snap_plantilla_dxf(
+            !app.dlg_plantillas_dxf_y_escalas_cargas().captura_snap_plantilla_dxf(),
+            &app.dxf_template(), &app.snap_engine().config());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_BTN_ADD_DXF") {
+        app.dlg_plantillas_dxf_y_escalas_cargas().importar_plantilla_dxf("Plantilla Cubierta +6.00 m", "Cubierta_Referencia.dxf", 6.0);
+        app.dlg_plantillas_dxf_y_escalas_cargas().reconstruir_dxf_template_compuesto(app.dxf_template());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_BTN_Z_UP") {
+        const auto& plts = app.dlg_plantillas_dxf_y_escalas_cargas().plantillas();
+        const std::size_t sidx = app.dlg_plantillas_dxf_y_escalas_cargas().selected_plantilla_index();
+        if (sidx < plts.size()) {
+            const auto& p = plts[sidx];
+            app.dlg_plantillas_dxf_y_escalas_cargas().set_transformacion_plantilla(
+                p.id, p.cota_z_elevacion_m + 3.0, p.desplazamiento_dx_m, p.desplazamiento_dy_m, p.factor_escala, p.rotacion_planta_deg);
+            app.dlg_plantillas_dxf_y_escalas_cargas().reconstruir_dxf_template_compuesto(app.dxf_template());
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_BTN_DEL_DXF") {
+        app.dlg_plantillas_dxf_y_escalas_cargas().eliminar_plantilla_seleccionada();
+        app.dlg_plantillas_dxf_y_escalas_cargas().reconstruir_dxf_template_compuesto(app.dxf_template());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_NEXT_HIP") { app.dlg_plantillas_dxf_y_escalas_cargas().ciclar_siguiente_hipotesis_vista(app.obra_mut()); RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_CHK_VIS") {
+        const bool next_v = !app.dlg_plantillas_dxf_y_escalas_cargas().config_visualizacion_cargas().mostrar_cargas_visibles;
+        app.dlg_plantillas_dxf_y_escalas_cargas().set_cargas_visibles_en_vista(app.obra_mut(), next_v);
+        ctx->show_loads_3d = next_v;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_CHK_VALS") {
+        const bool next_v = !app.dlg_plantillas_dxf_y_escalas_cargas().config_visualizacion_cargas().mostrar_valores_numericos;
+        app.dlg_plantillas_dxf_y_escalas_cargas().set_mostrar_valores_numericos(app.obra_mut(), next_v);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_FLT_PUNT") { auto& f = app.dlg_plantillas_dxf_y_escalas_cargas().filtro_tipos_carga_mut(); f.mostrar_cargas_puntuales_nudos = !f.mostrar_cargas_puntuales_nudos; RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_FLT_LIN")  { auto& f = app.dlg_plantillas_dxf_y_escalas_cargas().filtro_tipos_carga_mut(); f.mostrar_cargas_lineales_barras = !f.mostrar_cargas_lineales_barras; RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_FLT_SUP")  { auto& f = app.dlg_plantillas_dxf_y_escalas_cargas().filtro_tipos_carga_mut(); f.mostrar_cargas_superficiales_panyos = !f.mostrar_cargas_superficiales_panyos; RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_FLT_LAM")  { auto& f = app.dlg_plantillas_dxf_y_escalas_cargas().filtro_tipos_carga_mut(); f.mostrar_cargas_laminas = !f.mostrar_cargas_laminas; RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_FLT_TERM") { auto& f = app.dlg_plantillas_dxf_y_escalas_cargas().filtro_tipos_carga_mut(); f.mostrar_cargas_termicas = !f.mostrar_cargas_termicas; RefreshAllWindows(ctx); return; }
+    if (action == "DXFCAR_ESC_UP") {
+        const auto& v = app.dlg_plantillas_dxf_y_escalas_cargas().config_visualizacion_cargas();
+        app.dlg_plantillas_dxf_y_escalas_cargas().set_escalas_visuales_cargas(
+            app.obra_mut(), v.escala_cargas_puntuales * 1.5, v.escala_cargas_lineales * 1.5,
+            v.escala_cargas_superficiales * 1.5, v.escala_cargas_termicas * 1.5);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "DXFCAR_ESC_RST") {
+        app.dlg_plantillas_dxf_y_escalas_cargas().set_escalas_visuales_cargas(app.obra_mut(), 1.0, 1.0, 1.0, 1.0);
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action == "MODPAN_TAB_0") { app.dlg_analisis_modal_y_pandeo_global().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "MODPAN_TAB_1") { app.dlg_analisis_modal_y_pandeo_global().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "MODPAN_BTN_CQC") {
+        app.dlg_analisis_modal_y_pandeo_global().set_metodo_combinacion_modal(solver::MetodoCombinacionModal::CQC);
+        app.dlg_analisis_modal_y_pandeo_global().ejecutar_analisis_modal_espectral(app.obra(), const_cast<solver::SolverSummary&>(app.last_solver_summary()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "MODPAN_BTN_SRSS") {
+        app.dlg_analisis_modal_y_pandeo_global().set_metodo_combinacion_modal(solver::MetodoCombinacionModal::SRSS);
+        app.dlg_analisis_modal_y_pandeo_global().ejecutar_analisis_modal_espectral(app.obra(), const_cast<solver::SolverSummary&>(app.last_solver_summary()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("MODPAN_SEL_VIB_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_analisis_modal_y_pandeo_global().set_selected_modo_vibracion_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("MODPAN_SEL_PAN_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_analisis_modal_y_pandeo_global().set_selected_modo_pandeo_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "MODPAN_VIEW_VIB_3D") {
+        app.confirm_analisis_modal_y_pandeo_global_dialog();
+        ctx->show_deformed_3d = true;
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "MODPAN_VIEW_PAN_3D") {
+        app.dlg_analisis_modal_y_pandeo_global().set_active_tab_index(1);
+        app.confirm_analisis_modal_y_pandeo_global_dialog();
+        ctx->show_deformed_3d = true;
+        RefreshAllWindows(ctx);
+        return;
+    }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -13254,6 +13837,13 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_comprobacion_barra_detallada_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::BimServerCenter) {
             app.confirm_bim_server_center_dialog(true);
+        } else if (app.active_modal_dialog() == ActiveModalDialog::HipotesisYCombinaciones) {
+            app.confirm_hipotesis_y_combinaciones_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::PlantillasDxfYEscalasCargas) {
+            app.confirm_plantillas_dxf_y_escalas_cargas_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::AnalisisModalYPandeoGlobal) {
+            app.confirm_analisis_modal_y_pandeo_global_dialog();
+            ctx->show_deformed_3d = true;
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();

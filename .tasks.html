@@ -185,9 +185,9 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 57 / 57 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-055, A-056 y A-057 (Fase 20: Diálogos Modales de Diafragmas Rígidos de Planta y Ligaduras de Nudos,
-        Comprobación ELU/ELS/Fuego por Barra + Selección en Serie + Listado Artículo por Artículo, y Sincronización OpenBIM con BIMserver.center)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 60 / 60 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-058, A-059 y A-060 (Fase 21: Diálogos Modales de Gestión de Hipótesis Adicionales y Combinaciones ELU/ELS,
+        Plantillas DXF/DWG 2D/3D de Referencia y Escalas/Visibilidad de Cargas, y Análisis de Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral)</p>
     </div>
   </header>
 
@@ -195,15 +195,15 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">57 de 57 tareas atómicas completadas (Fases 0 a 20)</div>
+      <div class="kpi-sub">60 de 60 tareas atómicas completadas (Fases 0 a 21)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">21 / 21</div>
-      <div class="kpi-sub">Fases 0 a 20 finalizadas al 100%</div>
+      <div class="kpi-value">22 / 22</div>
+      <div class="kpi-sub">Fases 0 a 21 finalizadas al 100%</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -218,8 +218,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">21 / 21</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 20)</div>
+      <div class="kpi-value">22 / 22</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 21)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -271,6 +271,8 @@
           (T-037 a T-039)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 20: Diálogos Modales de Diafragmas Rígidos y Ligaduras de Nudos, Comprobación por Barra y BIMserver.center
           (T-040 a T-042)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 21: Diálogos Modales de Hipótesis Adicionales y Combinaciones ELU/ELS, Plantillas DXF/DWG y Escalas de Cargas, y Análisis Modal/Pandeo Global
+          (T-043 a T-045)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -705,6 +707,41 @@
             <code>glTF 2.0</code> + memoria <code>PDF</code>)</td>
           <td><code>bimcenter.dll</code>, <code>bimifc.dll</code>, <code>bsifcpsets.dll</code>, <code>ed3dlib.dll</code> /
             <code>test_diaphragms_checks_bim_phase20.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-058</strong></td>
+          <td>Fase 21 (P-22.1)</td>
+          <td>Diálogo Modal Interactivo de Gestión de Hipótesis de Carga Adicionales, Simultaneidad/Compatibilidad y Tablas de
+            Combinaciones ELU/ELS (<code>DialogoHipotesisYCombinaciones</code>: <code>Acciones_HipotesisAdicionales</code>,
+            <code>Obra_HipotesisYCombinaciones</code>, <code>Calculo_CombinacionesELUELS</code> con 2 pestañas interactivas
+            <code>HipotesisCarga</code> por naturaleza A–G/Viento/Nieve/Sismo/Temperatura/Accidental/Fuego y
+            <code>CombinacionEstadosLimite</code>)</td>
+          <td><code>ghipocal.dll</code>, <code>sestlim.dll</code>, <code>combs.dll</code>, <code>combs3.dll</code>,
+            <code>catuso.dll</code> / <code>test_loadcases_dxf_modal_buckling_phase21.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-059</strong></td>
+          <td>Fase 21 (P-22.2)</td>
+          <td>Diálogo Modal Interactivo de Gestión de Plantillas DXF/DWG 2D/3D de Referencia y Escalas/Filtro de Visualización de
+            Cargas (<code>DialogoPlantillasDxfYEscalasCargas</code>: <code>Planos_PlantillasDXF</code>, <code>Carga_escalas</code>,
+            <code>Carga_hipotesis_vista</code>, <code>Carga_visible</code> con múltiples plantillas <code>.dxf</code>, capas,
+            cota Z, desplazamiento, escala, rotación, <em>snap</em> DXF y factores de escala visual de cargas)</td>
+          <td><code>dxflib.dll</code>, <code>cyplanobj.dll</code>, <code>enrcppan.dll</code>, <code>ed3dlib.dll</code> /
+            <code>test_loadcases_dxf_modal_buckling_phase21.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-060</strong></td>
+          <td>Fase 21 (P-22.3)</td>
+          <td>Diálogo Modal Interactivo de Análisis de Estabilidad Global (Modos de Pandeo Lineal λ<sub>cr</sub>) y Análisis
+            Sísmico Dinámico Modal Espectral (<code>DialogoAnalisisModalYPandeoGlobal</code>: <code>Calculo_CalcModal</code>,
+            <code>Calculo_CalcPan</code>, <code>Calculo_sismo_dinamico</code> con gráfica GDI del espectro S<sub>d</sub>(T),
+            masas participativas ≥ 90%, cortante basal CQC/SRSS, clasificación λ<sub>cr</sub> &lt; 10 EC3/CTE y activación
+            de deformada modal/pandeo en visor 3D)</td>
+          <td><code>sismocal.dll</code>, <code>sismo.dll</code>, <code>cyopensees.dll</code>, <code>visesf3d.dll</code> /
+            <code>test_loadcases_dxf_modal_buckling_phase21.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>
