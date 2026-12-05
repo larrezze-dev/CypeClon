@@ -8069,6 +8069,2007 @@ cad::EscenaDeformada3d DialogoAnalisisModalYPandeoGlobal::activar_deformada_modo
     return out_scene;
 }
 
+// ============================================================================
+// FASE 22 (A-061, A-062, A-063 / P-23.1, P-23.2, P-23.3 / T-046, T-047, T-048)
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. A-061: DialogoAnalisisNoLinealYPandeoBarras (`Calculo_CombsANL`,
+//    `Calculo_GruAnPan`, `Calculo_CombsPanL`, `Calculo_AsignaCoefsPan`,
+//    `combsanl.dll`, `cyopensees.dll`, `elements.dll`)
+// ----------------------------------------------------------------------------
+
+double DialogoAnalisisNoLinealYPandeoBarras::calcular_vpandeo_beta_intraslacional_cype(
+    double k1,
+    double k2) noexcept {
+    // Reproducción exacta de `vpandeo_beta_intraslacional` (0x18005d340 en `elements.dll`,
+    // evidencia REA `ev_a40a7ef5924787de7ce55da767ea37300bf728a5bd8f59307d63d799ada9b0a2`):
+    // k1, k2 en [0, 1], donde 0 = articulado perfecto y 1 = empotrado perfecto (fórmula de Wood / EC3 Anexo E).
+    const double c1 = std::clamp(k1, 0.0, 1.0);
+    const double c2 = std::clamp(k2, 0.0, 1.0);
+    const double sum = c1 + c2;
+    const double prod = c1 * c2;
+    const double num = (3.0 - sum * 1.6) + prod * 0.84;
+    const double den = std::max(1.0e-6, (3.0 - sum) + prod * 0.28);
+    return std::clamp(num / den, 0.50, 1.00);
+}
+
+double DialogoAnalisisNoLinealYPandeoBarras::calcular_vpandeo_beta_traslacional_cype(
+    double k1,
+    double k2) noexcept {
+    // Reproducción exacta de `vpandeo_beta_traslacional` (0x18005d490 en `elements.dll`,
+    // evidencia REA `ev_57e5560cf8baf38c0d259b518acfc402dd9fb7f5335077b2c94ac8bc494c2626`):
+    const double c1 = std::clamp(k1, 0.0, 1.0);
+    const double c2 = std::clamp(k2, 0.0, 1.0);
+    const double sum = c1 + c2;
+    const double prod = c1 * c2;
+    if (std::abs(sum) < 1.0e-5) {
+        return 10.0; // Caso límite biarticulado traslacional (acotado para longitud efectiva finita)
+    }
+    const double ratio = (sum * 2.4 + 1.6 + prod * 1.1) / std::max(1.0e-6, sum + prod * 5.5);
+    return std::clamp(std::sqrt(std::max(1.0, ratio)), 1.00, 10.00);
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::sync_nonlinear_combinations_from_obra(
+    const model::Obra& obra) {
+    combinaciones_anl_.clear();
+
+    std::vector<codes::HipotesisCargaSpec> specs;
+    for (const auto& h : obra.estructura().hipotesis) {
+        codes::HipotesisCargaSpec s{};
+        s.id = h.id;
+        s.codigo = h.codigo;
+        s.descripcion = h.descripcion;
+        s.naturaleza = static_cast<codes::NaturalezaHipotesis>(std::min<std::uint8_t>(h.naturaleza, 9));
+        s.disposicion = static_cast<codes::DisposicionHipotesis>(std::min<std::uint8_t>(h.disposicion, 2));
+        s.categoria_uso = static_cast<codes::CodigoCategoriaUso>(std::min<std::uint8_t>(h.categoria_uso, 7));
+        s.grupo_incompatibilidad = h.grupo_incompatibilidad;
+        const auto cat_info = codes::NormativaEngine::obtener_categoria_uso(s.categoria_uso);
+        s.psi_0 = cat_info.psi_0;
+        s.psi_1 = cat_info.psi_1;
+        s.psi_2 = cat_info.psi_2;
+        specs.push_back(std::move(s));
+    }
+    if (specs.empty()) {
+        specs = codes::NormativaEngine::crear_hipotesis_por_defecto(
+            false, obra.datos_generales().con_sismo_dinamico, false);
+    }
+
+    codes::ParametrosGeneracionCombinaciones pcomb{};
+    pcomb.incluir_combinaciones_sismicas = obra.datos_generales().con_sismo_dinamico;
+    pcomb.incluir_els_desplazamientos = false;
+    pcomb.incluir_tensiones_terreno = false;
+    const auto generadas = codes::NormativaEngine::generar_combinaciones(specs, pcomb);
+
+    std::uint32_t next_id = 1;
+    for (const auto& cg : generadas) {
+        if (cg.situacion != codes::SituacionProyecto::ELU_PersistenteTransitoria &&
+            cg.situacion != codes::SituacionProyecto::ELU_Sismica &&
+            cg.situacion != codes::SituacionProyecto::AnalisisNoLineal) {
+            continue;
+        }
+        EntradaCombinacionNoLineal item{};
+        item.id = next_id++;
+        item.nombre_formula = cg.nombre_formula;
+        item.situacion = cg.situacion;
+        for (const auto& t : cg.terminos) {
+            if (std::abs(t.coeficiente) > 1.0e-6) {
+                item.factores_hipotesis.emplace_back(t.hipotesis_id, t.coeficiente);
+            }
+        }
+        item.activa_para_calculo = (combinaciones_anl_.size() < 6);
+        item.incluir_efectos_pdelta = true;
+        item.incluir_tirantes_y_levantamiento = true;
+        combinaciones_anl_.push_back(std::move(item));
+        if (combinaciones_anl_.size() >= 12) {
+            break;
+        }
+    }
+
+    if (combinaciones_anl_.empty()) {
+        EntradaCombinacionNoLineal def{};
+        def.id = 1;
+        def.nombre_formula = "1.35·PP";
+        def.situacion = codes::SituacionProyecto::ELU_PersistenteTransitoria;
+        def.factores_hipotesis = {{1, 1.35}};
+        def.activa_para_calculo = true;
+        combinaciones_anl_.push_back(std::move(def));
+    }
+
+    if (selected_comb_idx_ >= combinaciones_anl_.size()) {
+        selected_comb_idx_ = 0;
+    }
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::load_from_obra(
+    const model::Obra& obra,
+    solver::SolverSummary& solver_results,
+    std::size_t initial_tab,
+    std::vector<std::uint32_t> selected_bar_ids) {
+    active_tab_idx_ = initial_tab % 3;
+    selected_bar_ids_ = std::move(selected_bar_ids);
+    aplicar_solo_seleccion_ = !selected_bar_ids_.empty();
+
+    sync_nonlinear_combinations_from_obra(obra);
+
+    if (grupos_pandeo_.empty()) {
+        GrupoAnalisisPandeo g_all{};
+        g_all.id = next_grupo_id_++;
+        g_all.nombre = "Modelo Completo 3D";
+        g_all.incluye_modelo_completo = true;
+        g_all.num_modos_pandeo = 4;
+        for (const auto& b : obra.estructura().barras) {
+            g_all.barra_ids.push_back(b.id);
+        }
+        for (const auto& c : combinaciones_anl_) {
+            if (c.activa_para_calculo) {
+                g_all.combinacion_ids_activas.push_back(c.id);
+            }
+        }
+        grupos_pandeo_.push_back(std::move(g_all));
+
+        std::vector<std::uint32_t> cols_and_rafters;
+        for (const auto& b : obra.estructura().barras) {
+            if (!b.es_tirante && b.tipo_estructural == model::TipoBarraEstructural::ColumnaPilar) {
+                cols_and_rafters.push_back(b.id);
+            }
+        }
+        if (!cols_and_rafters.empty()) {
+            GrupoAnalisisPandeo g_pil{};
+            g_pil.id = next_grupo_id_++;
+            g_pil.nombre = "Subgrupo Pilares Principales";
+            g_pil.incluye_modelo_completo = false;
+            g_pil.barra_ids = std::move(cols_and_rafters);
+            g_pil.combinacion_ids_activas = {1};
+            g_pil.num_modos_pandeo = 3;
+            grupos_pandeo_.push_back(std::move(g_pil));
+        }
+    } else {
+        if (!grupos_pandeo_.empty() && grupos_pandeo_.front().incluye_modelo_completo) {
+            grupos_pandeo_.front().barra_ids.clear();
+            for (const auto& b : obra.estructura().barras) {
+                grupos_pandeo_.front().barra_ids.push_back(b.id);
+            }
+        }
+    }
+
+    if (selected_grupo_idx_ >= grupos_pandeo_.size()) {
+        selected_grupo_idx_ = 0;
+    }
+
+    recalcular_tabla_comparativa_betas(obra);
+    if (!obra.estructura().barras.empty()) {
+        ejecutar_calculo_no_lineal_en_vivo(obra, solver_results);
+        ejecutar_pandeo_grupo_seleccionado(obra, solver_results);
+    }
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::set_selected_combinacion_index(std::size_t idx) noexcept {
+    if (!combinaciones_anl_.empty()) {
+        selected_comb_idx_ = idx % combinaciones_anl_.size();
+    } else {
+        selected_comb_idx_ = 0;
+    }
+}
+
+bool DialogoAnalisisNoLinealYPandeoBarras::set_combinacion_activa(std::size_t idx, bool activa) noexcept {
+    if (idx >= combinaciones_anl_.size()) {
+        return false;
+    }
+    combinaciones_anl_[idx].activa_para_calculo = activa;
+    return true;
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::toggle_combinacion_activa(std::size_t idx) noexcept {
+    if (idx < combinaciones_anl_.size()) {
+        combinaciones_anl_[idx].activa_para_calculo = !combinaciones_anl_[idx].activa_para_calculo;
+    }
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::activar_todas_las_combinaciones(bool activas) noexcept {
+    for (auto& c : combinaciones_anl_) {
+        c.activa_para_calculo = activas;
+    }
+}
+
+const std::vector<FilaResultadoCombinacionANL>&
+DialogoAnalisisNoLinealYPandeoBarras::ejecutar_calculo_no_lineal_en_vivo(
+    const model::Obra& obra,
+    solver::SolverSummary& solver_results) {
+    resultados_anl_.clear();
+    gamma_z_maximo_ = 1.0;
+
+    if (obra.estructura().barras.empty()) {
+        ultimo_mensaje_ = "Análisis No Lineal / P-Delta: no hay barras en la estructura.";
+        return resultados_anl_;
+    }
+
+    solver::SecondOrderPDeltaResult worst_pdelta{};
+    bool has_any = false;
+    std::size_t total_tirantes_off = 0;
+    std::size_t total_uplifts = 0;
+
+    for (const auto& comb : combinaciones_anl_) {
+        if (!comb.activa_para_calculo || comb.factores_hipotesis.empty()) {
+            continue;
+        }
+        FilaResultadoCombinacionANL row{};
+        row.combinacion_id = comb.id;
+        row.nombre_combinacion = comb.nombre_formula;
+
+        if (comb.incluir_efectos_pdelta) {
+            const auto pd = solver::SolverEngine::analyze_second_order_pdelta(
+                obra, comb.factores_hipotesis, max_iteraciones_anl_, tolerancia_rel_anl_);
+            row.converged_pdelta = pd.converged;
+            row.iteraciones_pdelta = pd.iteraciones;
+            row.indice_estabilidad_gamma_z = pd.indice_estabilidad_gamma_z;
+            row.factor_amplificacion_pdelta = pd.factor_amplificacion_aplicado;
+            row.requiere_segundo_orden = pd.requiere_segundo_orden;
+            row.estructura_inestable = pd.estructura_inestable;
+            for (const auto& dn : pd.resultado_amplificado.desplazamientos_nudos) {
+                row.desplazamiento_maximo_mm = std::max(
+                    row.desplazamiento_maximo_mm, dn.desplazamiento_total_m() * 1000.0);
+            }
+            if (!has_any || pd.indice_estabilidad_gamma_z >= worst_pdelta.indice_estabilidad_gamma_z) {
+                worst_pdelta = pd;
+                has_any = true;
+            }
+            gamma_z_maximo_ = std::max(gamma_z_maximo_, pd.indice_estabilidad_gamma_z);
+        }
+
+        if (comb.incluir_tirantes_y_levantamiento) {
+            const auto nl = solver::SolverEngine::analyze_nonlinear_tension_only_and_uplift(
+                obra, comb.factores_hipotesis, metodo_tirantes_, max_iteraciones_anl_);
+            row.converged_no_lineal = nl.converged;
+            row.iteraciones_no_lineal = nl.iteraciones;
+            row.tirantes_desactivados_por_compresion = nl.tirantes_desactivados_por_compresion;
+            row.puntales_desactivados_por_traccion = nl.puntales_desactivados_por_traccion;
+            row.apoyos_levantados_sin_contacto = nl.apoyos_levantados_sin_contacto;
+            total_tirantes_off += nl.tirantes_desactivados_por_compresion.size();
+            total_uplifts += nl.apoyos_levantados_sin_contacto.size();
+            for (const auto& dn : nl.resultado_equilibrio.desplazamientos_nudos) {
+                row.desplazamiento_maximo_mm = std::max(
+                    row.desplazamiento_maximo_mm, dn.desplazamiento_total_m() * 1000.0);
+            }
+        }
+
+        resultados_anl_.push_back(std::move(row));
+    }
+
+    if (has_any) {
+        solver_results.analisis_pdelta = worst_pdelta;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(3)
+        << "Análisis No Lineal y 2.º Orden (P-Delta) completado: "
+        << resultados_anl_.size() << " combinaciones analizadas | γ_z,máx = "
+        << gamma_z_maximo_
+        << (gamma_z_maximo_ > 1.10 ? " [Requiere 2.º orden]" : " [Estable]")
+        << " | Tirantes comprimidos desactivados (acum.): " << total_tirantes_off
+        << " | Apoyos con levantamiento (acum.): " << total_uplifts << ".";
+    ultimo_mensaje_ = oss.str();
+    return resultados_anl_;
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::set_selected_grupo_pandeo_index(std::size_t idx) noexcept {
+    if (!grupos_pandeo_.empty()) {
+        selected_grupo_idx_ = idx % grupos_pandeo_.size();
+    } else {
+        selected_grupo_idx_ = 0;
+    }
+}
+
+std::uint32_t DialogoAnalisisNoLinealYPandeoBarras::crear_grupo_analisis_pandeo(
+    const model::Obra& obra,
+    std::string_view nombre,
+    const std::vector<std::uint32_t>& subconjunto_barras,
+    std::uint32_t num_modos) {
+    GrupoAnalisisPandeo grp{};
+    grp.id = next_grupo_id_++;
+    grp.nombre = nombre.empty() ? ("Grupo de Pandeo #" + std::to_string(grp.id)) : std::string(nombre);
+    grp.num_modos_pandeo = std::clamp(num_modos, 1u, 12u);
+
+    if (subconjunto_barras.empty()) {
+        grp.incluye_modelo_completo = true;
+        for (const auto& b : obra.estructura().barras) {
+            grp.barra_ids.push_back(b.id);
+        }
+    } else {
+        grp.incluye_modelo_completo = false;
+        for (std::uint32_t bid : subconjunto_barras) {
+            if (obra.find_barra(bid) != nullptr) {
+                grp.barra_ids.push_back(bid);
+            }
+        }
+    }
+
+    for (const auto& c : combinaciones_anl_) {
+        if (c.activa_para_calculo) {
+            grp.combinacion_ids_activas.push_back(c.id);
+        }
+    }
+    if (grp.combinacion_ids_activas.empty()) {
+        grp.combinacion_ids_activas.push_back(1);
+    }
+
+    grupos_pandeo_.push_back(grp);
+    selected_grupo_idx_ = grupos_pandeo_.size() - 1;
+    ultimo_mensaje_ = "Grupo de análisis de pandeo '" + grp.nombre + "' creado (" +
+                      std::to_string(grp.barra_ids.size()) + " barras).";
+    return grp.id;
+}
+
+bool DialogoAnalisisNoLinealYPandeoBarras::editar_subconjunto_barras_grupo(
+    std::uint32_t grupo_id,
+    const std::vector<std::uint32_t>& nuevas_barras,
+    bool modelo_completo) {
+    for (auto& g : grupos_pandeo_) {
+        if (g.id == grupo_id) {
+            g.incluye_modelo_completo = modelo_completo;
+            g.barra_ids = nuevas_barras;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DialogoAnalisisNoLinealYPandeoBarras::eliminar_grupo_pandeo_por_id(std::uint32_t grupo_id) {
+    if (grupos_pandeo_.size() <= 1) {
+        return false; // Mantener al menos un grupo base
+    }
+    const auto it = std::find_if(grupos_pandeo_.begin(), grupos_pandeo_.end(),
+                                 [grupo_id](const GrupoAnalisisPandeo& g) { return g.id == grupo_id; });
+    if (it == grupos_pandeo_.end()) {
+        return false;
+    }
+    grupos_pandeo_.erase(it);
+    if (selected_grupo_idx_ >= grupos_pandeo_.size()) {
+        selected_grupo_idx_ = grupos_pandeo_.size() - 1;
+    }
+    return true;
+}
+
+bool DialogoAnalisisNoLinealYPandeoBarras::eliminar_grupo_pandeo_seleccionado() {
+    if (selected_grupo_idx_ >= grupos_pandeo_.size()) {
+        return false;
+    }
+    return eliminar_grupo_pandeo_por_id(grupos_pandeo_[selected_grupo_idx_].id);
+}
+
+double DialogoAnalisisNoLinealYPandeoBarras::ejecutar_pandeo_grupo_seleccionado(
+    const model::Obra& obra,
+    solver::SolverSummary& solver_results) {
+    if (grupos_pandeo_.empty() || obra.estructura().barras.empty()) {
+        return 0.0;
+    }
+    auto& grp = grupos_pandeo_[selected_grupo_idx_ % grupos_pandeo_.size()];
+
+    std::vector<std::pair<std::uint32_t, double>> factores = {{1, 1.35}};
+    if (!combinaciones_anl_.empty()) {
+        for (const auto& c : combinaciones_anl_) {
+            if (c.activa_para_calculo && !c.factores_hipotesis.empty()) {
+                factores = c.factores_hipotesis;
+                break;
+            }
+        }
+    }
+
+    const auto buck = solver::SolverEngine::analyze_global_buckling(
+        obra, factores, grp.num_modos_pandeo);
+    solver_results.analisis_pandeo_global = buck;
+    grp.calculado = buck.converged;
+    grp.lambda_cr_minimo = buck.lambda_cr_minimo;
+    grp.exige_segundo_orden_ec3 = (buck.lambda_cr_minimo > 0.0 && buck.lambda_cr_minimo < 10.0);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "Grupo de pandeo '" << grp.nombre << "' (" << grp.barra_ids.size()
+        << " barras): λ_cr,mín = " << grp.lambda_cr_minimo
+        << (grp.exige_segundo_orden_ec3 ? " [Exige 2.º orden EC3]" : " [Estable λ_cr >= 10]");
+    ultimo_mensaje_ = oss.str();
+    return grp.lambda_cr_minimo;
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::set_estructura_traslacional_xy(
+    const model::Obra& obra,
+    bool traslacional) {
+    traslacional_xy_ = traslacional;
+    recalcular_tabla_comparativa_betas(obra);
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::set_estructura_traslacional_xz(
+    const model::Obra& obra,
+    bool traslacional) {
+    traslacional_xz_ = traslacional;
+    recalcular_tabla_comparativa_betas(obra);
+}
+
+void DialogoAnalisisNoLinealYPandeoBarras::recalcular_tabla_comparativa_betas(
+    const model::Obra& obra) {
+    tabla_betas_.clear();
+    const auto& barras = obra.estructura().barras;
+    if (barras.empty()) {
+        return;
+    }
+
+    // Calcular coeficientes de coacción rotacional k1, k2 en [0, 1] por nudo y plano (Wood / EC3 Anexo E)
+    auto calc_k_nudo = [&](const model::Barra3d& bar, std::uint32_t nudo_id, bool es_extremo_ini, bool plano_xy) noexcept -> double {
+        const auto* nudo = obra.find_nudo(nudo_id);
+        if (!nudo) return 0.5;
+        const double emp_bar = plano_xy
+            ? (es_extremo_ini ? bar.empotramiento.emp_xy_ini : bar.empotramiento.emp_xy_fin)
+            : (es_extremo_ini ? bar.empotramiento.emp_xz_ini : bar.empotramiento.emp_xz_fin);
+        if (emp_bar < 0.05 || !nudo->empotrado_interior ||
+            nudo->tipo_vinc_int == model::TipoVinculacionInterior::Articulado) {
+            return 0.0; // Articulación en extremo
+        }
+        if (nudo->vinc_ext == model::VinculacionExterior::Empotrado) {
+            return std::clamp(0.92 * emp_bar * nudo->grado_empotramiento_interior, 0.0, 1.0);
+        }
+        if (nudo->vinc_ext == model::VinculacionExterior::ArticuladoFijo ||
+            nudo->vinc_ext == model::VinculacionExterior::DeslizaderaPlanoXY ||
+            nudo->vinc_ext == model::VinculacionExterior::DeslizaderaPlanoXZ ||
+            nudo->vinc_ext == model::VinculacionExterior::DeslizaderaPlanoYZ) {
+            return 0.05;
+        }
+
+        const double len_self = std::max(0.25, obra.longitud_barra_m(bar.id));
+        const auto* prof_self = obra.estructura().biblioteca_perfiles.find_profile(bar.perfil);
+        const double i_self = prof_self ? (plano_xy ? prof_self->iz_m4() : prof_self->iy_m4()) : 1.0e-5;
+        const double kc_self = std::max(1.0e-9, i_self / len_self);
+
+        double k_restrain = 0.0;
+        double k_columns = kc_self;
+        for (const auto& other : barras) {
+            if (other.id == bar.id || other.es_tirante) continue;
+            if (other.nudo_inicial_id != nudo_id && other.nudo_final_id != nudo_id) continue;
+            const double lo = std::max(0.25, obra.longitud_barra_m(other.id));
+            const auto* po = obra.estructura().biblioteca_perfiles.find_profile(other.perfil);
+            const double io = po ? (plano_xy ? po->iz_m4() : po->iy_m4()) : 1.0e-5;
+            const bool other_ini = (other.nudo_inicial_id == nudo_id);
+            const double emp_o = plano_xy
+                ? (other_ini ? other.empotramiento.emp_xy_ini : other.empotramiento.emp_xy_fin)
+                : (other_ini ? other.empotramiento.emp_xz_ini : other.empotramiento.emp_xz_fin);
+            if (emp_o < 0.05) continue;
+
+            if (other.tipo_estructural == model::TipoBarraEstructural::ColumnaPilar &&
+                bar.tipo_estructural == model::TipoBarraEstructural::ColumnaPilar) {
+                k_columns += emp_o * (io / lo);
+            } else {
+                k_restrain += emp_o * (io / lo);
+            }
+        }
+        const double eta_restraint = k_restrain / std::max(1.0e-9, k_columns + k_restrain);
+        return std::clamp(eta_restraint * emp_bar * nudo->grado_empotramiento_interior, 0.05, 0.98);
+    };
+
+    for (const auto& b : barras) {
+        FilaComparativaBetaBarra row{};
+        row.barra_id = b.id;
+        row.referencia_barra = "B" + std::to_string(b.id);
+        row.perfil = b.perfil;
+        row.longitud_m = obra.longitud_barra_m(b.id);
+        row.es_tirante = b.es_tirante;
+        row.beta_xy_actual = b.pandeo.beta_xy;
+        row.beta_xz_actual = b.pandeo.beta_xz;
+
+        if (b.es_tirante) {
+            row.k1_xy = row.k2_xy = row.k1_xz = row.k2_xz = 0.0;
+            row.beta_xy_wood_propuesto = 0.0;
+            row.beta_xz_wood_propuesto = 0.0;
+            row.lk_xy_propuesto_m = 0.0;
+            row.lk_xz_propuesto_m = 0.0;
+        } else {
+            row.k1_xy = calc_k_nudo(b, b.nudo_inicial_id, true, true);
+            row.k2_xy = calc_k_nudo(b, b.nudo_final_id, false, true);
+            row.k1_xz = calc_k_nudo(b, b.nudo_inicial_id, true, false);
+            row.k2_xz = calc_k_nudo(b, b.nudo_final_id, false, false);
+
+            row.beta_xy_wood_propuesto = traslacional_xy_
+                ? calcular_vpandeo_beta_traslacional_cype(row.k1_xy, row.k2_xy)
+                : calcular_vpandeo_beta_intraslacional_cype(row.k1_xy, row.k2_xy);
+            row.beta_xz_wood_propuesto = traslacional_xz_
+                ? calcular_vpandeo_beta_traslacional_cype(row.k1_xz, row.k2_xz)
+                : calcular_vpandeo_beta_intraslacional_cype(row.k1_xz, row.k2_xz);
+            row.lk_xy_propuesto_m = row.beta_xy_wood_propuesto * row.longitud_m;
+            row.lk_xz_propuesto_m = row.beta_xz_wood_propuesto * row.longitud_m;
+        }
+        tabla_betas_.push_back(std::move(row));
+    }
+}
+
+std::size_t DialogoAnalisisNoLinealYPandeoBarras::aplicar_coeficientes_beta_a_obra(
+    model::Obra& obra,
+    bool forzar_solo_seleccion) {
+    recalcular_tabla_comparativa_betas(obra);
+    const bool solo_sel = (forzar_solo_seleccion || aplicar_solo_seleccion_) && !selected_bar_ids_.empty();
+
+    std::size_t actualizadas = 0;
+    for (const auto& row : tabla_betas_) {
+        if (solo_sel) {
+            const bool in_sel = std::find(
+                selected_bar_ids_.begin(), selected_bar_ids_.end(), row.barra_id) != selected_bar_ids_.end();
+            if (!in_sel) continue;
+        }
+        auto* b = obra.find_barra_mut(row.barra_id);
+        if (!b) continue;
+
+        if (row.es_tirante) {
+            b->pandeo.modo_xy = model::ModoCalculoPandeo::SinPandeo;
+            b->pandeo.modo_xz = model::ModoCalculoPandeo::SinPandeo;
+            b->pandeo.beta_xy = 0.0;
+            b->pandeo.beta_xz = 0.0;
+            b->pandeo.lk_xy_m = 0.0;
+            b->pandeo.lk_xz_m = 0.0;
+        } else {
+            b->pandeo.modo_xy = traslacional_xy_
+                ? model::ModoCalculoPandeo::AutoTraslacional
+                : model::ModoCalculoPandeo::AutoIntraslacional;
+            b->pandeo.modo_xz = traslacional_xz_
+                ? model::ModoCalculoPandeo::AutoTraslacional
+                : model::ModoCalculoPandeo::AutoIntraslacional;
+            b->pandeo.beta_xy = row.beta_xy_wood_propuesto;
+            b->pandeo.beta_xz = row.beta_xz_wood_propuesto;
+            b->pandeo.lk_xy_m = row.lk_xy_propuesto_m;
+            b->pandeo.lk_xz_m = row.lk_xz_propuesto_m;
+            ++actualizadas;
+        }
+    }
+
+    recalcular_tabla_comparativa_betas(obra);
+    ultimo_mensaje_ = "Asignación automática de coeficientes β (Wood / elements.dll): " +
+                      std::to_string(actualizadas) + " barras actualizadas (" +
+                      (solo_sel ? "solo selección" : "estructura completa") + ").";
+    return actualizadas;
+}
+
+// ----------------------------------------------------------------------------
+// 2. A-062: DialogoVisorIncidenciasYEmpresillado (`Calculo_mostrar_errores`,
+//    `Calculo_MostrarErrores`, `uaut_consultar_incidencias`, `Calculo_Empresillado`,
+//    `gestcomp.dll`, `piezamet.dll`)
+// ----------------------------------------------------------------------------
+
+std::string_view DialogoVisorIncidenciasYEmpresillado::nombre_subsistema(
+    SubsistemaIncidenciaCalculo s) noexcept {
+    switch (s) {
+        case SubsistemaIncidenciaCalculo::Todos:                 return "Todos los subsistemas";
+        case SubsistemaIncidenciaCalculo::BarrasEluElsFuego:     return "Barras ELU/ELS/Fuego";
+        case SubsistemaIncidenciaCalculo::PilaresYVigasHormigon: return "Pilares y Vigas H.A.";
+        case SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje: return "Uniones y Placas Anclaje";
+        case SubsistemaIncidenciaCalculo::Cimentacion:           return "Cimentación";
+    }
+    return "Todos los subsistemas";
+}
+
+std::string_view DialogoVisorIncidenciasYEmpresillado::nombre_severidad(
+    SeveridadIncidenciaCalculo s) noexcept {
+    switch (s) {
+        case SeveridadIncidenciaCalculo::Todas:         return "Todas";
+        case SeveridadIncidenciaCalculo::ErrorNoCumple: return "Error (No cumple)";
+        case SeveridadIncidenciaCalculo::Aviso:         return "Aviso";
+        case SeveridadIncidenciaCalculo::Informacion:   return "Información";
+    }
+    return "Todas";
+}
+
+void DialogoVisorIncidenciasYEmpresillado::load_and_evaluate(
+    model::Obra& obra,
+    solver::SolverSummary& solver_results,
+    codes::ResumenComprobacionObra& design_summary,
+    const std::vector<connections::PlacaAnclaje3d>& baseplates,
+    const std::vector<connections::UnionEstructural3d>& connections,
+    const foundation::ModeloCompletoCimentacion& foundation_model,
+    std::size_t initial_tab,
+    SubsistemaIncidenciaCalculo initial_filter,
+    std::uint32_t target_barra_id) {
+    active_tab_idx_ = initial_tab % 2;
+    filtro_subsistema_ = initial_filter;
+    filtro_severidad_ = SeveridadIncidenciaCalculo::Todas;
+
+    if (solver_results.resultados_hipotesis.empty() && !obra.estructura().barras.empty()) {
+        solver_results = solver::SolverEngine::analyze_linear_static(obra);
+    }
+    if (design_summary.comprobaciones_barras.empty() && !obra.estructura().barras.empty()) {
+        design_summary = codes::MemberDesignEngine::comprobar_todas_las_barras(obra, solver_results);
+    }
+
+    recopilar_incidencias_globales(
+        obra, solver_results, design_summary, baseplates, connections, foundation_model);
+
+    if (target_barra_id != 0 && obra.find_barra(target_barra_id) != nullptr) {
+        barra_emp_id_ = target_barra_id;
+    } else if (barra_emp_id_ == 0 || obra.find_barra(barra_emp_id_) == nullptr) {
+        barra_emp_id_ = 0;
+        for (const auto& b : obra.estructura().barras) {
+            if (!b.es_tirante) {
+                barra_emp_id_ = b.id;
+                break;
+            }
+        }
+        if (barra_emp_id_ == 0 && !obra.estructura().barras.empty()) {
+            barra_emp_id_ = obra.estructura().barras.front().id;
+        }
+    }
+    if (barra_emp_id_ != 0) {
+        seleccionar_barra_empresillado(obra, solver_results, barra_emp_id_);
+    }
+}
+
+void DialogoVisorIncidenciasYEmpresillado::recopilar_incidencias_globales(
+    model::Obra& obra,
+    const solver::SolverSummary& /*solver_results*/,
+    const codes::ResumenComprobacionObra& design_summary,
+    const std::vector<connections::PlacaAnclaje3d>& baseplates,
+    const std::vector<connections::UnionEstructural3d>& connections,
+    const foundation::ModeloCompletoCimentacion& foundation_model) {
+    todas_incidencias_.clear();
+    std::uint32_t next_id = 1;
+
+    // 1. Subsistema: Barras ELU / ELS / Fuego (`compsec.dll`, `gestcomp.dll`)
+    for (const auto& cb : design_summary.comprobaciones_barras) {
+        core::Vec3d mid{0.0, 0.0, 0.0};
+        if (const auto* b = obra.find_barra(cb.barra_id)) {
+            const auto* ni = obra.find_nudo(b->nudo_inicial_id);
+            const auto* nf = obra.find_nudo(b->nudo_final_id);
+            if (ni && nf) {
+                mid = (ni->pos + nf->pos) * 0.5;
+            }
+        }
+
+        if (!cb.cumple_global) {
+            EntradaIncidenciaGlobal inc{};
+            inc.id = next_id++;
+            inc.subsistema = SubsistemaIncidenciaCalculo::BarrasEluElsFuego;
+            inc.severidad = SeveridadIncidenciaCalculo::ErrorNoCumple;
+            inc.kind_entidad = cad::EntityKind::Barra;
+            inc.elemento_id = cb.barra_id;
+            inc.referencia_elemento = "Barra B" + std::to_string(cb.barra_id) + " (" + cb.perfil_referencia + ")";
+            inc.articulo_o_criterio = cb.articulo_pesimo_titulo.empty() ? "ELU/ELS" : cb.articulo_pesimo_titulo;
+            inc.aprovechamiento_pct = cb.aprovechamiento_global_max_pct;
+            inc.descripcion_detallada = "Supera capacidad normativa (" + cb.norma_aplicada +
+                "): η = " + std::to_string(core::round_decimals(cb.aprovechamiento_global_max_pct, 1)) +
+                "% [ELU=" + std::to_string(core::round_decimals(cb.aprovechamiento_elu_max_pct, 1)) +
+                "%, ELS=" + std::to_string(core::round_decimals(cb.aprovechamiento_els_max_pct, 1)) + "%].";
+            inc.punto_enfoque_3d = mid;
+            todas_incidencias_.push_back(std::move(inc));
+        } else if (cb.aprovechamiento_global_max_pct >= 80.0) {
+            EntradaIncidenciaGlobal inc{};
+            inc.id = next_id++;
+            inc.subsistema = SubsistemaIncidenciaCalculo::BarrasEluElsFuego;
+            inc.severidad = SeveridadIncidenciaCalculo::Aviso;
+            inc.kind_entidad = cad::EntityKind::Barra;
+            inc.elemento_id = cb.barra_id;
+            inc.referencia_elemento = "Barra B" + std::to_string(cb.barra_id) + " (" + cb.perfil_referencia + ")";
+            inc.articulo_o_criterio = cb.articulo_pesimo_titulo;
+            inc.aprovechamiento_pct = cb.aprovechamiento_global_max_pct;
+            inc.descripcion_detallada = "Cumple con aprovechamiento elevado (η = " +
+                std::to_string(core::round_decimals(cb.aprovechamiento_global_max_pct, 1)) + "% >= 80%).";
+            inc.punto_enfoque_3d = mid;
+            todas_incidencias_.push_back(std::move(inc));
+        }
+    }
+
+    // 2. Subsistema: Pilares y Vigas de Hormigón Armado (`pilares.dll`, `porvigas.dll`, `comphorm.dll`)
+    for (const auto& pil : obra.estructura().pilares) {
+        if (pil.tramos.empty()) continue;
+        const auto& tr = pil.tramos.front();
+        const auto ver = model::ConcreteStructureEngine::verificar_tramo_pilar(
+            tr, 0.0, 1.30, obra.datos_generales().con_sismo_dinamico);
+        EntradaIncidenciaGlobal inc{};
+        inc.id = next_id++;
+        inc.subsistema = SubsistemaIncidenciaCalculo::PilaresYVigasHormigon;
+        inc.severidad = ver.cumple_global ? SeveridadIncidenciaCalculo::Informacion
+                                          : SeveridadIncidenciaCalculo::ErrorNoCumple;
+        inc.kind_entidad = cad::EntityKind::Barra;
+        inc.elemento_id = tr.barra_3d_id != 0 ? tr.barra_3d_id : pil.id;
+        inc.referencia_elemento = "Pilar H.A. " + pil.referencia;
+        inc.articulo_o_criterio = "EC2 / CE-21 Flexocompresión y Estribos";
+        inc.aprovechamiento_pct = ver.aprovechamiento_maximo * 100.0;
+        inc.descripcion_detallada = ver.mensajes_comprobacion.empty()
+            ? "Tramo de pilar H.A. verificado satisfactoriamente."
+            : ver.mensajes_comprobacion.front();
+        inc.punto_enfoque_3d = {pil.pos_planta_xy.x, pil.pos_planta_xy.y, 0.5 * (tr.cota_inf_m + tr.cota_sup_m)};
+        todas_incidencias_.push_back(std::move(inc));
+    }
+
+    for (const auto& pv : obra.estructura().porticos_vigas) {
+        if (pv.vanos.empty()) continue;
+        const auto& vn = pv.vanos.front();
+        const auto ver = model::ConcreteStructureEngine::verificar_vano_viga(
+            vn, 5.0, 25.0, 1.25, obra.datos_generales().con_sismo_dinamico);
+        EntradaIncidenciaGlobal inc{};
+        inc.id = next_id++;
+        inc.subsistema = SubsistemaIncidenciaCalculo::PilaresYVigasHormigon;
+        inc.severidad = ver.cumple_global ? SeveridadIncidenciaCalculo::Informacion
+                                          : SeveridadIncidenciaCalculo::ErrorNoCumple;
+        inc.kind_entidad = cad::EntityKind::Barra;
+        inc.elemento_id = vn.barra_3d_id != 0 ? vn.barra_3d_id : pv.id;
+        inc.referencia_elemento = "Pórtico Viga H.A. " + pv.referencia;
+        inc.articulo_o_criterio = "EC2 / CE-21 Flexión, Fisuración y Cortante";
+        inc.aprovechamiento_pct = (ver.cortante_disenyo_capacidad_kn / std::max(1.0, ver.cortante_resistente_vrd_kn)) * 100.0;
+        inc.descripcion_detallada = ver.errores_valoracion.empty()
+            ? "Vano de viga H.A. verificado satisfactoriamente."
+            : ver.errores_valoracion.front();
+        todas_incidencias_.push_back(std::move(inc));
+    }
+
+    // 3. Subsistema: Uniones y Placas de Anclaje (`uniones.dll`, `placancl.dll`)
+    for (const auto& u : connections) {
+        if (!u.cumple_global || u.aprovechamiento_max_pct >= 80.0) {
+            EntradaIncidenciaGlobal inc{};
+            inc.id = next_id++;
+            inc.subsistema = SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje;
+            inc.severidad = !u.cumple_global ? SeveridadIncidenciaCalculo::ErrorNoCumple
+                                             : SeveridadIncidenciaCalculo::Aviso;
+            inc.kind_entidad = cad::EntityKind::Nudo;
+            inc.elemento_id = u.nudo_id != 0 ? u.nudo_id : u.id;
+            inc.referencia_elemento = "Unión " + u.referencia + " (N" + std::to_string(u.nudo_id) + ")";
+            inc.articulo_o_criterio = "EN 1993-1-8 / CTE DB SE-A Uniones";
+            inc.aprovechamiento_pct = u.aprovechamiento_max_pct;
+            inc.descripcion_detallada = !u.cumple_global
+                ? ("Unión supera capacidad resistente (η = " + std::to_string(core::round_decimals(u.aprovechamiento_max_pct, 1)) + "%).")
+                : ("Unión con aprovechamiento η = " + std::to_string(core::round_decimals(u.aprovechamiento_max_pct, 1)) + "%.");
+            if (const auto* nd = obra.find_nudo(u.nudo_id)) {
+                inc.punto_enfoque_3d = nd->pos;
+            }
+            todas_incidencias_.push_back(std::move(inc));
+        }
+    }
+    for (const auto& pl : baseplates) {
+        const auto& rc = pl.ultima_comprobacion;
+        if (!rc.cumple_global || rc.aprovechamiento_max_pct >= 80.0) {
+            EntradaIncidenciaGlobal inc{};
+            inc.id = next_id++;
+            inc.subsistema = SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje;
+            inc.severidad = !rc.cumple_global ? SeveridadIncidenciaCalculo::ErrorNoCumple
+                                              : SeveridadIncidenciaCalculo::Aviso;
+            inc.kind_entidad = cad::EntityKind::Nudo;
+            inc.elemento_id = pl.nudo_id;
+            inc.referencia_elemento = "Placa Anclaje N" + std::to_string(pl.nudo_id) + " (" + pl.perfil_pilar + ")";
+            inc.articulo_o_criterio = rc.comprobacion_critica.empty() ? "EN 1993-1-8 Placa Base" : rc.comprobacion_critica;
+            inc.aprovechamiento_pct = rc.aprovechamiento_max_pct;
+            inc.descripcion_detallada = !rc.cumple_global
+                ? ("Placa de anclaje no cumple (η = " + std::to_string(core::round_decimals(rc.aprovechamiento_max_pct, 1)) + "%).")
+                : ("Placa de anclaje verificada (η = " + std::to_string(core::round_decimals(rc.aprovechamiento_max_pct, 1)) + "%).");
+            if (const auto* nd = obra.find_nudo(pl.nudo_id)) {
+                inc.punto_enfoque_3d = nd->pos;
+            }
+            todas_incidencias_.push_back(std::move(inc));
+        }
+    }
+
+    // 4. Subsistema: Cimentación — Zapatas, Encepados y Vigas (`zptipos.dll`, `encepado.dll`, `vigacim.dll`)
+    for (std::size_t i = 0; i < foundation_model.resultados_zapatas.size(); ++i) {
+        const auto& rz = foundation_model.resultados_zapatas[i];
+        const double eta_pct = rz.aprovechamiento_maximo * 100.0;
+        if (!rz.cumple_global || eta_pct >= 80.0) {
+            EntradaIncidenciaGlobal inc{};
+            inc.id = next_id++;
+            inc.subsistema = SubsistemaIncidenciaCalculo::Cimentacion;
+            inc.severidad = !rz.cumple_global ? SeveridadIncidenciaCalculo::ErrorNoCumple
+                                              : SeveridadIncidenciaCalculo::Aviso;
+            inc.kind_entidad = cad::EntityKind::Nudo;
+            std::uint32_t nid = rz.zapata_id;
+            core::Vec3d p3d{0.0, 0.0, 0.0};
+            if (i < foundation_model.zapatas.size()) {
+                const auto& zp = foundation_model.zapatas[i];
+                p3d = {zp.centro_planta_m.x, zp.centro_planta_m.y, 0.0};
+                if (!zp.nudos_arranque_ids.empty()) nid = zp.nudos_arranque_ids.front();
+            }
+            inc.elemento_id = nid;
+            inc.referencia_elemento = "Zapata " + rz.referencia;
+            inc.articulo_o_criterio = "CTE DB SE-C / EC2 Tensión y Flexión";
+            inc.aprovechamiento_pct = eta_pct;
+            inc.descripcion_detallada = !rz.cumple_global
+                ? ("Zapata no cumple tensión admisible o estado límite estructural (η = " + std::to_string(core::round_decimals(eta_pct, 1)) + "%).")
+                : ("Zapata verificada con aprovechamiento η = " + std::to_string(core::round_decimals(eta_pct, 1)) + "%.");
+            inc.punto_enfoque_3d = p3d;
+            todas_incidencias_.push_back(std::move(inc));
+        }
+    }
+    for (std::size_t i = 0; i < foundation_model.resultados_encepados.size(); ++i) {
+        const auto& re = foundation_model.resultados_encepados[i];
+        const double eta_pct = re.aprovechamiento_maximo * 100.0;
+        if (!re.cumple_global || eta_pct >= 80.0) {
+            EntradaIncidenciaGlobal inc{};
+            inc.id = next_id++;
+            inc.subsistema = SubsistemaIncidenciaCalculo::Cimentacion;
+            inc.severidad = !re.cumple_global ? SeveridadIncidenciaCalculo::ErrorNoCumple
+                                              : SeveridadIncidenciaCalculo::Aviso;
+            inc.kind_entidad = cad::EntityKind::Nudo;
+            inc.elemento_id = (i < foundation_model.encepados.size())
+                ? foundation_model.encepados[i].nudo_arranque_id
+                : re.encepado_id;
+            inc.referencia_elemento = "Encepado " + re.referencia;
+            inc.articulo_o_criterio = "Bielas y Tirantes / Capacidad Pilotes";
+            inc.aprovechamiento_pct = eta_pct;
+            inc.descripcion_detallada = !re.cumple_global
+                ? ("Encepado supera capacidad de pilotes o tirante principal (η = " + std::to_string(core::round_decimals(eta_pct, 1)) + "%).")
+                : ("Encepado verificado (η = " + std::to_string(core::round_decimals(eta_pct, 1)) + "%).");
+            if (i < foundation_model.encepados.size()) {
+                inc.punto_enfoque_3d = {
+                    foundation_model.encepados[i].centro_planta_m.x,
+                    foundation_model.encepados[i].centro_planta_m.y,
+                    0.0
+                };
+            }
+            todas_incidencias_.push_back(std::move(inc));
+        }
+    }
+
+    // Si todos los elementos están holgados (< 80%), añadir una nota informativa del elemento más solicitado
+    if (todas_incidencias_.empty() && !design_summary.comprobaciones_barras.empty()) {
+        const auto* cb_max = design_summary.find_comprobacion_barra(design_summary.barra_mas_solicitada_id);
+        if (!cb_max) cb_max = &design_summary.comprobaciones_barras.front();
+        EntradaIncidenciaGlobal info{};
+        info.id = next_id++;
+        info.subsistema = SubsistemaIncidenciaCalculo::BarrasEluElsFuego;
+        info.severidad = SeveridadIncidenciaCalculo::Informacion;
+        info.kind_entidad = cad::EntityKind::Barra;
+        info.elemento_id = cb_max->barra_id;
+        info.referencia_elemento = "Barra B" + std::to_string(cb_max->barra_id) + " (" + cb_max->perfil_referencia + ")";
+        info.articulo_o_criterio = cb_max->articulo_pesimo_titulo;
+        info.aprovechamiento_pct = cb_max->aprovechamiento_global_max_pct;
+        info.descripcion_detallada = "Todos los elementos cumplen ELU/ELS. Barra más solicitada: η = " +
+            std::to_string(core::round_decimals(cb_max->aprovechamiento_global_max_pct, 1)) + "%.";
+        if (const auto* b = obra.find_barra(cb_max->barra_id)) {
+            const auto* ni = obra.find_nudo(b->nudo_inicial_id);
+            const auto* nf = obra.find_nudo(b->nudo_final_id);
+            if (ni && nf) info.punto_enfoque_3d = (ni->pos + nf->pos) * 0.5;
+        }
+        todas_incidencias_.push_back(std::move(info));
+    }
+
+    // Ordenar poniendo primero Errores, luego Avisos y por mayor aprovechamiento
+    std::sort(todas_incidencias_.begin(), todas_incidencias_.end(),
+              [](const EntradaIncidenciaGlobal& a, const EntradaIncidenciaGlobal& b) {
+                  if (a.severidad != b.severidad) {
+                      return static_cast<int>(a.severidad) < static_cast<int>(b.severidad);
+                  }
+                  return a.aprovechamiento_pct > b.aprovechamiento_pct;
+              });
+
+    selected_inc_idx_ = 0;
+    ultimo_mensaje_ = "Visor global de incidencias actualizado: " +
+                      std::to_string(total_errores_no_cumple()) + " errores (no cumplen), " +
+                      std::to_string(total_avisos()) + " avisos (" +
+                      std::to_string(todas_incidencias_.size()) + " registros totales).";
+}
+
+void DialogoVisorIncidenciasYEmpresillado::set_filtro_subsistema(SubsistemaIncidenciaCalculo f) noexcept {
+    filtro_subsistema_ = f;
+    selected_inc_idx_ = 0;
+}
+
+void DialogoVisorIncidenciasYEmpresillado::set_filtro_severidad(SeveridadIncidenciaCalculo s) noexcept {
+    filtro_severidad_ = s;
+    selected_inc_idx_ = 0;
+}
+
+std::vector<EntradaIncidenciaGlobal> DialogoVisorIncidenciasYEmpresillado::incidencias_filtradas() const {
+    std::vector<EntradaIncidenciaGlobal> out;
+    for (const auto& inc : todas_incidencias_) {
+        if (filtro_subsistema_ != SubsistemaIncidenciaCalculo::Todos &&
+            inc.subsistema != filtro_subsistema_) {
+            continue;
+        }
+        if (filtro_severidad_ != SeveridadIncidenciaCalculo::Todas &&
+            inc.severidad != filtro_severidad_) {
+            continue;
+        }
+        out.push_back(inc);
+    }
+    return out;
+}
+
+void DialogoVisorIncidenciasYEmpresillado::set_selected_incidencia_index(std::size_t idx) noexcept {
+    const auto list = incidencias_filtradas();
+    if (!list.empty()) {
+        selected_inc_idx_ = idx % list.size();
+    } else {
+        selected_inc_idx_ = 0;
+    }
+}
+
+std::optional<EntradaIncidenciaGlobal> DialogoVisorIncidenciasYEmpresillado::incidencia_seleccionada() const {
+    const auto list = incidencias_filtradas();
+    if (list.empty()) {
+        return std::nullopt;
+    }
+    return list[selected_inc_idx_ % list.size()];
+}
+
+std::size_t DialogoVisorIncidenciasYEmpresillado::total_errores_no_cumple() const noexcept {
+    std::size_t n = 0;
+    for (const auto& inc : todas_incidencias_) {
+        if (inc.severidad == SeveridadIncidenciaCalculo::ErrorNoCumple) ++n;
+    }
+    return n;
+}
+
+std::size_t DialogoVisorIncidenciasYEmpresillado::total_avisos() const noexcept {
+    std::size_t n = 0;
+    for (const auto& inc : todas_incidencias_) {
+        if (inc.severidad == SeveridadIncidenciaCalculo::Aviso) ++n;
+    }
+    return n;
+}
+
+std::string DialogoVisorIncidenciasYEmpresillado::generar_informe_texto_incidencias(
+    const model::Obra& obra) const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1);
+    oss << "=== VISOR DE INCIDENCIAS Y COMPROBACIONES E.L.U. / E.L.S. ===\n";
+    oss << "Obra: " << obra.datos_generales().clave << ".ed3 | Errores: "
+        << total_errores_no_cumple() << " | Avisos: " << total_avisos() << "\n\n";
+    for (const auto& inc : todas_incidencias_) {
+        oss << " - [" << nombre_subsistema(inc.subsistema) << " | " << nombre_severidad(inc.severidad)
+            << "] " << inc.referencia_elemento << " -> η = " << inc.aprovechamiento_pct << "% | "
+            << inc.descripcion_detallada << "\n";
+    }
+    return oss.str();
+}
+
+bool DialogoVisorIncidenciasYEmpresillado::enfocar_incidencia_en_visor_3d(
+    std::vector<cad::PickHit>& out_selected_entities,
+    cad::MdiViewManager& mdi_manager) const {
+    const auto sel = incidencia_seleccionada();
+    if (!sel.has_value()) {
+        return false;
+    }
+    out_selected_entities.clear();
+    cad::PickHit hit{};
+    hit.kind = sel->kind_entidad;
+    hit.entity_id = sel->elemento_id;
+    hit.hit_point_world = sel->punto_enfoque_3d;
+    hit.depth_t = 1.0;
+    out_selected_entities.push_back(hit);
+
+    if (auto* av = mdi_manager.active_view_mut()) {
+        const core::BBox3d focus_box{
+            sel->punto_enfoque_3d - core::Vec3d{2.5, 2.5, 2.5},
+            sel->punto_enfoque_3d + core::Vec3d{2.5, 2.5, 2.5}
+        };
+        av->camera.zoom_extents(
+            focus_box,
+            std::max(320, av->rect.width),
+            std::max(240, av->rect.height));
+    }
+    return true;
+}
+
+std::size_t DialogoVisorIncidenciasYEmpresillado::redimensionar_elementos_con_fallo(
+    model::Obra& obra,
+    solver::SolverSummary& solver_results,
+    codes::ResumenComprobacionObra& design_summary,
+    std::vector<connections::PlacaAnclaje3d>& baseplates,
+    std::vector<connections::UnionEstructural3d>& connections,
+    foundation::ModeloCompletoCimentacion& foundation_model) {
+    std::size_t corregidos = 0;
+
+    // 1. Redimensionar barras con aprovechamiento > 100%
+    std::vector<std::uint32_t> failing_bars;
+    for (const auto& cb : design_summary.comprobaciones_barras) {
+        if (!cb.cumple_global) {
+            failing_bars.push_back(cb.barra_id);
+        }
+    }
+    for (std::uint32_t bid : failing_bars) {
+        const auto dim = codes::MemberDesignEngine::dimensionar_barra_en_serie(
+            obra, bid, solver_results, codes::ModoDimensionamientoSerie::DesdePrimerPerfilSerie, true);
+        if (dim.encontrado_perfil_que_cumple || dim.perfil_modificado) {
+            ++corregidos;
+        }
+    }
+
+    if (!failing_bars.empty()) {
+        solver_results = solver::SolverEngine::analyze_linear_static(obra);
+        design_summary = codes::MemberDesignEngine::comprobar_todas_las_barras(obra, solver_results);
+    }
+
+    // 2. Redimensionar uniones y placas de anclaje con fallo
+    for (auto& u : connections) {
+        if (!u.cumple_global && !u.bloqueada) {
+            connections::ConnectionsEngine::dimensionar_union_estructural(obra, u, solver_results);
+            if (u.cumple_global) ++corregidos;
+        }
+    }
+    for (auto& pl : baseplates) {
+        if (!pl.ultima_comprobacion.cumple_global && !pl.bloqueada) {
+            const auto r = connections::ConnectionsEngine::dimensionar_placa_anclaje(obra, pl, solver_results);
+            if (r.cumple_global) ++corregidos;
+        }
+    }
+
+    // 3. Redimensionar elementos de cimentación con fallo
+    bool cim_had_fail = false;
+    for (const auto& rz : foundation_model.resultados_zapatas) {
+        if (!rz.cumple_global) cim_had_fail = true;
+    }
+    for (const auto& re : foundation_model.resultados_encepados) {
+        if (!re.cumple_global) cim_had_fail = true;
+    }
+    if (cim_had_fail) {
+        foundation::FoundationEngine::design_all_foundation(obra, foundation_model);
+        ++corregidos;
+    }
+
+    recopilar_incidencias_globales(
+        obra, solver_results, design_summary, baseplates, connections, foundation_model);
+
+    ultimo_mensaje_ = "Redimensionamiento óptimo de incidencias completado: " +
+                      std::to_string(corregidos) + " elementos corregidos (errores restantes: " +
+                      std::to_string(total_errores_no_cumple()) + ").";
+    return corregidos;
+}
+
+bool DialogoVisorIncidenciasYEmpresillado::seleccionar_barra_empresillado(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::uint32_t barra_id) {
+    const auto* b = obra.find_barra(barra_id);
+    if (!b) {
+        return false;
+    }
+    barra_emp_id_ = barra_id;
+    sep_perfiles_mm_ = (b->disposicion.separacion_perfiles_mm > 1.0)
+        ? b->disposicion.separacion_perfiles_mm
+        : 80.0;
+    const double len_m = std::max(0.50, obra.longitud_barra_m(barra_id));
+    if (b->disposicion.separacion_presillas_m > 0.05) {
+        num_tramos_m_ = std::clamp<std::uint32_t>(
+            static_cast<std::uint32_t>(std::round(len_m / b->disposicion.separacion_presillas_m)),
+            3u, 40u);
+    } else {
+        num_tramos_m_ = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::ceil(len_m / 1.0)), 3u, 40u);
+    }
+    comprobar_empresillado_en_vivo(obra, solver_results);
+    return true;
+}
+
+void DialogoVisorIncidenciasYEmpresillado::set_dimensiones_presilla_mm(
+    double bp_mm,
+    double hp_mm,
+    double tp_mm) noexcept {
+    bp_mm_ = std::clamp(bp_mm, 50.0, 1200.0);
+    hp_mm_ = std::clamp(hp_mm, 40.0, 1000.0);
+    tp_mm_ = std::clamp(tp_mm, 4.0, 50.0);
+}
+
+const ResultadoComprobacionEmpresillado&
+DialogoVisorIncidenciasYEmpresillado::comprobar_empresillado_en_vivo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    ResultadoComprobacionEmpresillado res{};
+    res.barra_id = barra_emp_id_;
+    const auto* b = obra.find_barra(barra_emp_id_);
+    if (!b) {
+        resultado_empresillado_ = res;
+        return resultado_empresillado_;
+    }
+
+    res.referencia_barra = "B" + std::to_string(b->id);
+    res.perfil_cordon = b->perfil;
+    res.longitud_barra_m = std::max(0.50, obra.longitud_barra_m(b->id));
+    res.es_perfil_compuesto_empresillable = !b->es_tirante;
+
+    const auto* prof = obra.estructura().biblioteca_perfiles.find_profile(b->perfil);
+    const double h_prof_mm = prof ? prof->h_mm : 200.0;
+    const double b_prof_mm = prof ? prof->b_mm : 80.0;
+    const double area_ch_m2 = prof ? prof->area_m2() : 0.00285;
+    const double ich_m4 = prof ? std::min(prof->iy_m4(), prof->iz_m4()) : 1.42e-6;
+    const double imin_m = prof ? (std::min(prof->ry_cm, prof->rz_cm) * 0.01) : 0.0224;
+
+    double fy_mpa = 275.0;
+    double fu_mpa = 430.0;
+    if (b->material.find("355") != std::string::npos) {
+        fy_mpa = 355.0;
+        fu_mpa = 510.0;
+    } else if (b->material.find("235") != std::string::npos) {
+        fy_mpa = 235.0;
+        fu_mpa = 360.0;
+    }
+
+    res.num_planos_presillas = 2;
+    res.num_tramos_m = std::max<std::uint32_t>(3u, num_tramos_m_);
+    res.num_presillas_por_cara = res.num_tramos_m + 1u;
+    res.num_presillas_totales = res.num_planos_presillas * res.num_presillas_por_cara;
+    res.paso_entre_presillas_a_m = res.longitud_barra_m / static_cast<double>(res.num_tramos_m);
+    res.separacion_entre_perfiles_mm = sep_perfiles_mm_;
+    res.distancia_ejes_cordones_h0_mm = std::max(60.0, sep_perfiles_mm_ + b_prof_mm);
+
+    res.ancho_presilla_bp_mm = std::max(bp_mm_, res.distancia_ejes_cordones_h0_mm + 40.0);
+    res.alto_presilla_hp_mm = hp_mm_;
+    res.espesor_presilla_tp_mm = tp_mm_;
+    res.garganta_soldadura_aw_mm = aw_mm_;
+
+    // 1. Esbeltez mecánica de un cordón entre presillas: a / i_min <= 50 (CTE DB SE-A Art. 6.3.2.5 / EN 1993-1-1 Art. 6.4.3.1)
+    res.esbeltez_local_cordon_a_imin = res.paso_entre_presillas_a_m / std::max(0.005, imin_m);
+    res.limite_esbeltez_cordon = 50.0;
+    res.cumple_esbeltez_cordon = (res.esbeltez_local_cordon_a_imin <= res.limite_esbeltez_cordon + 1.0e-6);
+
+    // 2. Inercia de presilla Ip = tp * hp^3 / 12 y condición de rigidez mínima n * Ip / h0 >= 10 * Ich / a
+    const double h0_m = res.distancia_ejes_cordones_h0_mm * 1.0e-3;
+    const double hp_m = res.alto_presilla_hp_mm * 1.0e-3;
+    const double tp_m = res.espesor_presilla_tp_mm * 1.0e-3;
+    const double a_m = res.paso_entre_presillas_a_m;
+    const double ip_m4 = (tp_m * hp_m * hp_m * hp_m) / 12.0;
+    const double lhs_rig = static_cast<double>(res.num_planos_presillas) * ip_m4 / std::max(0.02, h0_m);
+    const double rhs_rig = 10.0 * ich_m4 / std::max(0.10, a_m);
+    res.cumple_rigidez_minima_presillas =
+        (lhs_rig >= rhs_rig) && (res.alto_presilla_hp_mm + 1.0e-6 >= 0.75 * res.distancia_ejes_cordones_h0_mm);
+
+    // 3. Rigidez a cortante del empresillado Sv (kN)
+    const double e_kpa = 2.10e8;
+    const double sv_raw_kn = (24.0 * e_kpa * ich_m4) /
+        (a_m * a_m * (1.0 + (2.0 * ich_m4 * h0_m) / std::max(1.0e-12, static_cast<double>(res.num_planos_presillas) * ip_m4 * a_m)));
+    const double sv_cap_kn = (2.0 * core::kPi * core::kPi * e_kpa * ich_m4) / (a_m * a_m);
+    res.rigidez_cortante_sv_kn = std::min(sv_raw_kn, sv_cap_kn);
+
+    // 4. Esfuerzos actuantes N_Ed y V_Ed sobre la pieza compuesta
+    double ned_comp_kn = 85.0;
+    double ved_ext_kn = 12.0;
+    for (const auto& env : solver_results.envolventes_barras) {
+        if (env.barra_id == barra_emp_id_) {
+            ned_comp_kn = std::max(20.0, std::abs(env.n_max_compresion_kn));
+            ved_ext_kn = std::max(5.0, std::max(env.vy_max_abs_kn, env.vz_max_abs_kn));
+            break;
+        }
+    }
+    res.axil_compresion_ned_kn = ned_comp_kn;
+
+    const double i_eff_m4 = 2.0 * ich_m4 + 0.5 * area_ch_m2 * h0_m * h0_m;
+    const double n_cr_kn = (core::kPi * core::kPi * e_kpa * i_eff_m4) /
+                           (res.longitud_barra_m * res.longitud_barra_m);
+    const double e0_m = res.longitud_barra_m / 500.0; // Imperfección inicial EC3 Art. 6.4.1
+    const double denom_amp = std::max(0.15, 1.0 - (ned_comp_kn / std::max(1.0, n_cr_kn)) -
+                                            (ned_comp_kn / std::max(1.0, res.rigidez_cortante_sv_kn)));
+    res.cortante_calculo_equivalente_ved_kn =
+        ved_ext_kn + (core::kPi * ned_comp_kn * e0_m) / (res.longitud_barra_m * denom_amp);
+
+    // 5. Cortante longitudinal V_bp y momento flector M_bp en cada presilla
+    res.cortante_presilla_vbp_kn =
+        (res.cortante_calculo_equivalente_ved_kn * a_m) /
+        (static_cast<double>(res.num_planos_presillas) * std::max(0.04, h0_m));
+    res.momento_presilla_mbp_knm =
+        (res.cortante_calculo_equivalente_ved_kn * a_m) /
+        (2.0 * static_cast<double>(res.num_planos_presillas));
+
+    // Comprobación elástica / plástica de la chapa de presilla (sección hp x tp)
+    const double wel_p_m3 = std::max(1.0e-8, (tp_m * hp_m * hp_m) / 6.0);
+    const double area_p_m2 = std::max(1.0e-6, tp_m * hp_m);
+    const double sigma_p_mpa = (res.momento_presilla_mbp_knm / wel_p_m3) * 1.0e-3;
+    const double tau_p_mpa = 1.5 * (res.cortante_presilla_vbp_kn / area_p_m2) * 1.0e-3;
+    res.tension_combinada_presilla_ed_mpa = std::sqrt(sigma_p_mpa * sigma_p_mpa + 3.0 * tau_p_mpa * tau_p_mpa);
+    res.tension_admisible_presilla_fyd_mpa = fy_mpa / 1.05;
+    res.aprovechamiento_chapa_presilla_pct =
+        100.0 * res.tension_combinada_presilla_ed_mpa / std::max(1.0, res.tension_admisible_presilla_fyd_mpa);
+
+    // Comprobación del cordón de soldadura lateral de longitud L_w = hp_mm y garganta aw_mm
+    const double lw_m = std::max(0.030, hp_m - 2.0 * (res.garganta_soldadura_aw_mm * 1.0e-3));
+    const double aw_m = res.garganta_soldadura_aw_mm * 1.0e-3;
+    const double tau_par_mpa = (res.cortante_presilla_vbp_kn / std::max(1.0e-7, aw_m * lw_m)) * 1.0e-3;
+    const double w_weld_m3 = std::max(1.0e-8, (aw_m * lw_m * lw_m) / 6.0);
+    const double sigma_w_mpa = (0.5 * res.momento_presilla_mbp_knm / w_weld_m3) * 1.0e-3;
+    res.tension_equivalente_soldadura_ed_mpa = std::sqrt(sigma_w_mpa * sigma_w_mpa + 3.0 * tau_par_mpa * tau_par_mpa);
+    res.tension_resistente_soldadura_rd_mpa = fu_mpa / (0.85 * 1.25); // fu / (beta_w * gamma_M2)
+    res.aprovechamiento_soldadura_pct =
+        100.0 * res.tension_equivalente_soldadura_ed_mpa / std::max(1.0, res.tension_resistente_soldadura_rd_mpa);
+
+    const double eta_esbeltez_pct = 100.0 * (res.esbeltez_local_cordon_a_imin / res.limite_esbeltez_cordon);
+    const double eta_rig_pct = 100.0 * (rhs_rig / std::max(1.0e-12, lhs_rig));
+    res.aprovechamiento_max_pct = std::max({
+        eta_esbeltez_pct,
+        eta_rig_pct,
+        res.aprovechamiento_chapa_presilla_pct,
+        res.aprovechamiento_soldadura_pct
+    });
+    res.cumple_global = res.cumple_esbeltez_cordon &&
+                        res.cumple_rigidez_minima_presillas &&
+                        (res.aprovechamiento_chapa_presilla_pct <= 100.0) &&
+                        (res.aprovechamiento_soldadura_pct <= 100.0);
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2);
+    oss << "=== COMPROBACIÓN DE EMPRESILLADO (CTE DB SE-A Art. 6.3.2.5 / EN 1993-1-1 Art. 6.4.3) ===\n";
+    oss << "Pieza: " << res.referencia_barra << " (2x " << res.perfil_cordon << ", h_perfil=" << h_prof_mm
+        << " mm, L=" << res.longitud_barra_m << " m, h0=" << res.distancia_ejes_cordones_h0_mm << " mm)\n";
+    oss << "1. Paso y número de presillas: m = " << res.num_tramos_m << " tramos ("
+        << res.num_presillas_por_cara << " presillas/cara, a = " << res.paso_entre_presillas_a_m
+        << " m) | a / i_min = " << res.esbeltez_local_cordon_a_imin << " <= 50 -> "
+        << (res.cumple_esbeltez_cordon ? "CUMPLE" : "NO CUMPLE") << "\n";
+    oss << "2. Dimensiones de presilla: " << res.ancho_presilla_bp_mm << " x "
+        << res.alto_presilla_hp_mm << " x " << res.espesor_presilla_tp_mm
+        << " mm | Sv = " << res.rigidez_cortante_sv_kn << " kN -> "
+        << (res.cumple_rigidez_minima_presillas ? "CUMPLE RIGIDEZ" : "RIGIDEZ INSUFICIENTE") << "\n";
+    oss << "3. Resistencia de presilla: V_bp = " << res.cortante_presilla_vbp_kn
+        << " kN, M_bp = " << res.momento_presilla_mbp_knm << " kN·m | σ_eq = "
+        << res.tension_combinada_presilla_ed_mpa << " / " << res.tension_admisible_presilla_fyd_mpa
+        << " MPa (" << std::setprecision(1) << res.aprovechamiento_chapa_presilla_pct << "%)\n";
+    oss << "4. Soldadura en ángulo (aw = " << res.garganta_soldadura_aw_mm << " mm): σ_w,eq = "
+        << std::setprecision(2) << res.tension_equivalente_soldadura_ed_mpa << " / "
+        << res.tension_resistente_soldadura_rd_mpa << " MPa ("
+        << std::setprecision(1) << res.aprovechamiento_soldadura_pct << "%)\n";
+    res.listado_justificado = oss.str();
+
+    resultado_empresillado_ = std::move(res);
+    ultimo_mensaje_ = "Empresillado " + resultado_empresillado_.referencia_barra + ": " +
+                      std::to_string(resultado_empresillado_.num_presillas_por_cara) + " presillas/cara (a=" +
+                      std::to_string(core::round_decimals(resultado_empresillado_.paso_entre_presillas_a_m, 2)) +
+                      " m, η=" + std::to_string(core::round_decimals(resultado_empresillado_.aprovechamiento_max_pct, 1)) +
+                      "%) -> " + (resultado_empresillado_.cumple_global ? "CUMPLE" : "NO CUMPLE");
+    return resultado_empresillado_;
+}
+
+const ResultadoComprobacionEmpresillado&
+DialogoVisorIncidenciasYEmpresillado::dimensionar_empresillado_optimo(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results) {
+    if (barra_emp_id_ == 0 && !obra.estructura().barras.empty()) {
+        barra_emp_id_ = obra.estructura().barras.front().id;
+    }
+
+    // Búsqueda iterativa de número de tramos m, dimensiones (bp, hp, tp) y garganta aw que cumplan CTE DB SE-A / EC3
+    num_tramos_m_ = std::max<std::uint32_t>(3u, num_tramos_m_);
+    bp_mm_ = std::max(140.0, sep_perfiles_mm_ + 120.0);
+    hp_mm_ = std::max(120.0, 0.85 * (sep_perfiles_mm_ + 100.0));
+    tp_mm_ = 8.0;
+    aw_mm_ = 4.0;
+
+    for (int iter = 0; iter < 30; ++iter) {
+        const auto& r = comprobar_empresillado_en_vivo(obra, solver_results);
+        if (r.cumple_global) {
+            bp_mm_ = r.ancho_presilla_bp_mm;
+            break;
+        }
+        if (!r.cumple_esbeltez_cordon && num_tramos_m_ < 40u) {
+            ++num_tramos_m_;
+            continue;
+        }
+        if (!r.cumple_rigidez_minima_presillas || r.aprovechamiento_chapa_presilla_pct > 100.0) {
+            hp_mm_ = std::min(600.0, hp_mm_ + 20.0);
+            tp_mm_ = std::min(30.0, tp_mm_ + 2.0);
+            bp_mm_ = std::max(bp_mm_, r.distancia_ejes_cordones_h0_mm + 50.0);
+            continue;
+        }
+        if (r.aprovechamiento_soldadura_pct > 100.0) {
+            aw_mm_ = std::min(16.0, aw_mm_ + 1.0);
+            hp_mm_ = std::min(600.0, hp_mm_ + 15.0);
+            continue;
+        }
+        ++num_tramos_m_;
+    }
+
+    return comprobar_empresillado_en_vivo(obra, solver_results);
+}
+
+bool DialogoVisorIncidenciasYEmpresillado::aplicar_empresillado_a_obra(model::Obra& obra) const {
+    auto* b = obra.find_barra_mut(barra_emp_id_);
+    if (!b) {
+        return false;
+    }
+    if (b->disposicion.disposicion_compuesta == model::DisposicionCompuestaPerfil::Simple) {
+        b->disposicion.disposicion_compuesta = model::DisposicionCompuestaPerfil::DobleEnCajonPresillas;
+    }
+    b->disposicion.separacion_perfiles_mm = sep_perfiles_mm_;
+    b->disposicion.separacion_presillas_m = resultado_empresillado_.paso_entre_presillas_a_m;
+    return true;
+}
+
+// ============================================================================
+// A-063 (`P-23.3` / `T-048`): Diálogo Modal Interactivo de Opciones/Agrupación/
+// Búsqueda de Uniones (`uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`) y Editor
+// Avanzado de Encepados sobre Pilotes/Micropilotes y Vigas Centradoras
+// (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
+// ============================================================================
+
+namespace {
+
+std::string to_lower_ascii_copy(std::string_view s) {
+    std::string out(s.begin(), s.end());
+    for (char& ch : out) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
+const foundation::ArranqueCimentacion* find_arranque_por_nudo(
+    const std::vector<foundation::ArranqueCimentacion>& arranques,
+    std::uint32_t nudo_id) noexcept {
+    for (const auto& a : arranques) {
+        if (a.nudo_id == nudo_id) {
+            return &a;
+        }
+    }
+    return arranques.empty() ? nullptr : &arranques.front();
+}
+
+double area_una_barra_corrugada_cm2(double diametro_mm) noexcept {
+    constexpr double kPi = 3.14159265358979323846;
+    const double r_cm = 0.05 * std::max(6.0, diametro_mm);
+    return kPi * r_cm * r_cm;
+}
+
+} // namespace
+
+std::string_view DialogoOpcionesUnionesYEncepadosPilotes::nombre_tipologia_union(
+    connections::TipologiaUnionEstructural tip) noexcept {
+    switch (tip) {
+        case connections::TipologiaUnionEstructural::PlacaAnclajeBasePilar:
+            return "Placa de anclaje en base de pilar";
+        case connections::TipologiaUnionEstructural::PilarVigaDintelSoldada:
+            return "Pilar-Dintel soldada";
+        case connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada:
+            return "Pilar-Viga con chapa frontal atornillada";
+        case connections::TipologiaUnionEstructural::CumbreraNaveChapaFrontalAtornillada:
+            return "Cumbrera atornillada con chapa frontal";
+        case connections::TipologiaUnionEstructural::CumbreraNaveSoldada:
+            return "Cumbrera soldada";
+        case connections::TipologiaUnionEstructural::EmpalmePiezasChapaFrontalAtornillada:
+            return "Empalme con chapa frontal atornillada";
+        case connections::TipologiaUnionEstructural::EmpalmePiezasCubrejuntasAtornillada:
+            return "Empalme con cubrejuntas atornillado";
+        case connections::TipologiaUnionEstructural::VigaSecundariaVigaPrincipalDobleAngular:
+            return "Viga secundaria - principal (doble angular)";
+        case connections::TipologiaUnionEstructural::NudoCelosiaTubular_CHS_RHS:
+            return "Nudo de celosía tubular CHS/RHS";
+        case connections::TipologiaUnionEstructural::AnclajeTiranteConCartela:
+            return "Anclaje de tirante con cartela";
+    }
+    return "Unión estructural";
+}
+
+std::string_view DialogoOpcionesUnionesYEncepadosPilotes::nombre_clase_tornillo(
+    connections::ClaseAceroTornillo c) noexcept {
+    switch (c) {
+        case connections::ClaseAceroTornillo::Clase_4_6: return "ISO 4.6";
+        case connections::ClaseAceroTornillo::Clase_5_6: return "ISO 5.6";
+        case connections::ClaseAceroTornillo::Clase_6_8: return "ISO 6.8";
+        case connections::ClaseAceroTornillo::Clase_8_8: return "ISO 8.8";
+        case connections::ClaseAceroTornillo::Clase_10_9: return "HV 10.9";
+        case connections::ClaseAceroTornillo::ASTM_A307: return "ASTM A307";
+        case connections::ClaseAceroTornillo::ASTM_A325: return "ASTM A325";
+        case connections::ClaseAceroTornillo::ASTM_A490: return "ASTM A490";
+    }
+    return "ISO 8.8";
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::rebuild_union_group_summary(
+    const std::vector<connections::UnionEstructural3d>& connections) {
+    grupos_uniones_.clear();
+    for (const auto& u : connections) {
+        const std::uint32_t gid = (u.grupo_union_id != 0) ? u.grupo_union_id : (1000u + u.id);
+        ResumenGrupoUnionTipologia* target = nullptr;
+        for (auto& g : grupos_uniones_) {
+            if (g.grupo_id == gid) {
+                target = &g;
+                break;
+            }
+        }
+        if (!target) {
+            ResumenGrupoUnionTipologia nuevo;
+            nuevo.grupo_id = gid;
+            nuevo.tipologia = u.tipologia;
+            nuevo.nombre_tipologia = std::string(nombre_tipologia_union(u.tipologia));
+            nuevo.aprovechamiento_max_grupo_pct = u.aprovechamiento_max_pct;
+            nuevo.cumple_grupo = u.cumple_global;
+            grupos_uniones_.push_back(std::move(nuevo));
+            target = &grupos_uniones_.back();
+        }
+        target->union_ids.push_back(u.id);
+        target->nudo_ids.push_back(u.nudo_id);
+        target->aprovechamiento_max_grupo_pct = std::max(
+            target->aprovechamiento_max_grupo_pct, u.aprovechamiento_max_pct);
+        target->cumple_grupo = target->cumple_grupo && u.cumple_global;
+    }
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::ensure_default_encepado_and_beam(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    foundation::ModeloCompletoCimentacion& foundation_model) {
+    if (foundation_model.arranques.empty()) {
+        foundation_model.arranques = foundation::FoundationEngine::extract_foundation_starters(
+            obra, solver_results.converged ? &solver_results : nullptr, nullptr);
+    }
+    if (foundation_model.arranques.empty()) {
+        foundation::ArranqueCimentacion fallback_arq;
+        fallback_arq.nudo_id = obra.estructura().nudos.empty() ? 1u : obra.estructura().nudos.front().id;
+        fallback_arq.referencia_soporte = "N" + std::to_string(fallback_arq.nudo_id);
+        if (!obra.estructura().nudos.empty()) {
+            fallback_arq.posicion_m = obra.estructura().nudos.front().pos;
+        }
+        foundation::ReaccionCombinacionCimentacion comb_pers;
+        comb_pers.nombre_combinacion = "ELU Persistente 1.35·G + 1.50·Q";
+        comb_pers.n_comp_kn = 950.0;
+        comb_pers.vx_kn = 45.0;
+        comb_pers.my_knm = 85.0;
+        foundation::ReaccionCombinacionCimentacion comb_serv;
+        comb_serv.nombre_combinacion = "ELS Característica 1.00·G + 1.00·Q";
+        comb_serv.es_servicio_caracteristica = true;
+        comb_serv.n_comp_kn = 680.0;
+        comb_serv.vx_kn = 30.0;
+        comb_serv.my_knm = 60.0;
+        fallback_arq.combinaciones = {comb_pers, comb_serv};
+        foundation_model.arranques.push_back(std::move(fallback_arq));
+    }
+
+    opciones_cim_ = foundation_model.opciones;
+
+    if (foundation_model.encepados.empty()) {
+        crear_nuevo_encepado_en_arranque(
+            obra, solver_results, foundation_model,
+            foundation_model.arranques.front().nudo_id, 4u, false);
+    }
+
+    if (foundation_model.vigas.empty()) {
+        foundation::VigaCimentacion vg;
+        vg.id = 1;
+        vg.referencia = "VC1";
+        vg.tipo = model::TipoElementoCimentacion::VigaCentradora;
+        vg.nudo_ini_id = foundation_model.arranques.front().nudo_id;
+        vg.nudo_fin_id = foundation_model.arranques.size() > 1
+            ? foundation_model.arranques[1].nudo_id
+            : vg.nudo_ini_id;
+        vg.centra_extremo_ini = true;
+        vg.centra_extremo_fin = false;
+        if (foundation_model.arranques.size() > 1) {
+            const double dx = foundation_model.arranques[1].posicion_m.x - foundation_model.arranques[0].posicion_m.x;
+            const double dy = foundation_model.arranques[1].posicion_m.y - foundation_model.arranques[0].posicion_m.y;
+            vg.longitud_eje_a_eje_m = std::max(2.5, std::hypot(dx, dy));
+        } else {
+            vg.longitud_eje_a_eje_m = 5.0;
+        }
+        vg.longitud_libre_m = std::max(1.5, vg.longitud_eje_a_eje_m - 1.20);
+        const auto cat_vigas = foundation::FoundationEngine::build_foundation_beam_catalog();
+        if (!cat_vigas.empty()) {
+            vg.seccion_armado = cat_vigas.front();
+        }
+        foundation_model.vigas.push_back(vg);
+    }
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::load_from_models(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::vector<connections::UnionEstructural3d>& connections,
+    foundation::ModeloCompletoCimentacion& foundation_model,
+    std::size_t initial_tab,
+    std::uint32_t target_encepado_id) {
+    active_tab_idx_ = initial_tab % 2;
+
+    if (connections.empty() && !obra.estructura().barras.empty()) {
+        const auto clase = opciones_uniones_.emplear_tornillos_pretensados
+            ? opciones_uniones_.clase_tornillos_pretensados
+            : opciones_uniones_.clase_tornillos_ordinarios;
+        connections = connections::ConnectionsEngine::detectar_y_generar_uniones_obra(
+            obra,
+            solver_results,
+            opciones_uniones_.preferir_uniones_atornilladas,
+            clase,
+            opciones_uniones_.emplear_tornillos_pretensados);
+    }
+    rebuild_union_group_summary(connections);
+
+    ensure_default_encepado_and_beam(obra, solver_results, foundation_model);
+
+    std::size_t idx_sel = 0;
+    if (target_encepado_id != 0) {
+        for (std::size_t i = 0; i < foundation_model.encepados.size(); ++i) {
+            if (foundation_model.encepados[i].id == target_encepado_id) {
+                idx_sel = i;
+                break;
+            }
+        }
+    }
+    seleccionar_encepado_index(obra, foundation_model, idx_sel);
+
+    ultimo_mensaje_ = "Opciones de uniones (" + std::to_string(connections.size()) +
+                      " uniones, " + std::to_string(grupos_uniones_.size()) +
+                      " grupos) y editor de encepados (" +
+                      std::to_string(foundation_model.encepados.size()) + " encepados) listos.";
+}
+
+std::size_t DialogoOpcionesUnionesYEncepadosPilotes::regenerar_y_aplicar_opciones_uniones(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::vector<connections::UnionEstructural3d>& connections) {
+    const auto clase_activa = opciones_uniones_.emplear_tornillos_pretensados
+        ? opciones_uniones_.clase_tornillos_pretensados
+        : opciones_uniones_.clase_tornillos_ordinarios;
+    const std::string& diam_def = opciones_uniones_.emplear_tornillos_pretensados
+        ? opciones_uniones_.diametro_defecto_pretensados
+        : opciones_uniones_.diametro_defecto_ordinarios;
+
+    connections = connections::ConnectionsEngine::detectar_y_generar_uniones_obra(
+        obra,
+        solver_results,
+        opciones_uniones_.preferir_uniones_atornilladas,
+        clase_activa,
+        opciones_uniones_.emplear_tornillos_pretensados);
+
+    for (auto& u : connections) {
+        if (u.bloqueada) {
+            continue;
+        }
+        u.lleva_cartela_inferior = opciones_uniones_.disponer_cartelas_en_alero_y_cumbrera &&
+            (u.tipologia == connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada ||
+             u.tipologia == connections::TipologiaUnionEstructural::PilarVigaDintelSoldada ||
+             u.tipologia == connections::TipologiaUnionEstructural::CumbreraNaveChapaFrontalAtornillada ||
+             u.tipologia == connections::TipologiaUnionEstructural::CumbreraNaveSoldada);
+        if (!u.lleva_cartela_inferior) {
+            u.longitud_cartela_mm = 0.0;
+            u.canto_cartela_mm = 0.0;
+        } else if (u.longitud_cartela_mm < 150.0) {
+            u.longitud_cartela_mm = 450.0;
+            u.canto_cartela_mm = 220.0;
+        }
+
+        for (auto& ch : u.chapas_y_rigidizadores) {
+            ch.acero = opciones_uniones_.acero_chapas_y_rigidizadores;
+            if (ch.acero.find("355") != std::string::npos) {
+                ch.fy_mpa = 355.0;
+            } else if (ch.acero.find("235") != std::string::npos) {
+                ch.fy_mpa = 235.0;
+            } else {
+                ch.fy_mpa = 275.0;
+            }
+        }
+
+        if (!opciones_uniones_.disponer_rigidizadores_alma_pilar && u.chapas_y_rigidizadores.size() > 1) {
+            u.chapas_y_rigidizadores.erase(
+                std::remove_if(
+                    u.chapas_y_rigidizadores.begin(),
+                    u.chapas_y_rigidizadores.end(),
+                    [](const connections::ChapaRigidizadorUnion& c) {
+                        return c.nombre.find("Rigidizador") != std::string::npos ||
+                               c.nombre.find("rigidizador") != std::string::npos;
+                    }),
+                u.chapas_y_rigidizadores.end());
+        }
+
+        for (auto& gt : u.grupos_tornillos) {
+            gt.diametro_designacion = diam_def;
+            gt.clase = clase_activa;
+            gt.pretensados = opciones_uniones_.emplear_tornillos_pretensados;
+            gt.serie = gt.pretensados
+                ? connections::SerieTornilleria::EN_14399_HV_Pretensable
+                : connections::SerieTornilleria::ISO_4014_4017_Ordinario;
+            gt.superficie_rozamiento = opciones_uniones_.superficie_rozamiento;
+        }
+
+        for (auto& w : u.soldaduras) {
+            w.garganta_efectiva_a_mm = std::max(
+                w.garganta_efectiva_a_mm,
+                std::max(3.0, opciones_uniones_.garganta_minima_soldadura_mm));
+            w.cateto_s_mm = core::round_decimals(w.garganta_efectiva_a_mm * 1.41421356, 1);
+            if (opciones_uniones_.penetracion_completa_en_alas_traccionadas &&
+                (w.descripcion.find("ala") != std::string::npos || w.descripcion.find("Ala") != std::string::npos)) {
+                w.penetracion_completa = true;
+            }
+        }
+
+        connections::ConnectionsEngine::comprobar_union_estructural(obra, u, solver_results);
+        for (auto& rr : u.rigideces_rotacionales) {
+            rr.diferencia_rigidez_tolerable =
+                (rr.diferencia_relativa_rigidez_pct <= opciones_uniones_.tolerancia_diferencia_rigidez_sj_pct);
+        }
+    }
+
+    std::size_t n_sj = 0;
+    if (opciones_uniones_.transferir_automaticamente_rigideces_sj_al_modelo) {
+        n_sj = connections::ConnectionsEngine::aplicar_rigideces_rotacionales_propuestas_a_obra(obra, connections);
+        for (auto& u : connections) {
+            for (auto& rr : u.rigideces_rotacionales) {
+                rr.rigidez_asignada_en_modelo_knm_rad = rr.rigidez_secante_propuesta_sj_knm_rad;
+                rr.diferencia_relativa_rigidez_pct = 0.0;
+                rr.diferencia_rigidez_tolerable = true;
+            }
+        }
+    }
+
+    connections::ConnectionsEngine::agrupar_uniones_equivalentes(connections);
+    rebuild_union_group_summary(connections);
+
+    ultimo_mensaje_ = "Uniones regeneradas (" + std::to_string(connections.size()) +
+                      " uniones en " + std::to_string(grupos_uniones_.size()) +
+                      " grupos, " + std::to_string(n_sj) + " rigideces Sj transferidas al modelo).";
+    return connections.size();
+}
+
+std::size_t DialogoOpcionesUnionesYEncepadosPilotes::agrupar_uniones_por_tipologia(
+    std::vector<connections::UnionEstructural3d>& connections) {
+    const std::size_t n_grupos = connections::ConnectionsEngine::agrupar_uniones_equivalentes(connections);
+    rebuild_union_group_summary(connections);
+    ultimo_mensaje_ = "Agrupación automática de uniones completada: " +
+                      std::to_string(n_grupos) + " grupos de tipología equivalente.";
+    return n_grupos;
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::desagrupar_todas_las_uniones(
+    std::vector<connections::UnionEstructural3d>& connections) {
+    for (std::size_t i = 0; i < connections.size(); ++i) {
+        connections[i].grupo_union_id = static_cast<std::uint32_t>(i + 1u);
+    }
+    rebuild_union_group_summary(connections);
+    ultimo_mensaje_ = "Uniones desagrupadas individualmente (" + std::to_string(connections.size()) + " grupos individuales).";
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::set_filtro_tipologia(
+    bool activar,
+    connections::TipologiaUnionEstructural tip) noexcept {
+    filtro_tipologia_activo_ = activar;
+    tipologia_buscada_ = tip;
+    selected_union_res_idx_ = 0;
+}
+
+std::vector<connections::UnionEstructural3d> DialogoOpcionesUnionesYEncepadosPilotes::buscar_uniones(
+    const std::vector<connections::UnionEstructural3d>& connections) const {
+    std::vector<connections::UnionEstructural3d> filtradas;
+    const std::string q_low = to_lower_ascii_copy(filtro_texto_uniones_);
+
+    for (const auto& u : connections) {
+        if (solo_uniones_con_fallo_ && u.cumple_global) {
+            continue;
+        }
+        if (filtro_tipologia_activo_ && u.tipologia != tipologia_buscada_) {
+            continue;
+        }
+        if (!q_low.empty()) {
+            const std::string ref_low = to_lower_ascii_copy(u.referencia);
+            const std::string nudo_str = "n" + std::to_string(u.nudo_id);
+            const std::string grp_str = "g" + std::to_string(u.grupo_union_id);
+            const std::string tip_low = to_lower_ascii_copy(nombre_tipologia_union(u.tipologia));
+            if (ref_low.find(q_low) == std::string::npos &&
+                nudo_str.find(q_low) == std::string::npos &&
+                std::to_string(u.nudo_id).find(q_low) == std::string::npos &&
+                grp_str.find(q_low) == std::string::npos &&
+                tip_low.find(q_low) == std::string::npos) {
+                continue;
+            }
+        }
+        filtradas.push_back(u);
+    }
+    return filtradas;
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::seleccionar_encepado_index(
+    const model::Obra& obra,
+    const foundation::ModeloCompletoCimentacion& foundation_model,
+    std::size_t idx) {
+    if (foundation_model.encepados.empty()) {
+        encepado_idx_ = 0;
+        return;
+    }
+    encepado_idx_ = std::min(idx, foundation_model.encepados.size() - 1);
+    encepado_draft_ = foundation_model.encepados[encepado_idx_];
+    if (encepado_draft_.pilotes.empty()) {
+        foundation::FoundationEngine::populate_pile_positions(encepado_draft_);
+    }
+    if (encepado_draft_.num_pilotes_grupo == 0) {
+        encepado_draft_.num_pilotes_grupo = static_cast<std::uint32_t>(encepado_draft_.pilotes.size());
+    }
+
+    const auto* arq = find_arranque_por_nudo(foundation_model.arranques, encepado_draft_.nudo_arranque_id);
+    if (arq) {
+        arranque_activo_ = *arq;
+    }
+    arranque_opuesto_ = arranque_activo_;
+    for (const auto& a : foundation_model.arranques) {
+        if (a.nudo_id != arranque_activo_.nudo_id) {
+            arranque_opuesto_ = a;
+            break;
+        }
+    }
+
+    // Buscar viga asociada a este nudo de arranque (o la primera disponible)
+    bool found_beam = false;
+    for (const auto& vg : foundation_model.vigas) {
+        if (vg.nudo_ini_id == encepado_draft_.nudo_arranque_id ||
+            vg.nudo_fin_id == encepado_draft_.nudo_arranque_id) {
+            viga_draft_ = vg;
+            found_beam = true;
+            break;
+        }
+    }
+    if (!found_beam && !foundation_model.vigas.empty()) {
+        viga_draft_ = foundation_model.vigas.front();
+    }
+
+    comprobar_encepado_en_vivo(obra);
+    resultado_viga_ = foundation::FoundationEngine::check_foundation_beam(
+        viga_draft_, arranque_activo_, arranque_opuesto_, obra.datos_generales(), opciones_cim_);
+}
+
+std::uint32_t DialogoOpcionesUnionesYEncepadosPilotes::crear_nuevo_encepado_en_arranque(
+    const model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    foundation::ModeloCompletoCimentacion& foundation_model,
+    std::uint32_t nudo_arranque_id,
+    std::uint32_t num_pilotes,
+    bool usar_micropilotes) {
+    if (foundation_model.arranques.empty()) {
+        foundation_model.arranques = foundation::FoundationEngine::extract_foundation_starters(
+            obra, solver_results.converged ? &solver_results : nullptr, nullptr);
+    }
+
+    std::uint32_t nid = nudo_arranque_id;
+    if (nid == 0 && !foundation_model.arranques.empty()) {
+        nid = foundation_model.arranques.front().nudo_id;
+    }
+
+    foundation::EncepadoCimentacion enc;
+    enc.id = static_cast<std::uint32_t>(foundation_model.encepados.size() + 1u);
+    enc.referencia = "E" + std::to_string(enc.id);
+    enc.nudo_arranque_id = nid;
+    const std::uint32_t np = std::clamp<std::uint32_t>(num_pilotes, 1u, 9u);
+    enc.num_pilotes_grupo = np;
+    enc.tipo_encepado = (np <= 4u)
+        ? static_cast<foundation::TipoEncepado>(np)
+        : foundation::TipoEncepado::EncepadoRectangularNPilotes;
+
+    if (const auto* arq = find_arranque_por_nudo(foundation_model.arranques, nid)) {
+        enc.centro_planta_m = {arq->posicion_m.x, arq->posicion_m.y};
+    }
+
+    const auto cat_pil = foundation::FoundationEngine::build_pile_and_micropile_catalog();
+    for (const auto& item : cat_pil) {
+        if (usar_micropilotes && item.forma == foundation::FormaPilote::MicropiloteTubular) {
+            enc.pilote_catalogo = item;
+            break;
+        }
+        if (!usar_micropilotes && item.forma == foundation::FormaPilote::CircularInSitu) {
+            enc.pilote_catalogo = item;
+            break;
+        }
+    }
+
+    foundation::FoundationEngine::populate_pile_positions(enc);
+    const auto* arq_ptr = find_arranque_por_nudo(foundation_model.arranques, nid);
+    const foundation::ArranqueCimentacion fallback_arq{};
+    const auto res = foundation::FoundationEngine::check_pile_cap(
+        enc, arq_ptr ? *arq_ptr : fallback_arq, obra.datos_generales(), foundation_model.opciones);
+
+    foundation_model.encepados.push_back(enc);
+    foundation_model.resultados_encepados.push_back(res);
+    seleccionar_encepado_index(obra, foundation_model, foundation_model.encepados.size() - 1);
+    return enc.id;
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::configurar_grupo_pilotes_o_micropilotes(
+    const model::Obra& obra,
+    std::uint32_t num_pilotes_1_a_9,
+    foundation::FormaPilote forma,
+    double diametro_o_lado_m,
+    double separacion_ejes_m,
+    double capacidad_portante_pers_kn,
+    double espesor_camisa_mm) {
+    const std::uint32_t np = std::clamp<std::uint32_t>(num_pilotes_1_a_9, 1u, 9u);
+    encepado_draft_.num_pilotes_grupo = np;
+    encepado_draft_.tipo_encepado = (np <= 4u)
+        ? static_cast<foundation::TipoEncepado>(np)
+        : foundation::TipoEncepado::EncepadoRectangularNPilotes;
+
+    encepado_draft_.pilote_catalogo.forma = forma;
+    encepado_draft_.pilote_catalogo.diametro_o_lado_m = std::clamp(diametro_o_lado_m, 0.15, 2.00);
+    encepado_draft_.pilote_catalogo.separacion_minima_m = std::max(
+        2.5 * encepado_draft_.pilote_catalogo.diametro_o_lado_m, separacion_ejes_m);
+    encepado_draft_.pilote_catalogo.capacidad_portante_persistente_kn = std::max(80.0, capacidad_portante_pers_kn);
+    encepado_draft_.pilote_catalogo.capacidad_portante_accidental_kn =
+        1.30 * encepado_draft_.pilote_catalogo.capacidad_portante_persistente_kn;
+    encepado_draft_.pilote_catalogo.resistencia_traccion_kn =
+        0.30 * encepado_draft_.pilote_catalogo.capacidad_portante_persistente_kn;
+
+    if (forma == foundation::FormaPilote::MicropiloteTubular) {
+        encepado_draft_.pilote_catalogo.espesor_camisa_mm = std::max(6.0, espesor_camisa_mm > 0.0 ? espesor_camisa_mm : 9.0);
+        encepado_draft_.pilote_catalogo.limite_elastico_camisa_mpa = 560.0; // Acero N80
+        encepado_draft_.pilote_catalogo.codigo = "MP-D" +
+            std::to_string(static_cast<int>( std::round(encepado_draft_.pilote_catalogo.diametro_o_lado_m * 1000.0) )) +
+            "/t" + std::to_string(static_cast<int>(std::round(encepado_draft_.pilote_catalogo.espesor_camisa_mm)));
+    } else if (forma == foundation::FormaPilote::CuadradoPrefabricado) {
+        encepado_draft_.pilote_catalogo.espesor_camisa_mm = 0.0;
+        encepado_draft_.pilote_catalogo.codigo = "PREF-" +
+            std::to_string(static_cast<int>(std::round(encepado_draft_.pilote_catalogo.diametro_o_lado_m * 100.0))) + "x" +
+            std::to_string(static_cast<int>(std::round(encepado_draft_.pilote_catalogo.diametro_o_lado_m * 100.0)));
+    } else {
+        encepado_draft_.pilote_catalogo.espesor_camisa_mm = 0.0;
+        encepado_draft_.pilote_catalogo.codigo = "PIL-D" +
+            std::to_string(static_cast<int>(std::round(encepado_draft_.pilote_catalogo.diametro_o_lado_m * 1000.0)));
+    }
+
+    foundation::FoundationEngine::populate_pile_positions(encepado_draft_);
+    comprobar_encepado_en_vivo(obra);
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::set_dimensiones_encepado_m(
+    const model::Obra& obra,
+    double ancho_x_m,
+    double ancho_y_m,
+    double canto_m,
+    double vuelo_borde_m) {
+    encepado_draft_.ancho_x_m = std::max(0.60, ancho_x_m);
+    encepado_draft_.ancho_y_m = std::max(0.60, ancho_y_m);
+    encepado_draft_.canto_m = std::max(0.40, canto_m);
+    encepado_draft_.vuelo_borde_m = std::max(0.15, vuelo_borde_m);
+    comprobar_encepado_en_vivo(obra);
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::set_armado_encepado(
+    const model::Obra& obra,
+    std::uint32_t num_barras_tirante_ppal,
+    double diametro_tirante_mm,
+    std::uint32_t num_barras_sup,
+    double diametro_sup_mm,
+    double diametro_cercos_mm,
+    double separacion_cercos_m,
+    std::uint32_t num_ramas_cercos) {
+    encepado_draft_.num_barras_tirante_ppal = std::max<std::uint32_t>(2u, num_barras_tirante_ppal);
+    encepado_draft_.diametro_tirante_ppal_mm = std::max(12.0, diametro_tirante_mm);
+    encepado_draft_.area_tirante_dispuesta_cm2 = core::round_decimals(
+        static_cast<double>(encepado_draft_.num_barras_tirante_ppal) *
+            area_una_barra_corrugada_cm2(encepado_draft_.diametro_tirante_ppal_mm),
+        2);
+
+    encepado_draft_.num_barras_superiores = std::max<std::uint32_t>(2u, num_barras_sup);
+    encepado_draft_.diametro_armadura_superior_mm = std::max(10.0, diametro_sup_mm);
+    encepado_draft_.diametro_cercos_verticales_mm = std::max(8.0, diametro_cercos_mm);
+    encepado_draft_.separacion_cercos_m = std::clamp(separacion_cercos_m, 0.08, 0.30);
+    encepado_draft_.num_ramas_cercos = std::max<std::uint32_t>(2u, num_ramas_cercos);
+
+    comprobar_encepado_en_vivo(obra);
+}
+
+const foundation::ResultadoComprobacionEncepado&
+DialogoOpcionesUnionesYEncepadosPilotes::comprobar_encepado_en_vivo(const model::Obra& obra) {
+    resultado_encepado_ = foundation::FoundationEngine::check_pile_cap(
+        encepado_draft_, arranque_activo_, obra.datos_generales(), opciones_cim_);
+    // Sincronizar axiles calculados por pilote en el borrador para representación en planta
+    const std::size_t n_pil = std::max<std::size_t>(1, encepado_draft_.pilotes.size());
+    for (auto& p : encepado_draft_.pilotes) {
+        p.axil_max_persistente_kn = resultado_encepado_.axil_max_pilote_pers_kn;
+        p.axil_max_accidental_kn = resultado_encepado_.axil_max_pilote_acc_kn;
+    }
+    ultimo_mensaje_ = "Encepado " + encepado_draft_.referencia + " (" +
+                      std::to_string(n_pil) + " " + encepado_draft_.pilote_catalogo.codigo +
+                      "): θ_biela=" + std::to_string(core::round_decimals(resultado_encepado_.angulo_biela_comprimida_deg, 1)) +
+                      "°, η_max=" + std::to_string(core::round_decimals(resultado_encepado_.aprovechamiento_maximo * 100.0, 1)) +
+                      "% -> " + (resultado_encepado_.cumple_global ? "CUMPLE" : "NO CUMPLE");
+    return resultado_encepado_;
+}
+
+const foundation::ResultadoComprobacionEncepado&
+DialogoOpcionesUnionesYEncepadosPilotes::dimensionar_encepado_en_vivo(const model::Obra& obra) {
+    resultado_encepado_ = foundation::FoundationEngine::design_pile_cap(
+        encepado_draft_, arranque_activo_, obra.datos_generales(), opciones_cim_);
+    encepado_draft_.num_pilotes_grupo = static_cast<std::uint32_t>(encepado_draft_.pilotes.size());
+    ultimo_mensaje_ = "Dimensionamiento óptimo de encepado " + encepado_draft_.referencia + ": " +
+                      std::to_string(encepado_draft_.pilotes.size()) + " x " +
+                      encepado_draft_.pilote_catalogo.codigo + ", h=" +
+                      std::to_string(core::round_decimals(encepado_draft_.canto_m, 2)) + " m, tirante " +
+                      std::to_string(encepado_draft_.num_barras_tirante_ppal) + "Ø" +
+                      std::to_string(static_cast<int>(encepado_draft_.diametro_tirante_ppal_mm)) + " -> " +
+                      (resultado_encepado_.cumple_global ? "CUMPLE" : "REVISAR");
+    return resultado_encepado_;
+}
+
+void DialogoOpcionesUnionesYEncepadosPilotes::configurar_viga_centradora_o_atado(
+    const model::Obra& obra,
+    bool es_centradora,
+    double ancho_b_m,
+    double canto_h_m,
+    std::uint32_t n_sup,
+    double d_sup_mm,
+    std::uint32_t n_inf,
+    double d_inf_mm,
+    double d_est_mm,
+    double sep_est_m) {
+    viga_draft_.tipo = es_centradora
+        ? model::TipoElementoCimentacion::VigaCentradora
+        : model::TipoElementoCimentacion::VigaAtado;
+    viga_draft_.referencia = (es_centradora ? "VC" : "VA") + std::to_string(std::max<std::uint32_t>(1u, viga_draft_.id));
+    viga_draft_.centra_extremo_ini = es_centradora;
+    viga_draft_.seccion_armado.es_centradora = es_centradora;
+    viga_draft_.seccion_armado.ancho_b_m = std::max(0.25, ancho_b_m);
+    viga_draft_.seccion_armado.canto_h_m = std::max(0.30, canto_h_m);
+    viga_draft_.seccion_armado.num_barras_sup = std::max<std::uint32_t>(2u, n_sup);
+    viga_draft_.seccion_armado.diametro_sup_mm = std::max(12.0, d_sup_mm);
+    viga_draft_.seccion_armado.num_barras_inf = std::max<std::uint32_t>(2u, n_inf);
+    viga_draft_.seccion_armado.diametro_inf_mm = std::max(12.0, d_inf_mm);
+    viga_draft_.seccion_armado.diametro_estribos_mm = std::max(8.0, d_est_mm);
+    viga_draft_.seccion_armado.separacion_estribos_m = std::clamp(sep_est_m, 0.08, 0.30);
+    viga_draft_.seccion_armado.codigo =
+        (es_centradora ? std::string("VC-") : std::string("VA-")) +
+        std::to_string(static_cast<int>(std::round(viga_draft_.seccion_armado.ancho_b_m * 100.0))) + "x" +
+        std::to_string(static_cast<int>(std::round(viga_draft_.seccion_armado.canto_h_m * 100.0)));
+
+    const double ex_ini = (encepado_draft_.pilotes.size() <= 2) ? 0.15 : 0.05;
+    resultado_viga_ = foundation::FoundationEngine::check_foundation_beam(
+        viga_draft_, arranque_activo_, arranque_opuesto_, obra.datos_generales(), opciones_cim_, ex_ini, 0.0);
+}
+
+const foundation::ResultadoComprobacionVigaCimentacion&
+DialogoOpcionesUnionesYEncepadosPilotes::dimensionar_viga_asociada_en_vivo(const model::Obra& obra) {
+    const double ex_ini = (encepado_draft_.pilotes.size() <= 2) ? 0.15 : 0.05;
+    resultado_viga_ = foundation::FoundationEngine::design_foundation_beam(
+        viga_draft_, arranque_activo_, arranque_opuesto_, obra.datos_generales(), opciones_cim_, ex_ini, 0.0);
+    ultimo_mensaje_ = "Viga " + viga_draft_.referencia + " (" + viga_draft_.seccion_armado.codigo +
+                      ") dimensionada: η=" + std::to_string(core::round_decimals(resultado_viga_.aprovechamiento_maximo * 100.0, 1)) +
+                      "% -> " + (resultado_viga_.cumple_global ? "CUMPLE" : "NO CUMPLE");
+    return resultado_viga_;
+}
+
+bool DialogoOpcionesUnionesYEncepadosPilotes::apply_to_models(
+    model::Obra& obra,
+    const solver::SolverSummary& solver_results,
+    std::vector<connections::UnionEstructural3d>& connections,
+    foundation::ModeloCompletoCimentacion& foundation_model) {
+    (void)solver_results;
+    if (opciones_uniones_.transferir_automaticamente_rigideces_sj_al_modelo && !connections.empty()) {
+        connections::ConnectionsEngine::aplicar_rigideces_rotacionales_propuestas_a_obra(obra, connections);
+    }
+
+    if (foundation_model.encepados.empty()) {
+        foundation_model.encepados.push_back(encepado_draft_);
+        foundation_model.resultados_encepados.push_back(resultado_encepado_);
+        encepado_idx_ = 0;
+    } else {
+        const std::size_t idx = std::min(encepado_idx_, foundation_model.encepados.size() - 1);
+        foundation_model.encepados[idx] = encepado_draft_;
+        if (foundation_model.resultados_encepados.size() <= idx) {
+            foundation_model.resultados_encepados.resize(foundation_model.encepados.size());
+        }
+        foundation_model.resultados_encepados[idx] = resultado_encepado_;
+    }
+
+    bool updated_beam = false;
+    for (std::size_t i = 0; i < foundation_model.vigas.size(); ++i) {
+        if (foundation_model.vigas[i].id == viga_draft_.id) {
+            foundation_model.vigas[i] = viga_draft_;
+            if (foundation_model.resultados_vigas.size() <= i) {
+                foundation_model.resultados_vigas.resize(foundation_model.vigas.size());
+            }
+            foundation_model.resultados_vigas[i] = resultado_viga_;
+            updated_beam = true;
+            break;
+        }
+    }
+    if (!updated_beam && viga_draft_.id != 0) {
+        foundation_model.vigas.push_back(viga_draft_);
+        foundation_model.resultados_vigas.push_back(resultado_viga_);
+    }
+
+    // Sincronizar también en obra.cimentacion() para persistencia y visor 3D
+    bool synced_in_obra = false;
+    for (auto& el : obra.cimentacion_mut().elementos) {
+        if (el.tipo == model::TipoElementoCimentacion::Encepado &&
+            el.nudo_arranque_id == encepado_draft_.nudo_arranque_id) {
+            el.ancho_x_m = encepado_draft_.ancho_x_m;
+            el.ancho_y_m = encepado_draft_.ancho_y_m;
+            el.canto_m = encepado_draft_.canto_m;
+            el.angulo_giro_deg = encepado_draft_.angulo_giro_deg;
+            synced_in_obra = true;
+            break;
+        }
+    }
+    if (!synced_in_obra && encepado_draft_.nudo_arranque_id != 0) {
+        model::ElementoCimentacion elem_obra;
+        elem_obra.id = obra.cimentacion_mut().next_elemento_id++;
+        elem_obra.tipo = model::TipoElementoCimentacion::Encepado;
+        elem_obra.nudo_arranque_id = encepado_draft_.nudo_arranque_id;
+        elem_obra.ancho_x_m = encepado_draft_.ancho_x_m;
+        elem_obra.ancho_y_m = encepado_draft_.ancho_y_m;
+        elem_obra.canto_m = encepado_draft_.canto_m;
+        elem_obra.angulo_giro_deg = encepado_draft_.angulo_giro_deg;
+        obra.cimentacion_mut().elementos.push_back(elem_obra);
+    }
+
+    foundation_model.medicion = foundation::FoundationEngine::compute_foundation_takeoff(foundation_model);
+    return true;
+}
+
 } // namespace cypeclon::gui
 
 

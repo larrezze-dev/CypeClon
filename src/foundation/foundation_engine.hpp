@@ -245,6 +245,7 @@ struct EncepadoCimentacion {
     std::string referencia{"E1"};
     std::uint32_t nudo_arranque_id{0};
     TipoEncepado tipo_encepado{TipoEncepado::Encepado2Pilotes};
+    std::uint32_t num_pilotes_grupo{0}; ///< 0 = derivado de `tipo_encepado`, 1..9 = grupo explícito de 1..9 pilotes/micropilotes
     EntradaCatalogoPilote pilote_catalogo{};
 
     core::Vec2d centro_planta_m{0.0, 0.0};

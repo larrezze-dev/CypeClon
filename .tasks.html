@@ -185,9 +185,9 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 60 / 60 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-058, A-059 y A-060 (Fase 21: Diálogos Modales de Gestión de Hipótesis Adicionales y Combinaciones ELU/ELS,
-        Plantillas DXF/DWG 2D/3D de Referencia y Escalas/Visibilidad de Cargas, y Análisis de Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral)</p>
+      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 63 / 63 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Finalizadas A-061, A-062 y A-063 (Fase 22: Diálogos Modales de Análisis No Lineal/2.º Orden y Pandeo por Barras,
+        Visor Global de Incidencias y Empresillado, y Opciones de Uniones + Editor Avanzado de Encepados sobre 1..9 Pilotes/Micropilotes)</p>
     </div>
   </header>
 
@@ -195,31 +195,31 @@
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
       <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">60 de 60 tareas atómicas completadas (Fases 0 a 21)</div>
+      <div class="kpi-sub">63 de 63 tareas atómicas completadas (Fases 0 a 22)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">22 / 22</div>
-      <div class="kpi-sub">Fases 0 a 21 finalizadas al 100%</div>
+      <div class="kpi-value">23 / 23</div>
+      <div class="kpi-sub">Fases 0 a 22 finalizadas al 100%</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">DLLs Nativas Inspeccionadas (REA)</div>
-      <div class="kpi-value">111 DLLs</div>
-      <div class="kpi-sub">678 binarios inventariados + 111 DLLs decompiladas/inspeccionadas</div>
+      <div class="kpi-value">112 DLLs</div>
+      <div class="kpi-sub">678 binarios inventariados + 112 DLLs decompiladas/inspeccionadas</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
-      <div class="kpi-value">22 / 22</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 21)</div>
+      <div class="kpi-value">23 / 23</div>
+      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 22)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -273,6 +273,8 @@
           (T-040 a T-042)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 21: Diálogos Modales de Hipótesis Adicionales y Combinaciones ELU/ELS, Plantillas DXF/DWG y Escalas de Cargas, y Análisis Modal/Pandeo Global
           (T-043 a T-045)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 22: Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes
+          (T-046 a T-048)</span><span class="badge badge-done">100% Completada</span></div>
     </div>
 
     <div class="card">
@@ -742,6 +744,43 @@
             de deformada modal/pandeo en visor 3D)</td>
           <td><code>sismocal.dll</code>, <code>sismo.dll</code>, <code>cyopensees.dll</code>, <code>visesf3d.dll</code> /
             <code>test_loadcases_dxf_modal_buckling_phase21.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-061</strong></td>
+          <td>Fase 22 (P-23.1)</td>
+          <td>Diálogo Modal Interactivo de Combinaciones No Lineales (P-Δ, Tirantes/Levantamiento de Apoyos), Grupos de Análisis
+            de Pandeo y Asignación Automática de Coeficientes β (<code>DialogoAnalisisNoLinealYPandeoBarras</code>:
+            <code>Calculo_CombsANL</code>, <code>Calculo_GruAnPan</code>, <code>Calculo_CombsPanL</code>,
+            <code>Calculo_AsignaCoefsPan</code> con γ<sub>z</sub>, autovalores λ<sub>cr</sub> por grupo y fórmulas de Wood
+            <code>vpandeo_beta_traslacional</code> / <code>vpandeo_beta_intraslacional</code>)</td>
+          <td><code>combsanl.dll</code>, <code>elements.dll</code>, <code>cyopensees.dll</code> /
+            <code>test_nonlinear_incidents_pilecaps_phase22.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-062</strong></td>
+          <td>Fase 22 (P-23.2)</td>
+          <td>Diálogo Modal Interactivo del Visor Global de Incidencias/Errores de Cálculo y Dimensionamiento de Empresillado en
+            Perfiles Compuestos (<code>DialogoVisorIncidenciasYEmpresillado</code>: <code>Calculo_mostrar_errores</code>,
+            <code>Calculo_MostrarErrores</code>, <code>uaut_consultar_incidencias</code>, <code>Calculo_Empresillado</code> con
+            filtrado por subsistema/severidad, enfoque 3D, salto a comprobación detallada, redimensionamiento óptimo y cálculo
+            normativo de presillas CTE DB SE-A / EC3)</td>
+          <td><code>gestcomp.dll</code>, <code>piezamet.dll</code> /
+            <code>test_nonlinear_incidents_pilecaps_phase22.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-063</strong></td>
+          <td>Fase 22 (P-23.3)</td>
+          <td>Diálogo Modal Interactivo de Opciones/Agrupación/Búsqueda de Uniones y Editor Avanzado de Encepados sobre 1..9
+            Pilotes/Micropilotes y Vigas Centradoras (<code>DialogoOpcionesUnionesYEncepadosPilotes</code>:
+            <code>uaut_opcs_calculo</code>, <code>ued_agrupar</code>, <code>ued_Buscar</code>, <code>opciones_encepados</code> con
+            tornillería ordinaria/pretensada HV 10.9, transferencia automática de rigideces S<sub>j</sub>, agrupación por tipología,
+            esquema gráfico GDI en planta/alzado de bielas y tirantes y vigas centradoras/de atado)</td>
+          <td><code>uniones.dll</code>, <code>compencep.dll</code>, <code>encepado.dll</code>, <code>pilotes.dll</code>,
+            <code>micropilotes.dll</code>, <code>vigacim.dll</code> /
+            <code>test_nonlinear_incidents_pilecaps_phase22.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
       </tbody>

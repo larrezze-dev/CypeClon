@@ -513,12 +513,14 @@ bool AppWindow::execute_command(std::string_view command_id) {
         return open_bim_server_center_dialog(command_id);
     }
 
-    // Fase 16 (A-045): Diálogo modal de Opciones y Tablas de Armado de Cimentación
+    // Fase 16 (A-045) y Fase 22 (A-063): Diálogo modal de Opciones y Tablas de Armado de Cimentación y Editor Avanzado de Encepados/Pilotes
+    if (command_id == "opciones_encepados" || command_id == "encepados_editor_avanzado") {
+        return open_opciones_uniones_y_encepados_pilotes_dialog(1);
+    }
     if (command_id == "opciones_recubrimientos" || command_id == "opciones_mermas" ||
         command_id == "opciones_hormigon_limpieza" || command_id == "opciones_comprobacion_fisuracion_u" ||
         command_id == "opciones_elemento_aislado" || command_id == "opciones_elemento_lineal" ||
-        command_id == "opciones_encepados" || command_id == "opciones_vigas_centradoras" ||
-        command_id == "opciones_vigas_atado") {
+        command_id == "opciones_vigas_centradoras" || command_id == "opciones_vigas_atado") {
         return open_opciones_cimentacion_dialog(0);
     }
     if (command_id == "tablas_armado_zapatas_aisladas" || command_id == "tablas_armado_zapatas_lineales") {
@@ -650,8 +652,18 @@ bool AppWindow::execute_command(std::string_view command_id) {
     }
     if (command_id == "Calculo_AsignaCoefsPan") {
         const auto actualizadas = obra_.calcular_pandeo_automatico_estructura(false, false);
-        status_bar_text_ = "Cálculo aproximado de longitudes de pandeo: " + std::to_string(actualizadas) + " barras actualizadas.";
+        open_analisis_no_lineal_y_pandeo_barras_dialog(2);
+        status_bar_text_ = "Asignación automática de coeficientes β de pandeo: " + std::to_string(actualizadas) + " barras analizadas.";
         return true;
+    }
+    if (command_id == "Calculo_Empresillado") {
+        active_receptor_id_ = "Calculo_Empresillado";
+        std::uint32_t target_bid = 0;
+        const auto sel_bars = selected_entity_ids(cad::EntityKind::Barra);
+        if (!sel_bars.empty()) {
+            target_bid = sel_bars.front();
+        }
+        return open_visor_incidencias_y_empresillado_dialog(1, SubsistemaIncidenciaCalculo::Todos, target_bid);
     }
     if (command_id == "Gestion_biblioteca_perfiles" || command_id == "biblioteca_catalogos") {
         return open_biblioteca_perfiles_dialog(command_id == "biblioteca_catalogos");
@@ -945,36 +957,26 @@ bool AppWindow::execute_command(std::string_view command_id) {
     }
     if (command_id == "Calculo_mostrar_errores" || command_id == "Calculo_MostrarErrores" ||
         command_id == "uaut_consultar_incidencias") {
-        if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
-            last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+        SubsistemaIncidenciaCalculo initial_filter = SubsistemaIncidenciaCalculo::Todos;
+        if (command_id == "uaut_consultar_incidencias") {
+            initial_filter = SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje;
+        } else if (command_id == "Calculo_MostrarErrores" &&
+                   obra_.solapa_activa() == model::SolapaActiva::Cimentacion) {
+            initial_filter = SubsistemaIncidenciaCalculo::Cimentacion;
         }
-        if (last_design_summary_.comprobaciones_barras.empty() && !obra_.estructura().barras.empty()) {
-            last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(obra_, last_solver_summary_);
-        }
-        std::ostringstream oss;
-        oss << "=== VISOR DE INCIDENCIAS Y COMPROBACIONES E.L.U. / E.L.S. ===\n";
-        oss << "Obra: " << obra_.datos_generales().clave << ".ed3\n";
-        oss << "Barras comprobadas: " << last_design_summary_.comprobaciones_barras.size()
-            << " | Cumplen: " << last_design_summary_.barras_que_cumplen
-            << " | No cumplen: " << last_design_summary_.barras_que_no_cumplen << "\n\n";
-        for (const auto& cb : last_design_summary_.comprobaciones_barras) {
-            oss << " - Barra B" << cb.barra_id << " (" << cb.perfil_referencia << ", " << cb.material_referencia << "): "
-                << "Aprov. ELU = " << core::round_decimals(cb.aprovechamiento_elu_max_pct, 1) << "% | "
-                << "Aprov. ELS = " << core::round_decimals(cb.aprovechamiento_els_max_pct, 1) << "% -> "
-                << (cb.cumple_global ? "[CUMPLE]" : "[INCIDENCIA: SUPERA LÍMITE NORMATIVO]") << "\n";
-        }
-        last_exported_payload_ = oss.str();
-        status_bar_text_ = "Incidencias de cálculo: " +
-                           std::to_string(last_design_summary_.barras_que_no_cumplen) +
-                           " barras con aprovechamiento > 100%.";
+        open_visor_incidencias_y_empresillado_dialog(0, initial_filter, 0);
+        last_exported_payload_ = dlg_visor_incidencias_y_empresillado_.generar_informe_texto_incidencias(obra_);
+        status_bar_text_ = dlg_visor_incidencias_y_empresillado_.ultimo_mensaje();
         return true;
     }
-    if (command_id == "Calculo_CombsANL" || command_id == "Calculo_CombsPanL" ||
-        command_id == "Calculo_CombsModal" || command_id == "Calculo_GruAnPan") {
-        dlg_datos_generales_.dialogo_estados_limite().load_from_obra(obra_);
-        active_modal_ = ActiveModalDialog::EstadosLimite;
-        status_bar_text_ = "Configuración de combinaciones y grupos de análisis (" + std::string(command_id) + ").";
-        return true;
+    if (command_id == "Calculo_CombsANL" || command_id == "Calculo_CfgRendANL") {
+        return open_analisis_no_lineal_y_pandeo_barras_dialog(0);
+    }
+    if (command_id == "Calculo_GruAnPan" || command_id == "Calculo_CombsPanL") {
+        return open_analisis_no_lineal_y_pandeo_barras_dialog(1);
+    }
+    if (command_id == "Calculo_CombsModal") {
+        return open_analisis_modal_y_pandeo_global_dialog(0);
     }
     if (command_id == "Ventana_Renombrar") {
         if (auto* av = mdi_manager_.active_view_mut()) {
@@ -1037,12 +1039,25 @@ bool AppWindow::execute_command(std::string_view command_id) {
         command_id == "uaut_consulta_uniones_sin_calculo" || command_id == "ued_analisis_rigidez_rotacional" ||
         command_id == "uaut_analisis_rigidez_rotacional" || command_id == "ued_agrupar" ||
         command_id == "ued_desagrupar" || command_id == "ued_bloquear" || command_id == "ued_desbloquear" ||
-        command_id == "uaut_consultar_incidencias" || command_id == "uaut_opcs_calculo") {
+        command_id == "ued_Buscar" || command_id == "uaut_opcs_calculo") {
         if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
             last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
         }
         if (last_connections_.empty() || command_id == "ued_generar" || command_id == "uaut_analizar" || command_id == "uniones_ed_calc") {
             last_connections_ = connections::ConnectionsEngine::detectar_y_generar_uniones_obra(obra_, last_solver_summary_);
+        }
+        if (command_id == "uaut_opcs_calculo" || command_id == "ued_agrupar" ||
+            command_id == "ued_desagrupar" || command_id == "ued_Buscar") {
+            active_receptor_id_ = std::string(command_id);
+            open_opciones_uniones_y_encepados_pilotes_dialog(0);
+            if (command_id == "ued_agrupar") {
+                const auto n_grp = dlg_opciones_uniones_y_encepados_pilotes_.agrupar_uniones_por_tipologia(last_connections_);
+                status_bar_text_ = "Uniones agrupadas en " + std::to_string(n_grp) + " tipos equivalentes.";
+            } else if (command_id == "ued_desagrupar") {
+                dlg_opciones_uniones_y_encepados_pilotes_.desagrupar_todas_las_uniones(last_connections_);
+                status_bar_text_ = dlg_opciones_uniones_y_encepados_pilotes_.ultimo_mensaje();
+            }
+            return true;
         }
         if (command_id == "ued_editar" || command_id == "ued_nueva" || command_id == "uaut_consulta_uniones") {
             active_receptor_id_ = std::string(command_id);
@@ -1060,11 +1075,6 @@ bool AppWindow::execute_command(std::string_view command_id) {
         if (command_id == "ued_analisis_rigidez_rotacional" || command_id == "uaut_analisis_rigidez_rotacional") {
             const auto n_act = connections::ConnectionsEngine::aplicar_rigideces_rotacionales_propuestas_a_obra(obra_, last_connections_);
             status_bar_text_ = "Rigideces rotacionales Sj aplicadas a " + std::to_string(n_act) + " extremos de piezas.";
-            return true;
-        }
-        if (command_id == "ued_agrupar") {
-            const auto n_grp = connections::ConnectionsEngine::agrupar_uniones_equivalentes(last_connections_);
-            status_bar_text_ = "Uniones agrupadas en " + std::to_string(n_grp) + " tipos equivalentes.";
             return true;
         }
         std::size_t cumplen = 0;
@@ -1445,6 +1455,15 @@ bool AppWindow::apply_world_point_to_active_receptor(
             return removed > 0;
         }
         status_bar_text_ = "Carga_nudo_borrar_carga: haga clic sobre un nudo con cargas.";
+        return false;
+    }
+
+    if (tool == "Calculo_Empresillado") {
+        const std::uint32_t target_bid = find_barra_near(0.65);
+        if (target_bid != 0) {
+            return open_visor_incidencias_y_empresillado_dialog(1, SubsistemaIncidenciaCalculo::Todos, target_bid);
+        }
+        status_bar_text_ = "Calculo_Empresillado: haga clic sobre una barra compuesta para editar su empresillado.";
         return false;
     }
 
@@ -4970,6 +4989,183 @@ bool AppWindow::confirm_analisis_modal_y_pandeo_global_dialog() {
     active_modal_ = ActiveModalDialog::None;
     status_bar_text_ = dlg_analisis_modal_y_pandeo_global_.ultimo_mensaje();
     return true;
+}
+
+// -----------------------------------------------------------------------------
+// Fase 22 (A-061, A-062, A-063): Apertura y confirmación de Diálogos Modales de
+// Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado
+// y Opciones de Uniones + Editor Avanzado de Encepados/Pilotes/Micropilotes
+// -----------------------------------------------------------------------------
+
+bool AppWindow::open_analisis_no_lineal_y_pandeo_barras_dialog(std::size_t initial_tab) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    const auto sel_bars = selected_entity_ids(cad::EntityKind::Barra);
+    dlg_analisis_no_lineal_y_pandeo_barras_.load_from_obra(
+        obra_, last_solver_summary_, initial_tab, sel_bars);
+    active_modal_ = ActiveModalDialog::AnalisisNoLinealYPandeoBarras;
+    status_bar_text_ = dlg_analisis_no_lineal_y_pandeo_barras_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_analisis_no_lineal_y_pandeo_barras_dialog() {
+    if (active_modal_ != ActiveModalDialog::AnalisisNoLinealYPandeoBarras) {
+        return false;
+    }
+    push_obra_undo_snapshot("Análisis No Lineal y Coeficientes de Pandeo por Barras");
+    const auto sel_bars = selected_entity_ids(cad::EntityKind::Barra);
+    if (!sel_bars.empty()) {
+        dlg_analisis_no_lineal_y_pandeo_barras_.set_barras_seleccionadas_ids(sel_bars);
+    }
+    if (dlg_analisis_no_lineal_y_pandeo_barras_.active_tab_index() == 0) {
+        dlg_analisis_no_lineal_y_pandeo_barras_.ejecutar_calculo_no_lineal_en_vivo(
+            obra_, last_solver_summary_);
+    } else if (dlg_analisis_no_lineal_y_pandeo_barras_.active_tab_index() == 1) {
+        dlg_analisis_no_lineal_y_pandeo_barras_.ejecutar_pandeo_grupo_seleccionado(
+            obra_, last_solver_summary_);
+    } else {
+        dlg_analisis_no_lineal_y_pandeo_barras_.aplicar_coeficientes_beta_a_obra(obra_, false);
+        if (!obra_.estructura().barras.empty()) {
+            last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(
+                obra_, last_solver_summary_);
+            last_utilization_colors_ = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
+                obra_, last_design_summary_);
+        }
+    }
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_analisis_no_lineal_y_pandeo_barras_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::open_visor_incidencias_y_empresillado_dialog(
+    std::size_t initial_tab,
+    SubsistemaIncidenciaCalculo initial_filter,
+    std::uint32_t barra_id) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    if (last_design_summary_.comprobaciones_barras.empty() && !obra_.estructura().barras.empty()) {
+        last_design_summary_ = codes::MemberDesignEngine::comprobar_todas_las_barras(
+            obra_, last_solver_summary_);
+        last_utilization_colors_ = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
+            obra_, last_design_summary_);
+    }
+    dlg_visor_incidencias_y_empresillado_.load_and_evaluate(
+        obra_,
+        last_solver_summary_,
+        last_design_summary_,
+        last_baseplates_,
+        last_connections_,
+        last_foundation_model_,
+        initial_tab,
+        initial_filter,
+        barra_id);
+    active_modal_ = ActiveModalDialog::VisorIncidenciasYEmpresillado;
+    status_bar_text_ = dlg_visor_incidencias_y_empresillado_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_visor_incidencias_y_empresillado_dialog() {
+    if (active_modal_ != ActiveModalDialog::VisorIncidenciasYEmpresillado) {
+        return false;
+    }
+    if (dlg_visor_incidencias_y_empresillado_.active_tab_index() == 1) {
+        push_obra_undo_snapshot("Dimensionamiento de Empresillado de Barra Compuesta");
+        dlg_visor_incidencias_y_empresillado_.aplicar_empresillado_a_obra(obra_);
+    } else {
+        last_exported_payload_ = dlg_visor_incidencias_y_empresillado_.generar_informe_texto_incidencias(obra_);
+    }
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_visor_incidencias_y_empresillado_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::focus_selected_incident_in_3d() {
+    const auto inc = dlg_visor_incidencias_y_empresillado_.incidencia_seleccionada();
+    if (!inc.has_value()) {
+        return false;
+    }
+    const bool ok = dlg_visor_incidencias_y_empresillado_.enfocar_incidencia_en_visor_3d(
+        selected_entities_, mdi_manager_);
+    if (ok) {
+        status_bar_text_ = "Elemento enfocado en visor 3D: " + inc->referencia_elemento +
+                           " (" + inc->descripcion_detallada + ")";
+    }
+    return ok;
+}
+
+bool AppWindow::jump_to_selected_incident_check_dialog() {
+    const auto inc = dlg_visor_incidencias_y_empresillado_.incidencia_seleccionada();
+    if (!inc.has_value()) {
+        return false;
+    }
+    focus_selected_incident_in_3d();
+    switch (inc->subsistema) {
+        case SubsistemaIncidenciaCalculo::BarrasEluElsFuego:
+            return open_comprobacion_barra_detallada_dialog(inc->elemento_id);
+        case SubsistemaIncidenciaCalculo::PilaresYVigasHormigon:
+            if (inc->referencia_elemento.find("Pórtico") != std::string::npos ||
+                inc->referencia_elemento.find("Viga") != std::string::npos) {
+                return open_editor_viga_hormigon_dialog(inc->elemento_id, 0);
+            }
+            return open_editor_pilar_hormigon_dialog(inc->elemento_id, 0);
+        case SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje:
+            if (inc->referencia_elemento.find("Placa") != std::string::npos) {
+                return open_edicion_placa_anclaje_dialog(inc->elemento_id);
+            }
+            return open_editor_union_metalica_dialog(inc->elemento_id);
+        case SubsistemaIncidenciaCalculo::Cimentacion:
+            if (inc->referencia_elemento.find("Encepado") != std::string::npos) {
+                return open_opciones_uniones_y_encepados_pilotes_dialog(1, inc->elemento_id);
+            }
+            return open_edicion_cimentacion_dialog(ModoElementoCimentacionModal::Zapata, inc->elemento_id);
+        case SubsistemaIncidenciaCalculo::Todos:
+            break;
+    }
+    return open_comprobacion_barra_detallada_dialog(inc->elemento_id);
+}
+
+std::size_t AppWindow::redimensionar_incidencias_con_fallo() {
+    push_obra_undo_snapshot("Redimensionamiento Óptimo de Elementos con Fallo");
+    const std::size_t n_mod = dlg_visor_incidencias_y_empresillado_.redimensionar_elementos_con_fallo(
+        obra_,
+        last_solver_summary_,
+        last_design_summary_,
+        last_baseplates_,
+        last_connections_,
+        last_foundation_model_);
+    last_utilization_colors_ = cad::ResultsVisualizationEngine::generar_mapa_colores_aprovechamiento_barras(
+        obra_, last_design_summary_);
+    last_exported_payload_ = dlg_visor_incidencias_y_empresillado_.generar_informe_texto_incidencias(obra_);
+    status_bar_text_ = dlg_visor_incidencias_y_empresillado_.ultimo_mensaje();
+    return n_mod;
+}
+
+bool AppWindow::open_opciones_uniones_y_encepados_pilotes_dialog(
+    std::size_t initial_tab,
+    std::uint32_t target_encepado_id) {
+    if (last_solver_summary_.resultados_hipotesis.empty() && !obra_.estructura().barras.empty()) {
+        last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
+    }
+    dlg_opciones_uniones_y_encepados_pilotes_.load_from_models(
+        obra_, last_solver_summary_, last_connections_, last_foundation_model_,
+        initial_tab, target_encepado_id);
+    active_modal_ = ActiveModalDialog::OpcionesUnionesYEncepadosPilotes;
+    status_bar_text_ = dlg_opciones_uniones_y_encepados_pilotes_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_opciones_uniones_y_encepados_pilotes_dialog() {
+    if (active_modal_ != ActiveModalDialog::OpcionesUnionesYEncepadosPilotes) {
+        return false;
+    }
+    push_obra_undo_snapshot("Opciones de Uniones y Editor Avanzado de Encepados/Pilotes");
+    const bool ok = dlg_opciones_uniones_y_encepados_pilotes_.apply_to_models(
+        obra_, last_solver_summary_, last_connections_, last_foundation_model_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_opciones_uniones_y_encepados_pilotes_.ultimo_mensaje();
+    return ok;
 }
 
 std::string AppWindow::window_title() const {
@@ -11050,6 +11246,413 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::AnalisisNoLinealYPandeoBarras) {
+        const auto& dlg = ctx->app->dlg_analisis_no_lineal_y_pandeo_barras();
+        const int mw = DialogoAnalisisNoLinealYPandeoBarras::kWidthPx;
+        const int mh = DialogoAnalisisNoLinealYPandeoBarras::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Análisis No Lineal (P-Delta / Tirantes / Levantamiento) y Coeficientes de Pandeo por Barras (combsanl.dll / elements.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 295, 26}, "1. Combinaciones No Lineales y P-Delta", "ANLPAN_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 315, my + 34, 290, 26}, "2. Grupos de Análisis de Pandeo", "ANLPAN_TAB_1", dlg.active_tab_index() == 1);
+        draw_cype_button({mx + 611, my + 34, 325, 26}, "3. Asignación Automática β_xy, β_xz (Wood)", "ANLPAN_TAB_2", dlg.active_tab_index() == 2);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Combinaciones No Lineales Activas (" + std::to_string(dlg.combinaciones_no_lineales().size()) +
+                                ") — Tolerancia = " + FormatDoubleCompact(dlg.tolerancia_relativa_anl(), 5) +
+                                " | Máx. Iter. = " + std::to_string(dlg.max_iteraciones_anl()) +
+                                " | γ_z,max = " + FormatDoubleCompact(dlg.gamma_z_maximo_obtenido(), 3));
+            draw_cype_button({grp.x + 14, grp.y + 22, 240, 24}, "Activar Todas ANL", "ANLPAN_BTN_SELALL", true);
+            draw_cype_button({grp.x + 264, grp.y + 22, 260, 24}, "Desactivar Todas ANL", "ANLPAN_BTN_CLEARALL");
+
+            int ry = grp.y + 54;
+            for (std::size_t i = 0; i < dlg.combinaciones_no_lineales().size() && ry + 22 < grp.y + 235; ++i) {
+                const auto& c = dlg.combinaciones_no_lineales()[i];
+                const bool sel = (i == dlg.selected_combinacion_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 21};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {200, 206, 216});
+                DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                             std::string(c.activa_para_calculo ? "[X] " : "[ ] ") + "#" + std::to_string(c.id) +
+                             " | " + c.nombre_formula,
+                             c.activa_para_calculo ? RgbColor{20, 48, 92} : RgbColor{110, 116, 128},
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ctx->hit_regions.push_back({rrc, "ANLPAN_TOG_CMB_" + std::to_string(i), c.nombre_formula});
+                ry += 22;
+            }
+
+            RectPx res_rc{grp.x + 14, grp.y + 242, grp.width - 28, grp.height - 290};
+            draw_cype_group_box(res_rc, "Resultados Iterativos P-Δ (γ_z) y Estado de Tirantes / Apoyos (" +
+                                std::to_string(dlg.resultados_anl().size()) + " combinaciones)");
+            int r2y = res_rc.y + 24;
+            for (std::size_t i = 0; i < dlg.resultados_anl().size() && r2y + 21 < res_rc.y + res_rc.height - 8; ++i) {
+                const auto& fr = dlg.resultados_anl()[i];
+                const bool ok_conv = fr.converged_pdelta && fr.converged_no_lineal && !fr.estructura_inestable;
+                DrawTextUtf8(hdc, {res_rc.x + 10, r2y, res_rc.width - 20, 20},
+                             "#" + std::to_string(fr.combinacion_id) + " | Iter PΔ=" + std::to_string(fr.iteraciones_pdelta) +
+                             " | γ_z=" + FormatDoubleCompact(fr.indice_estabilidad_gamma_z, 3) +
+                             " | u_max=" + FormatDoubleCompact(fr.desplazamiento_maximo_mm, 2) + " mm" +
+                             " | Tirantes inact.=" + std::to_string(fr.tirantes_desactivados_por_compresion.size()) +
+                             " | Apoyos desp.=" + std::to_string(fr.apoyos_levantados_sin_contacto.size()) +
+                             (fr.requiere_segundo_orden ? " | [EXIGE 2.º ORDEN]" : " | [ESTABLE 1.er ORDEN]"),
+                             ok_conv ? RgbColor{20, 95, 40} : RgbColor{180, 35, 35},
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                r2y += 21;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 38, 285, 26},
+                             "Ejecutar Análisis No Lineal y P-Delta en Vivo", "ANLPAN_RUN_ANL", true);
+        } else if (dlg.active_tab_index() == 1) {
+            draw_cype_group_box(grp, "Grupos y Combinaciones de Análisis de Pandeo Lineal (" +
+                                std::to_string(dlg.grupos_pandeo().size()) + " grupos)");
+            int ry = grp.y + 26;
+            for (std::size_t i = 0; i < dlg.grupos_pandeo().size() && ry + 30 < grp.y + grp.height - 84; ++i) {
+                const auto& g = dlg.grupos_pandeo()[i];
+                const bool sel = (i == dlg.selected_grupo_pandeo_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 28};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {190, 196, 206});
+                DrawTextUtf8(hdc, {rrc.x + 8, rrc.y, rrc.width - 16, rrc.height},
+                             "Grupo #" + std::to_string(g.id) + " [" + g.nombre + "] | Barras: " +
+                             (g.incluye_modelo_completo ? "Todas" : std::to_string(g.barra_ids.size())) +
+                             " | Modos: " + std::to_string(g.num_modos_pandeo) +
+                             " | λ_cr,min = " + FormatDoubleCompact(g.lambda_cr_minimo, 3),
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+                ctx->hit_regions.push_back({rrc, "ANLPAN_SEL_GRP_" + std::to_string(i), g.nombre});
+                ry += 32;
+            }
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + grp.height - 72, grp.width - 28, 22},
+                         dlg.ultimo_mensaje(), {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 38, 230, 26}, "+ Nuevo Grupo de Pandeo", "ANLPAN_ADD_GRP");
+            draw_cype_button({grp.x + 252, grp.y + grp.height - 38, 170, 26}, "Eliminar Grupo", "ANLPAN_DEL_GRP");
+            draw_cype_button({grp.x + 430, grp.y + grp.height - 38, 280, 26}, "Calcular Autovalores λ_cr del Grupo", "ANLPAN_RUN_GRP", true);
+        } else {
+            draw_cype_group_box(grp, "Asignación Automática de Coeficientes de Pandeo β_xy, β_xz (Fórmulas de Wood / elements.dll)");
+            draw_cype_checkbox({grp.x + 14, grp.y + 24, 270, 22}, dlg.estructura_traslacional_xy(),
+                               "Plano XY Traslacional (Sway)", "ANLPAN_CHK_SWAY_XY");
+            draw_cype_checkbox({grp.x + 294, grp.y + 24, 270, 22}, dlg.estructura_traslacional_xz(),
+                               "Plano XZ Traslacional (Sway)", "ANLPAN_CHK_SWAY_XZ");
+            draw_cype_checkbox({grp.x + 574, grp.y + 24, 300, 22}, dlg.aplicar_solo_a_seleccion(),
+                               "Aplicar sólo a barras seleccionadas", "ANLPAN_CHK_ONLY_SEL");
+
+            int ry = grp.y + 56;
+            for (std::size_t i = 0; i < dlg.tabla_comparativa_betas().size() && ry + 21 < grp.y + grp.height - 46; ++i) {
+                const auto& fb = dlg.tabla_comparativa_betas()[i];
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 20};
+                FillRectColor(hdc, rrc, RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {205, 210, 218});
+                DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                             fb.referencia_barra + " (" + fb.perfil + ", L=" + FormatDoubleCompact(fb.longitud_m, 2) +
+                             " m) | β_xy: " + FormatDoubleCompact(fb.beta_xy_actual, 2) + " -> " +
+                             FormatDoubleCompact(fb.beta_xy_wood_propuesto, 2) + " (Lk=" + FormatDoubleCompact(fb.lk_xy_propuesto_m, 2) +
+                             " m) | β_xz: " + FormatDoubleCompact(fb.beta_xz_actual, 2) + " -> " +
+                             FormatDoubleCompact(fb.beta_xz_wood_propuesto, 2) + " (Lk=" + FormatDoubleCompact(fb.lk_xz_propuesto_m, 2) + " m)",
+                             {20, 28, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ry += 21;
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 38, 240, 26}, "Recalcular Tabla Wood", "ANLPAN_RECALC_WOOD");
+            draw_cype_button({grp.x + 262, grp.y + grp.height - 38, 290, 26}, "Asignar Coeficientes β a la Obra", "ANLPAN_APPLY_BETAS", true);
+        }
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::VisorIncidenciasYEmpresillado) {
+        const auto& dlg = ctx->app->dlg_visor_incidencias_y_empresillado();
+        const int mw = DialogoVisorIncidenciasYEmpresillado::kWidthPx;
+        const int mh = DialogoVisorIncidenciasYEmpresillado::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Visor Global de Incidencias/Errores de Cálculo y Dimensionamiento de Empresillado (gestcomp.dll / piezamet.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 440, 26},
+                         "1. Visor Global de Incidencias (" + std::to_string(dlg.total_errores_no_cumple()) + " errores, " +
+                         std::to_string(dlg.total_avisos()) + " avisos)",
+                         "VISINC_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 462, my + 34, 450, 26},
+                         "2. Comprobación y Dimensionamiento de Empresillado (piezamet.dll)",
+                         "VISINC_TAB_1", dlg.active_tab_index() == 1);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            const auto incs = dlg.incidencias_filtradas();
+            draw_cype_group_box(grp, "Incidencias Filtradas (" + std::to_string(incs.size()) + " de " +
+                                std::to_string(dlg.todas_las_incidencias().size()) + " elementos auditados)");
+            draw_cype_button({grp.x + 14, grp.y + 22, 95, 22}, "Todos", "VISINC_FLT_ALL",
+                             dlg.filtro_subsistema() == SubsistemaIncidenciaCalculo::Todos);
+            draw_cype_button({grp.x + 115, grp.y + 22, 130, 22}, "Barras ELU/ELS", "VISINC_FLT_BAR",
+                             dlg.filtro_subsistema() == SubsistemaIncidenciaCalculo::BarrasEluElsFuego);
+            draw_cype_button({grp.x + 251, grp.y + 22, 145, 22}, "Pilares/Vigas H.A.", "VISINC_FLT_HA",
+                             dlg.filtro_subsistema() == SubsistemaIncidenciaCalculo::PilaresYVigasHormigon);
+            draw_cype_button({grp.x + 402, grp.y + 22, 150, 22}, "Uniones / Placas", "VISINC_FLT_UNI",
+                             dlg.filtro_subsistema() == SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje);
+            draw_cype_button({grp.x + 558, grp.y + 22, 125, 22}, "Cimentación", "VISINC_FLT_CIM",
+                             dlg.filtro_subsistema() == SubsistemaIncidenciaCalculo::Cimentacion);
+            draw_cype_checkbox({grp.x + 696, grp.y + 22, 220, 22},
+                               dlg.filtro_severidad() == SeveridadIncidenciaCalculo::ErrorNoCumple,
+                               "Sólo Errores (No Cumplen)", "VISINC_CHK_ERRS");
+
+            int ry = grp.y + 52;
+            for (std::size_t i = 0; i < incs.size() && ry + 23 < grp.y + grp.height - 84; ++i) {
+                const auto& it = incs[i];
+                const bool sel = (i == dlg.selected_incidencia_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 22};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {200, 206, 216});
+                RgbColor col_txt{20, 95, 40};
+                if (it.severidad == SeveridadIncidenciaCalculo::ErrorNoCumple) col_txt = {185, 28, 28};
+                else if (it.severidad == SeveridadIncidenciaCalculo::Aviso) col_txt = {180, 95, 15};
+                DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                             "[" + std::string(DialogoVisorIncidenciasYEmpresillado::nombre_severidad(it.severidad)) + "] " +
+                             std::string(DialogoVisorIncidenciasYEmpresillado::nombre_subsistema(it.subsistema)) + " | " +
+                             it.referencia_elemento + " (" + FormatDoubleCompact(it.aprovechamiento_pct, 1) + "%) — " +
+                             it.descripcion_detallada,
+                             col_txt, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ctx->hit_regions.push_back({rrc, "VISINC_SEL_" + std::to_string(i), it.referencia_elemento});
+                ry += 23;
+            }
+
+            if (const auto sel_inc = dlg.incidencia_seleccionada(); sel_inc.has_value()) {
+                DrawTextUtf8(hdc, {grp.x + 14, grp.y + grp.height - 74, grp.width - 28, 24},
+                             "Seleccionado: " + sel_inc->referencia_elemento + " [" + sel_inc->articulo_o_criterio +
+                             "] — " + sel_inc->descripcion_detallada,
+                             {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+            }
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 40, 220, 26}, "Resaltar / Enfocar en 3D", "VISINC_BTN_FOCUS3D");
+            draw_cype_button({grp.x + 242, grp.y + grp.height - 40, 250, 26}, "Abrir Comprobación Detallada", "VISINC_BTN_JUMP", true);
+            draw_cype_button({grp.x + 500, grp.y + grp.height - 40, 310, 26}, "Redimensionar Óptimo Elementos con Fallo", "VISINC_BTN_AUTORESIZE", true);
+        } else {
+            const auto& re = dlg.resultado_empresillado();
+            draw_cype_group_box(grp, "Cálculo Normativo de Empresillado en Perfiles Compuestos (CTE DB SE-A §6.3.2.5 / EN 1993-1-1 §6.4.3)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 110, 24}, "< Barra Ant.", "VISINC_EMP_PREV");
+            draw_cype_button({grp.x + 130, grp.y + 24, 110, 24}, "Barra Sig. >", "VISINC_EMP_NEXT");
+            DrawTextUtf8(hdc, {grp.x + 252, grp.y + 24, grp.width - 266, 24},
+                         re.referencia_barra + " (" + re.perfil_cordon + ") | L=" + FormatDoubleCompact(re.longitud_barra_m, 2) +
+                         " m | N_Ed=" + FormatDoubleCompact(re.axil_compresion_ned_kn, 1) + " kN | " +
+                         std::to_string(re.num_presillas_por_cara) + " presillas/cara (paso a=" +
+                         FormatDoubleCompact(re.paso_entre_presillas_a_m, 2) + " m) -> " +
+                         (re.cumple_global ? "[CUMPLE]" : "[NO CUMPLE]"),
+                         re.cumple_global ? RgbColor{20, 110, 40} : RgbColor{185, 28, 28},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            draw_cype_button({grp.x + 14, grp.y + 56, 155, 24}, "- Tramos (m)", "VISINC_EMP_M_DEC");
+            draw_cype_button({grp.x + 175, grp.y + 56, 155, 24}, "+ Tramos (m)", "VISINC_EMP_M_INC");
+            draw_cype_button({grp.x + 338, grp.y + 56, 175, 24}, "+ Espesor Presilla tp", "VISINC_EMP_TP_INC");
+            draw_cype_button({grp.x + 521, grp.y + 56, 175, 24}, "+ Garganta Sold. aw", "VISINC_EMP_AW_INC");
+            draw_cype_button({grp.x + 704, grp.y + 56, 200, 24}, "Dimensionar Óptimo", "VISINC_EMP_OPTIMO", true);
+
+            RectPx box_txt{grp.x + 14, grp.y + 90, grp.width - 28, grp.height - 140};
+            FillRectColor(hdc, box_txt, {255, 255, 255});
+            DrawBorderRect(hdc, box_txt, {40, 48, 64});
+            DrawTextUtf8(hdc, {box_txt.x + 10, box_txt.y + 8, box_txt.width - 20, box_txt.height - 16},
+                         re.listado_justificado, {20, 28, 42}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+
+            draw_cype_button({grp.x + 14, grp.y + grp.height - 40, 270, 26},
+                             "Aplicar Empresillado a la Barra en Obra", "VISINC_EMP_APPLY", true);
+        }
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
+    else if (ctx->app->active_modal_dialog() == ActiveModalDialog::OpcionesUnionesYEncepadosPilotes) {
+        const auto& dlg = ctx->app->dlg_opciones_uniones_y_encepados_pilotes();
+        const int mw = DialogoOpcionesUnionesYEncepadosPilotes::kWidthPx;
+        const int mh = DialogoOpcionesUnionesYEncepadosPilotes::kHeightPx;
+        const int mx = (win_w - mw) / 2;
+        const int my = std::max(36, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 240, 240});
+        draw_cype_title_bar(mrc, "Opciones/Agrupación/Búsqueda de Uniones y Editor Avanzado de Encepados sobre Pilotes/Micropilotes (uniones.dll / encepado.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        draw_cype_button({mx + 14, my + 34, 445, 26},
+                         "1. Opciones de Cálculo, Agrupación y Buscador de Uniones",
+                         "UNIENC_TAB_0", dlg.active_tab_index() == 0);
+        draw_cype_button({mx + 467, my + 34, 465, 26},
+                         "2. Editor Avanzado de Encepados (1..9 Pilotes/Micropilotes) y Vigas",
+                         "UNIENC_TAB_1", dlg.active_tab_index() == 1);
+
+        RectPx grp{mx + 14, my + 66, mw - 28, mh - 114};
+        if (dlg.active_tab_index() == 0) {
+            const auto& op = dlg.opciones_uniones();
+            draw_cype_group_box(grp, "Criterios de Tornillería, Rigidizadores, Rigidez Rotacional Sj y Agrupación (" +
+                                std::to_string(dlg.resumen_grupos_uniones().size()) + " grupos)");
+            draw_cype_checkbox({grp.x + 14, grp.y + 24, 245, 22}, op.preferir_uniones_atornilladas,
+                               "Preferir Uniones Atornilladas", "UNIENC_CHK_ATORN");
+            draw_cype_checkbox({grp.x + 268, grp.y + 24, 245, 22}, op.emplear_tornillos_pretensados,
+                               "Tornillos Pretensados (HV 10.9)", "UNIENC_CHK_PRET");
+            draw_cype_checkbox({grp.x + 522, grp.y + 24, 380, 22}, op.transferir_automaticamente_rigideces_sj_al_modelo,
+                               "Transferir Rigideces Sj al Modelo Matricial", "UNIENC_CHK_SJ");
+
+            draw_cype_checkbox({grp.x + 14, grp.y + 50, 255, 22}, op.disponer_rigidizadores_alma_pilar,
+                               "Disponer Rigidizadores en Alma", "UNIENC_CHK_RIG");
+            draw_cype_checkbox({grp.x + 278, grp.y + 50, 285, 22}, op.disponer_cartelas_en_alero_y_cumbrera,
+                               "Disponer Cartelas en Alero/Cumbrera", "UNIENC_CHK_CART");
+            draw_cype_button({grp.x + 575, grp.y + 48, 165, 24},
+                             "Tornillo: " + op.diametro_defecto_ordinarios + " (" +
+                             std::string(DialogoOpcionesUnionesYEncepadosPilotes::nombre_clase_tornillo(op.clase_tornillos_ordinarios)) + ")",
+                             "UNIENC_CYC_BOLT");
+            draw_cype_button({grp.x + 748, grp.y + 48, 168, 24}, "Regenerar Uniones", "UNIENC_BTN_REGEN", true);
+
+            // Buscador y agrupación
+            draw_cype_button({grp.x + 14, grp.y + 82, 185, 24}, "Agrupar por Tipología", "UNIENC_BTN_GROUP", true);
+            draw_cype_button({grp.x + 206, grp.y + 82, 160, 24}, "Desagrupar Todas", "UNIENC_BTN_UNGROUP");
+            draw_cype_checkbox({grp.x + 378, grp.y + 83, 210, 22}, dlg.filtrar_solo_no_cumplen(),
+                               "Filtrar sólo con fallo", "UNIENC_CHK_FAILS");
+            draw_cype_button({grp.x + 598, grp.y + 82, 318, 24},
+                             dlg.filtro_tipologia_activo()
+                                 ? ("Filtro Tipología: " + std::string(DialogoOpcionesUnionesYEncepadosPilotes::nombre_tipologia_union(dlg.tipologia_buscada())))
+                                 : "Filtro Tipología: Todas (clic para ciclar)",
+                             "UNIENC_CYC_TIP");
+
+            const auto encontradas = dlg.buscar_uniones(ctx->app->last_connections());
+            int ry = grp.y + 116;
+            for (std::size_t i = 0; i < encontradas.size() && ry + 22 < grp.y + grp.height - 14; ++i) {
+                const auto& u = encontradas[i];
+                const bool sel = (i == dlg.selected_union_busqueda_index());
+                RectPx rrc{grp.x + 14, ry, grp.width - 28, 21};
+                FillRectColor(hdc, rrc, sel ? RgbColor{216, 234, 252} : RgbColor{255, 255, 255});
+                DrawBorderRect(hdc, rrc, {200, 206, 216});
+                DrawTextUtf8(hdc, {rrc.x + 6, rrc.y, rrc.width - 12, rrc.height},
+                             u.referencia + " (Nudo N" + std::to_string(u.nudo_id) + ", Grupo G" + std::to_string(u.grupo_union_id) +
+                             ") | " + std::string(DialogoOpcionesUnionesYEncepadosPilotes::nombre_tipologia_union(u.tipologia)) +
+                             " | η=" + FormatDoubleCompact(u.aprovechamiento_max_pct, 1) + "% " +
+                             (u.cumple_global ? "[CUMPLE]" : "[NO CUMPLE]"),
+                             u.cumple_global ? RgbColor{20, 95, 40} : RgbColor{185, 28, 28},
+                             DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_mono);
+                ctx->hit_regions.push_back({rrc, "UNIENC_SEL_UNI_" + std::to_string(i), u.referencia});
+                ry += 22;
+            }
+        } else {
+            const auto& enc = dlg.encepado_borrador();
+            const auto& res = dlg.resultado_encepado();
+            const auto& vg = dlg.viga_asociada();
+            const auto& rvg = dlg.resultado_viga_asociada();
+            draw_cype_group_box(grp, "Encepado " + enc.referencia + " sobre " + std::to_string(enc.pilotes.size()) +
+                                " Pilotes/Micropilotes (" + enc.pilote_catalogo.codigo + ") — Bielas y Tirantes (compencep.dll)");
+
+            draw_cype_button({grp.x + 14, grp.y + 24, 110, 24}, "< Encep. Ant.", "UNIENC_ENC_PREV");
+            draw_cype_button({grp.x + 130, grp.y + 24, 110, 24}, "Encep. Sig. >", "UNIENC_ENC_NEXT");
+            draw_cype_button({grp.x + 248, grp.y + 24, 125, 24}, "- Pilotes (1..9)", "UNIENC_PIL_DEC");
+            draw_cype_button({grp.x + 379, grp.y + 24, 125, 24}, "+ Pilotes (1..9)", "UNIENC_PIL_INC");
+            draw_cype_button({grp.x + 510, grp.y + 24, 195, 24},
+                             enc.pilote_catalogo.forma == foundation::FormaPilote::MicropiloteTubular
+                                 ? "Tipo: Micropilote Tubular"
+                                 : (enc.pilote_catalogo.forma == foundation::FormaPilote::CuadradoPrefabricado
+                                        ? "Tipo: Prefabricado H.A."
+                                        : "Tipo: Pilote In Situ"),
+                             "UNIENC_CYC_FORMA");
+            draw_cype_button({grp.x + 711, grp.y + 24, 205, 24}, "Dimensionar Encepado + Viga", "UNIENC_BTN_DIM_ENC", true);
+
+            // Esquema gráfico GDI en Planta y Alzado con Modelo de Bielas y Tirantes (1..9 pilotes)
+            RectPx canvas_rc{grp.x + 14, grp.y + 56, 430, grp.height - 70};
+            FillRectColor(hdc, canvas_rc, {252, 253, 255});
+            DrawBorderRect(hdc, canvas_rc, {150, 162, 180});
+            DrawTextUtf8(hdc, {canvas_rc.x + 8, canvas_rc.y + 4, canvas_rc.width - 16, 18},
+                         "Planta (arriba) y Alzado Bielas-Tirantes (abajo) — " +
+                         FormatDoubleCompact(enc.ancho_x_m, 2) + "x" + FormatDoubleCompact(enc.ancho_y_m, 2) +
+                         "x" + FormatDoubleCompact(enc.canto_m, 2) + " m",
+                         {20, 48, 92}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            // Dibujo en Planta de 1..9 pilotes
+            const int plan_cx = canvas_rc.x + canvas_rc.width / 2;
+            const int plan_cy = canvas_rc.y + 115;
+            const double scale_px = std::min(150.0 / std::max(0.8, enc.ancho_x_m), 110.0 / std::max(0.8, enc.ancho_y_m));
+            const int pw_px = std::max(44, static_cast<int>(enc.ancho_x_m * scale_px));
+            const int ph_px = std::max(44, static_cast<int>(enc.ancho_y_m * scale_px));
+            RectPx cap_plan{plan_cx - pw_px / 2, plan_cy - ph_px / 2, pw_px, ph_px};
+            FillRectColor(hdc, cap_plan, {226, 232, 240});
+            DrawBorderRect(hdc, cap_plan, {51, 65, 85});
+            // Soporte central
+            FillRectColor(hdc, {plan_cx - 9, plan_cy - 9, 18, 18}, {71, 85, 105});
+            for (const auto& pil : enc.pilotes) {
+                const int px = plan_cx + static_cast<int>(pil.coord_relativa_m.x * scale_px);
+                const int py = plan_cy - static_cast<int>(pil.coord_relativa_m.y * scale_px);
+                const int rad = std::max(6, static_cast<int>(0.5 * enc.pilote_catalogo.diametro_o_lado_m * scale_px));
+                HBRUSH br_p = CreateSolidBrush(enc.pilote_catalogo.forma == foundation::FormaPilote::MicropiloteTubular
+                                                   ? RGB(14, 116, 144) : RGB(100, 116, 139));
+                HGDIOBJ old_b = SelectObject(hdc, br_p);
+                Ellipse(hdc, px - rad, py - rad, px + rad, py + rad);
+                SelectObject(hdc, old_b);
+                DeleteObject(br_p);
+            }
+
+            // Dibujo en Alzado con Bielas Comprimidas (naranja/rojo) y Tirante Principal Inferior (azul)
+            const int elev_top = canvas_rc.y + 225;
+            const int elev_h = std::clamp(static_cast<int>(enc.canto_m * 62.0), 38, 80);
+            RectPx cap_elev{plan_cx - pw_px / 2, elev_top, pw_px, elev_h};
+            FillRectColor(hdc, cap_elev, {226, 232, 240});
+            DrawBorderRect(hdc, cap_elev, {51, 65, 85});
+            // Arranque de pilar superior
+            FillRectColor(hdc, {plan_cx - 11, elev_top - 22, 22, 22}, {71, 85, 105});
+            // Tirante inferior (azul)
+            HPEN pen_tie = CreatePen(PS_SOLID, 3, RGB(29, 78, 216));
+            HGDIOBJ old_p = SelectObject(hdc, pen_tie);
+            MoveToEx(hdc, cap_elev.x + 8, cap_elev.bottom() - 7, nullptr);
+            LineTo(hdc, cap_elev.right() - 8, cap_elev.bottom() - 7);
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_tie);
+            // Bielas comprimidas y fustes de pilotes en alzado
+            HPEN pen_strut = CreatePen(PS_DASH, 2, RGB(194, 65, 12));
+            old_p = SelectObject(hdc, pen_strut);
+            for (const auto& pil : enc.pilotes) {
+                const int px = plan_cx + static_cast<int>(pil.coord_relativa_m.x * scale_px);
+                MoveToEx(hdc, plan_cx, elev_top + 6, nullptr);
+                LineTo(hdc, px, cap_elev.bottom() - 7);
+                FillRectColor(hdc, {px - 5, cap_elev.bottom(), 10, 48}, {100, 116, 139});
+            }
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_strut);
+
+            // Panel derecho: Comprobación geotécnica + Bielas y Tirantes + Viga Centradora/Atado
+            RectPx info_rc{grp.x + 456, grp.y + 56, grp.width - 470, grp.height - 70};
+            FillRectColor(hdc, info_rc, {255, 255, 255});
+            DrawBorderRect(hdc, info_rc, {150, 162, 180});
+            std::ostringstream oss_e;
+            oss_e << std::fixed << std::setprecision(2);
+            oss_e << "1. GEOTECNIA PILOTES (" << enc.pilotes.size() << " x " << enc.pilote_catalogo.codigo << "):\n"
+                  << "   N_max,serv = " << res.axil_max_pilote_pers_kn << " / " << res.capacidad_pilote_pers_kn
+                  << " kN (" << std::setprecision(1) << (res.aprovechamiento_pilotes * 100.0) << "%) -> "
+                  << (res.cumple_capacidad_pilotes ? "CUMPLE" : "NO CUMPLE") << "\n\n"
+                  << std::setprecision(2)
+                  << "2. MODELO DE BIELAS Y TIRANTES (θ = " << std::setprecision(1) << res.angulo_biela_comprimida_deg << "°):\n"
+                  << std::setprecision(2)
+                  << "   Tirante ppal: " << enc.num_barras_tirante_ppal << "Ø" << static_cast<int>(enc.diametro_tirante_ppal_mm)
+                  << " (As=" << enc.area_tirante_dispuesta_cm2 << " cm2) | Td=" << res.traccion_tirante_ed_kn
+                  << " / " << res.capacidad_tirante_rd_kn << " kN (" << std::setprecision(1)
+                  << (res.aprovechamiento_tirante * 100.0) << "%)\n"
+                  << std::setprecision(2)
+                  << "   Biela nodal: σ_c=" << res.tension_biela_nodal_ed_mpa << " / " << res.tension_biela_nodal_rd_mpa
+                  << " MPa (" << std::setprecision(1) << (res.aprovechamiento_biela_comprimida * 100.0) << "%)\n"
+                  << "   Cercos vert.: " << enc.num_ramas_cercos << " ramas Ø" << static_cast<int>(enc.diametro_cercos_verticales_mm)
+                  << " c/" << static_cast<int>(std::round(enc.separacion_cercos_m * 100.0)) << " cm\n\n"
+                  << "3. VIGA ASOCIADA (" << vg.referencia << " — " << vg.seccion_armado.codigo << "):\n"
+                  << "   Sup " << vg.seccion_armado.num_barras_sup << "Ø" << static_cast<int>(vg.seccion_armado.diametro_sup_mm)
+                  << " | Inf " << vg.seccion_armado.num_barras_inf << "Ø" << static_cast<int>(vg.seccion_armado.diametro_inf_mm)
+                  << " | η_viga = " << (rvg.aprovechamiento_maximo * 100.0) << "% -> "
+                  << (rvg.cumple_global ? "CUMPLE" : "NO CUMPLE");
+            DrawTextUtf8(hdc, {info_rc.x + 10, info_rc.y + 10, info_rc.width - 20, info_rc.height - 52},
+                         oss_e.str(), {20, 28, 42}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+
+            draw_cype_button({info_rc.x + 10, info_rc.bottom() - 34, 215, 24},
+                             vg.tipo == model::TipoElementoCimentacion::VigaCentradora
+                                 ? "Viga: Centradora (cambiar)"
+                                 : "Viga: De Atado (cambiar)",
+                             "UNIENC_TOG_VIGA");
+            draw_cype_button({info_rc.x + 233, info_rc.bottom() - 34, 215, 24},
+                             "+ Nuevo Encepado en Obra", "UNIENC_ADD_ENC");
+        }
+
+        draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
 
     // 8.75 Fase 16 (A-042): Popup de Submenú Desplegable del Ribbon (`open_ribbon_submenu`)
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
@@ -13589,6 +14192,288 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         RefreshAllWindows(ctx);
         return;
     }
+
+    // Acciones interactivas de Fase 22 (A-061, A-062, A-063)
+    if (action == "ANLPAN_TAB_0") { app.dlg_analisis_no_lineal_y_pandeo_barras().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "ANLPAN_TAB_1") { app.dlg_analisis_no_lineal_y_pandeo_barras().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "ANLPAN_TAB_2") { app.dlg_analisis_no_lineal_y_pandeo_barras().set_active_tab_index(2); RefreshAllWindows(ctx); return; }
+    if (action == "ANLPAN_BTN_SELALL") {
+        app.dlg_analisis_no_lineal_y_pandeo_barras().activar_todas_las_combinaciones(true);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_BTN_CLEARALL") {
+        app.dlg_analisis_no_lineal_y_pandeo_barras().activar_todas_las_combinaciones(false);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("ANLPAN_TOG_CMB_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        auto& d = app.dlg_analisis_no_lineal_y_pandeo_barras();
+        d.set_selected_combinacion_index(idx);
+        d.toggle_combinacion_activa(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_RUN_ANL") {
+        app.dlg_analisis_no_lineal_y_pandeo_barras().ejecutar_calculo_no_lineal_en_vivo(
+            app.obra(), const_cast<solver::SolverSummary&>(app.last_solver_summary()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("ANLPAN_SEL_GRP_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_analisis_no_lineal_y_pandeo_barras().set_selected_grupo_pandeo_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_ADD_GRP") {
+        auto& d = app.dlg_analisis_no_lineal_y_pandeo_barras();
+        const auto sel_bars = app.selected_entity_ids(cad::EntityKind::Barra);
+        d.crear_grupo_analisis_pandeo(app.obra(), "Grupo pandeo " + std::to_string(d.grupos_pandeo().size() + 1), sel_bars, 4);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_DEL_GRP") {
+        app.dlg_analisis_no_lineal_y_pandeo_barras().eliminar_grupo_pandeo_seleccionado();
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_RUN_GRP") {
+        app.dlg_analisis_no_lineal_y_pandeo_barras().ejecutar_pandeo_grupo_seleccionado(
+            app.obra(), const_cast<solver::SolverSummary&>(app.last_solver_summary()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_CHK_SWAY_XY") {
+        auto& d = app.dlg_analisis_no_lineal_y_pandeo_barras();
+        d.set_estructura_traslacional_xy(app.obra(), !d.estructura_traslacional_xy());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_CHK_SWAY_XZ") {
+        auto& d = app.dlg_analisis_no_lineal_y_pandeo_barras();
+        d.set_estructura_traslacional_xz(app.obra(), !d.estructura_traslacional_xz());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_CHK_ONLY_SEL") {
+        auto& d = app.dlg_analisis_no_lineal_y_pandeo_barras();
+        d.set_aplicar_solo_a_seleccion(!d.aplicar_solo_a_seleccion());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_RECALC_WOOD") {
+        app.dlg_analisis_no_lineal_y_pandeo_barras().recalcular_tabla_comparativa_betas(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "ANLPAN_APPLY_BETAS") {
+        auto& d = app.dlg_analisis_no_lineal_y_pandeo_barras();
+        const auto sel_bars = app.selected_entity_ids(cad::EntityKind::Barra);
+        if (!sel_bars.empty()) d.set_barras_seleccionadas_ids(sel_bars);
+        d.aplicar_coeficientes_beta_a_obra(app.obra_mut(), d.aplicar_solo_a_seleccion());
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action == "VISINC_TAB_0") { app.dlg_visor_incidencias_y_empresillado().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_TAB_1") { app.dlg_visor_incidencias_y_empresillado().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_FLT_ALL") { app.dlg_visor_incidencias_y_empresillado().set_filtro_subsistema(SubsistemaIncidenciaCalculo::Todos); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_FLT_BAR") { app.dlg_visor_incidencias_y_empresillado().set_filtro_subsistema(SubsistemaIncidenciaCalculo::BarrasEluElsFuego); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_FLT_HA")  { app.dlg_visor_incidencias_y_empresillado().set_filtro_subsistema(SubsistemaIncidenciaCalculo::PilaresYVigasHormigon); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_FLT_UNI") { app.dlg_visor_incidencias_y_empresillado().set_filtro_subsistema(SubsistemaIncidenciaCalculo::UnionesYPlacasAnclaje); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_FLT_CIM") { app.dlg_visor_incidencias_y_empresillado().set_filtro_subsistema(SubsistemaIncidenciaCalculo::Cimentacion); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_CHK_ERRS") {
+        auto& d = app.dlg_visor_incidencias_y_empresillado();
+        const auto next_sev = (d.filtro_severidad() == SeveridadIncidenciaCalculo::ErrorNoCumple)
+            ? SeveridadIncidenciaCalculo::Todas
+            : SeveridadIncidenciaCalculo::ErrorNoCumple;
+        d.set_filtro_severidad(next_sev);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("VISINC_SEL_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(11)));
+        app.dlg_visor_incidencias_y_empresillado().set_selected_incidencia_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "VISINC_BTN_FOCUS3D") { app.focus_selected_incident_in_3d(); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_BTN_JUMP")    { app.jump_to_selected_incident_check_dialog(); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_BTN_AUTORESIZE") { app.redimensionar_incidencias_con_fallo(); RefreshAllWindows(ctx); return; }
+    if (action == "VISINC_EMP_PREV" || action == "VISINC_EMP_NEXT") {
+        const auto& barras = app.obra().estructura().barras;
+        if (!barras.empty()) {
+            auto& d = app.dlg_visor_incidencias_y_empresillado();
+            std::size_t pos = 0;
+            for (std::size_t i = 0; i < barras.size(); ++i) {
+                if (barras[i].id == d.barra_empresillado_id()) { pos = i; break; }
+            }
+            pos = (action == "VISINC_EMP_NEXT") ? ((pos + 1) % barras.size()) : ((pos + barras.size() - 1) % barras.size());
+            d.seleccionar_barra_empresillado(app.obra(), app.last_solver_summary(), barras[pos].id);
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "VISINC_EMP_M_DEC" || action == "VISINC_EMP_M_INC") {
+        auto& d = app.dlg_visor_incidencias_y_empresillado();
+        const std::uint32_t m_new = (action == "VISINC_EMP_M_INC")
+            ? (d.num_tramos_presillas() + 1u)
+            : std::max<std::uint32_t>(3u, d.num_tramos_presillas() - 1u);
+        d.set_num_tramos_presillas(m_new);
+        d.comprobar_empresillado_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "VISINC_EMP_TP_INC") {
+        auto& d = app.dlg_visor_incidencias_y_empresillado();
+        d.set_dimensiones_presilla_mm(
+            d.dimensiones_presilla_bp_mm(), d.dimensiones_presilla_hp_mm(), d.dimensiones_presilla_tp_mm() + 2.0);
+        d.comprobar_empresillado_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "VISINC_EMP_AW_INC") {
+        auto& d = app.dlg_visor_incidencias_y_empresillado();
+        d.set_garganta_soldadura_presilla_mm(d.garganta_soldadura_presilla_mm() + 1.0);
+        d.comprobar_empresillado_en_vivo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "VISINC_EMP_OPTIMO") {
+        app.dlg_visor_incidencias_y_empresillado().dimensionar_empresillado_optimo(app.obra(), app.last_solver_summary());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "VISINC_EMP_APPLY") {
+        app.dlg_visor_incidencias_y_empresillado().aplicar_empresillado_a_obra(app.obra_mut());
+        RefreshAllWindows(ctx);
+        return;
+    }
+
+    if (action == "UNIENC_TAB_0") { app.dlg_opciones_uniones_y_encepados_pilotes().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_TAB_1") { app.dlg_opciones_uniones_y_encepados_pilotes().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_CHK_ATORN") { auto& op = app.dlg_opciones_uniones_y_encepados_pilotes().opciones_uniones_mut(); op.preferir_uniones_atornilladas = !op.preferir_uniones_atornilladas; RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_CHK_PRET")  { auto& op = app.dlg_opciones_uniones_y_encepados_pilotes().opciones_uniones_mut(); op.emplear_tornillos_pretensados = !op.emplear_tornillos_pretensados; RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_CHK_SJ")    { auto& op = app.dlg_opciones_uniones_y_encepados_pilotes().opciones_uniones_mut(); op.transferir_automaticamente_rigideces_sj_al_modelo = !op.transferir_automaticamente_rigideces_sj_al_modelo; RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_CHK_RIG")   { auto& op = app.dlg_opciones_uniones_y_encepados_pilotes().opciones_uniones_mut(); op.disponer_rigidizadores_alma_pilar = !op.disponer_rigidizadores_alma_pilar; RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_CHK_CART")  { auto& op = app.dlg_opciones_uniones_y_encepados_pilotes().opciones_uniones_mut(); op.disponer_cartelas_en_alero_y_cumbrera = !op.disponer_cartelas_en_alero_y_cumbrera; RefreshAllWindows(ctx); return; }
+    if (action == "UNIENC_CYC_BOLT") {
+        auto& op = app.dlg_opciones_uniones_y_encepados_pilotes().opciones_uniones_mut();
+        if (op.diametro_defecto_ordinarios == "M16") op.diametro_defecto_ordinarios = "M20";
+        else if (op.diametro_defecto_ordinarios == "M20") op.diametro_defecto_ordinarios = "M24";
+        else op.diametro_defecto_ordinarios = "M16";
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_BTN_REGEN") {
+        app.dlg_opciones_uniones_y_encepados_pilotes().regenerar_y_aplicar_opciones_uniones(
+            app.obra_mut(), app.last_solver_summary(), const_cast<std::vector<connections::UnionEstructural3d>&>(app.last_connections()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_BTN_GROUP") {
+        app.dlg_opciones_uniones_y_encepados_pilotes().agrupar_uniones_por_tipologia(
+            const_cast<std::vector<connections::UnionEstructural3d>&>(app.last_connections()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_BTN_UNGROUP") {
+        app.dlg_opciones_uniones_y_encepados_pilotes().desagrupar_todas_las_uniones(
+            const_cast<std::vector<connections::UnionEstructural3d>&>(app.last_connections()));
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_CHK_FAILS") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        d.set_filtrar_solo_no_cumplen(!d.filtrar_solo_no_cumplen());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_CYC_TIP") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        if (!d.filtro_tipologia_activo()) {
+            d.set_filtro_tipologia(true, connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada);
+        } else if (d.tipologia_buscada() == connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada) {
+            d.set_filtro_tipologia(true, connections::TipologiaUnionEstructural::CumbreraNaveChapaFrontalAtornillada);
+        } else if (d.tipologia_buscada() == connections::TipologiaUnionEstructural::CumbreraNaveChapaFrontalAtornillada) {
+            d.set_filtro_tipologia(true, connections::TipologiaUnionEstructural::PilarVigaDintelSoldada);
+        } else {
+            d.set_filtro_tipologia(false);
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("UNIENC_SEL_UNI_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_opciones_uniones_y_encepados_pilotes().set_selected_union_busqueda_index(idx);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_ENC_PREV" || action == "UNIENC_ENC_NEXT") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        const auto& fm = app.last_foundation_model();
+        if (!fm.encepados.empty()) {
+            const std::size_t n = fm.encepados.size();
+            const std::size_t next_i = (action == "UNIENC_ENC_NEXT")
+                ? ((d.encepado_activo_index() + 1) % n)
+                : ((d.encepado_activo_index() + n - 1) % n);
+            d.seleccionar_encepado_index(app.obra(), fm, next_i);
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_PIL_DEC" || action == "UNIENC_PIL_INC") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        const auto& cat = d.encepado_borrador().pilote_catalogo;
+        const std::uint32_t cur = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(d.encepado_borrador().pilotes.size()));
+        const std::uint32_t next_np = (action == "UNIENC_PIL_INC") ? std::min<std::uint32_t>(9u, cur + 1u)
+                                                                   : std::max<std::uint32_t>(1u, cur - 1u);
+        d.configurar_grupo_pilotes_o_micropilotes(
+            app.obra(), next_np, cat.forma, cat.diametro_o_lado_m,
+            cat.separacion_minima_m, cat.capacidad_portante_persistente_kn, cat.espesor_camisa_mm);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_CYC_FORMA") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        const auto& cat = d.encepado_borrador().pilote_catalogo;
+        const std::uint32_t cur = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(d.encepado_borrador().pilotes.size()));
+        if (cat.forma == foundation::FormaPilote::CircularInSitu) {
+            d.configurar_grupo_pilotes_o_micropilotes(app.obra(), cur, foundation::FormaPilote::CuadradoPrefabricado, 0.35, 1.05, 620.0, 0.0);
+        } else if (cat.forma == foundation::FormaPilote::CuadradoPrefabricado) {
+            d.configurar_grupo_pilotes_o_micropilotes(app.obra(), cur, foundation::FormaPilote::MicropiloteTubular, 0.20, 0.70, 380.0, 9.0);
+        } else {
+            d.configurar_grupo_pilotes_o_micropilotes(app.obra(), cur, foundation::FormaPilote::CircularInSitu, 0.45, 1.35, 650.0, 0.0);
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_BTN_DIM_ENC") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        d.dimensionar_encepado_en_vivo(app.obra());
+        d.dimensionar_viga_asociada_en_vivo(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_TOG_VIGA") {
+        auto& d = app.dlg_opciones_uniones_y_encepados_pilotes();
+        const auto& sec = d.viga_asociada().seccion_armado;
+        const bool next_cen = (d.viga_asociada().tipo != model::TipoElementoCimentacion::VigaCentradora);
+        d.configurar_viga_centradora_o_atado(
+            app.obra(), next_cen, sec.ancho_b_m, sec.canto_h_m,
+            sec.num_barras_sup, sec.diametro_sup_mm, sec.num_barras_inf, sec.diametro_inf_mm,
+            sec.diametro_estribos_mm, sec.separacion_estribos_m);
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "UNIENC_ADD_ENC") {
+        app.dlg_opciones_uniones_y_encepados_pilotes().crear_nuevo_encepado_en_arranque(
+            app.obra(), app.last_solver_summary(), app.last_foundation_model_mut(), 0, 4, false);
+        RefreshAllWindows(ctx);
+        return;
+    }
     if (action == "CAD_APPLY_QUICK_XYZ") {
         app.apply_exact_coordinate_expression(app.drawing_state().coord_quick_expression);
         RefreshAllWindows(ctx);
@@ -13844,6 +14729,12 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         } else if (app.active_modal_dialog() == ActiveModalDialog::AnalisisModalYPandeoGlobal) {
             app.confirm_analisis_modal_y_pandeo_global_dialog();
             ctx->show_deformed_3d = true;
+        } else if (app.active_modal_dialog() == ActiveModalDialog::AnalisisNoLinealYPandeoBarras) {
+            app.confirm_analisis_no_lineal_y_pandeo_barras_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::VisorIncidenciasYEmpresillado) {
+            app.confirm_visor_incidencias_y_empresillado_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::OpcionesUnionesYEncepadosPilotes) {
+            app.confirm_opciones_uniones_y_encepados_pilotes_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();
@@ -14000,13 +14891,9 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         ctx->show_report_modal = true;
         ctx->report_modal_title = "Exportación BIM / Fabricación Generada (" + cmd_id + ")";
         ctx->report_modal_body = app.last_exported_payload().substr(0, std::min<std::size_t>(1800, app.last_exported_payload().size()));
-    } else if (cmd_id == "Calculo_listado_modos_vibracion" ||
-               cmd_id == "Calculo_mostrar_errores" || cmd_id == "Calculo_MostrarErrores" ||
-               cmd_id == "uaut_consultar_incidencias") {
+    } else if (cmd_id == "Calculo_listado_modos_vibracion") {
         ctx->show_report_modal = true;
-        ctx->report_modal_title = (cmd_id == "Calculo_listado_modos_vibracion")
-                                      ? "Listado de Modos de Vibración y Masas Participativas (sismocal.dll)"
-                                      : "Visor de Incidencias y Comprobaciones E.L.U. / E.L.S.";
+        ctx->report_modal_title = "Listado de Modos de Vibración y Masas Participativas (sismocal.dll)";
         ctx->report_modal_body = app.last_exported_payload();
     }
 

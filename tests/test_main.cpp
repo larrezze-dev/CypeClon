@@ -28,6 +28,7 @@ void run_labels_levels_drawings_phase18_tests();
 void run_mdi_groups_reports_phase19_tests();
 void run_diaphragms_checks_bim_phase20_tests();
 void run_loadcases_dxf_modal_buckling_phase21_tests();
+void run_nonlinear_incidents_pilecaps_phase22_tests();
 
 namespace {
 
@@ -157,6 +158,9 @@ int main() {
     run_loadcases_dxf_modal_buckling_phase21_tests();
     std::cout << "[PASS] Fase 21 (A-058 a A-060) Dialogos Modales de Gestion de Hipotesis Adicionales/Simultaneidad y Combinaciones ELU/ELS (ghipocal/sestlim/combs), Plantillas DXF/DWG 2D/3D de Referencia y Escalas/Filtro de Cargas (dxflib/cyplanobj) y Analisis Sismico Dinamico Modal Espectral + Estabilidad Global/Pandeo Lineal (sismocal/cyopensees)" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 21 SUPERADAS CON EXITO ===" << std::endl;
+    run_nonlinear_incidents_pilecaps_phase22_tests();
+    std::cout << "[PASS] Fase 22 (A-061 a A-063) Dialogos Modales de Combinaciones No Lineales (P-Delta/Tirantes/Levantamiento) + Grupos de Pandeo + Coeficientes Beta de Wood (combsanl/elements), Visor Global de Incidencias/Errores + Empresillado (gestcomp/piezamet) y Opciones/Agrupacion/Busqueda de Uniones + Editor Avanzado de Encepados sobre 1..9 Pilotes/Micropilotes y Vigas Centradoras (uniones/compencep/encepado/pilotes/micropilotes/vigacim)" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 22 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

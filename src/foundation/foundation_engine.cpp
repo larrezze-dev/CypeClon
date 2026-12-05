@@ -713,46 +713,96 @@ ResultadoComprobacionZapata FoundationEngine::design_footing(
 }
 
 void FoundationEngine::populate_pile_positions(EncepadoCimentacion& encepado) {
-    // Equivalente a pilote_separacion_por_defecto y geometría de encepados 1, 2, 3, 4 y N pilotes
-    const double s = std::max(0.60, encepado.pilote_catalogo.separacion_minima_m);
+    // Equivalente a pilote_separacion_por_defecto y geometría de encepados 1..9 pilotes/micropilotes (encepado.dll / compencep.dll)
+    const double s = std::max(0.50, encepado.pilote_catalogo.separacion_minima_m);
     const double d_pil = encepado.pilote_catalogo.diametro_o_lado_m;
     const double v = std::max(0.20, encepado.vuelo_borde_m);
 
+    std::uint32_t n_req = encepado.num_pilotes_grupo;
+    if (n_req == 0) {
+        switch (encepado.tipo_encepado) {
+            case TipoEncepado::Encepado1Pilote: n_req = 1; break;
+            case TipoEncepado::Encepado2Pilotes: n_req = 2; break;
+            case TipoEncepado::Encepado3Pilotes: n_req = 3; break;
+            case TipoEncepado::Encepado4Pilotes: n_req = 4; break;
+            case TipoEncepado::EncepadoLinealNPilotes: n_req = 3; break;
+            case TipoEncepado::EncepadoRectangularNPilotes: n_req = 6; break;
+        }
+    }
+    n_req = std::clamp<std::uint32_t>(n_req, 1u, 9u);
+
     encepado.pilotes.clear();
-    switch (encepado.tipo_encepado) {
-        case TipoEncepado::Encepado1Pilote:
-            encepado.pilotes.push_back({1, {0.0, 0.0}, 0.0, 0.0, 0.0});
-            encepado.ancho_x_m = std::max(encepado.ancho_x_m, d_pil + 2.0 * v);
-            encepado.ancho_y_m = std::max(encepado.ancho_y_m, d_pil + 2.0 * v);
-            break;
-
-        case TipoEncepado::Encepado2Pilotes:
-            encepado.pilotes.push_back({1, {-0.5 * s, 0.0}, 0.0, 0.0, 0.0});
-            encepado.pilotes.push_back({2, { 0.5 * s, 0.0}, 0.0, 0.0, 0.0});
-            encepado.ancho_x_m = std::max(encepado.ancho_x_m, s + d_pil + 2.0 * v);
-            encepado.ancho_y_m = std::max(encepado.ancho_y_m, d_pil + 2.0 * v);
-            break;
-
-        case TipoEncepado::Encepado3Pilotes: {
+    if (n_req == 1) {
+        encepado.pilotes.push_back({1, {0.0, 0.0}, 0.0, 0.0, 0.0});
+    } else if (n_req == 2) {
+        encepado.pilotes.push_back({1, {-0.5 * s, 0.0}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({2, { 0.5 * s, 0.0}, 0.0, 0.0, 0.0});
+    } else if (n_req == 3) {
+        if (encepado.tipo_encepado == TipoEncepado::EncepadoLinealNPilotes) {
+            encepado.pilotes.push_back({1, {-s, 0.0}, 0.0, 0.0, 0.0});
+            encepado.pilotes.push_back({2, { 0.0, 0.0}, 0.0, 0.0, 0.0});
+            encepado.pilotes.push_back({3, { s, 0.0}, 0.0, 0.0, 0.0});
+        } else {
             const double r = s / std::sqrt(3.0);
             encepado.pilotes.push_back({1, {-0.5 * s, -0.5 * r}, 0.0, 0.0, 0.0});
             encepado.pilotes.push_back({2, { 0.5 * s, -0.5 * r}, 0.0, 0.0, 0.0});
             encepado.pilotes.push_back({3, { 0.0,          r  }, 0.0, 0.0, 0.0});
-            encepado.ancho_x_m = std::max(encepado.ancho_x_m, s + d_pil + 2.0 * v);
-            encepado.ancho_y_m = std::max(encepado.ancho_y_m, 1.5 * r + d_pil + 2.0 * v);
-            break;
         }
-
-        case TipoEncepado::Encepado4Pilotes:
-        default:
-            encepado.pilotes.push_back({1, {-0.5 * s, -0.5 * s}, 0.0, 0.0, 0.0});
-            encepado.pilotes.push_back({2, { 0.5 * s, -0.5 * s}, 0.0, 0.0, 0.0});
-            encepado.pilotes.push_back({3, { 0.5 * s,  0.5 * s}, 0.0, 0.0, 0.0});
-            encepado.pilotes.push_back({4, {-0.5 * s,  0.5 * s}, 0.0, 0.0, 0.0});
-            encepado.ancho_x_m = std::max(encepado.ancho_x_m, s + d_pil + 2.0 * v);
-            encepado.ancho_y_m = std::max(encepado.ancho_y_m, s + d_pil + 2.0 * v);
-            break;
+    } else if (n_req == 4) {
+        encepado.pilotes.push_back({1, {-0.5 * s, -0.5 * s}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({2, { 0.5 * s, -0.5 * s}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({3, { 0.5 * s,  0.5 * s}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({4, {-0.5 * s,  0.5 * s}, 0.0, 0.0, 0.0});
+    } else if (n_req == 5) {
+        // Quincunce (4 esquinas + 1 central con separación diagonal >= s)
+        const double c = s / std::sqrt(2.0);
+        encepado.pilotes.push_back({1, {-c, -c}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({2, { c, -c}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({3, { c,  c}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({4, {-c,  c}, 0.0, 0.0, 0.0});
+        encepado.pilotes.push_back({5, {0.0, 0.0}, 0.0, 0.0, 0.0});
+    } else if (n_req == 6) {
+        // Malla rectangular 3 x 2
+        std::uint32_t idx = 1;
+        for (int iy = -1; iy <= 1; iy += 2) {
+            for (int ix = -1; ix <= 1; ++ix) {
+                encepado.pilotes.push_back({idx++, {ix * s, 0.5 * iy * s}, 0.0, 0.0, 0.0});
+            }
+        }
+    } else if (n_req == 7) {
+        // Hexágono regular de radio s + pilote central
+        encepado.pilotes.push_back({1, {0.0, 0.0}, 0.0, 0.0, 0.0});
+        for (std::uint32_t k = 0; k < 6; ++k) {
+            const double ang = static_cast<double>(k) * (kPi / 3.0);
+            encepado.pilotes.push_back({k + 2, {s * std::cos(ang), s * std::sin(ang)}, 0.0, 0.0, 0.0});
+        }
+    } else if (n_req == 8) {
+        // Malla perimetral 3 x 3 (8 pilotes en corona rectangular)
+        std::uint32_t idx = 1;
+        for (int iy = -1; iy <= 1; ++iy) {
+            for (int ix = -1; ix <= 1; ++ix) {
+                if (ix == 0 && iy == 0) continue;
+                encepado.pilotes.push_back({idx++, {ix * s, iy * s}, 0.0, 0.0, 0.0});
+            }
+        }
+    } else {
+        // n_req == 9: Malla cuadrada 3 x 3
+        std::uint32_t idx = 1;
+        for (int iy = -1; iy <= 1; ++iy) {
+            for (int ix = -1; ix <= 1; ++ix) {
+                encepado.pilotes.push_back({idx++, {ix * s, iy * s}, 0.0, 0.0, 0.0});
+            }
+        }
     }
+
+    double max_abs_x = 0.0;
+    double max_abs_y = 0.0;
+    for (const auto& p : encepado.pilotes) {
+        max_abs_x = std::max(max_abs_x, std::abs(p.coord_relativa_m.x));
+        max_abs_y = std::max(max_abs_y, std::abs(p.coord_relativa_m.y));
+    }
+    encepado.ancho_x_m = std::max(encepado.ancho_x_m, 2.0 * max_abs_x + d_pil + 2.0 * v);
+    encepado.ancho_y_m = std::max(encepado.ancho_y_m, 2.0 * max_abs_y + d_pil + 2.0 * v);
 }
 
 ResultadoComprobacionEncepado FoundationEngine::check_pile_cap(
@@ -918,9 +968,17 @@ ResultadoComprobacionEncepado FoundationEngine::design_pile_cap(
                     break;
                 }
             }
-            if (!upgraded && encepado.tipo_encepado != TipoEncepado::Encepado4Pilotes) {
-                encepado.tipo_encepado = TipoEncepado::Encepado4Pilotes;
-                populate_pile_positions(encepado);
+            if (!upgraded) {
+                const std::uint32_t cur_n = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(encepado.pilotes.size()));
+                if (cur_n < 9u) {
+                    encepado.num_pilotes_grupo = cur_n + 1u;
+                    if (encepado.num_pilotes_grupo <= 4u) {
+                        encepado.tipo_encepado = static_cast<TipoEncepado>(encepado.num_pilotes_grupo);
+                    } else {
+                        encepado.tipo_encepado = TipoEncepado::EncepadoRectangularNPilotes;
+                    }
+                    populate_pile_positions(encepado);
+                }
             }
             continue;
         }

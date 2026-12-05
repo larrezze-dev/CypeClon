@@ -3472,6 +3472,655 @@ private:
     std::string ultimo_mensaje_;
 };
 
+// ============================================================================
+// FASE 22 (A-061, A-062, A-063 / P-23.1, P-23.2, P-23.3 / T-046, T-047, T-048):
+//   - A-061: Diálogo Modal Interactivo de Combinaciones No Lineales (P-Delta,
+//            Tirantes/Levantamiento de Apoyos), Grupos de Análisis de Pandeo y
+//            Asignación Automática de Coeficientes beta (`combsanl.dll`, `elements.dll`)
+//   - A-062: Diálogo Modal Interactivo del Visor Global de Incidencias/Errores de
+//            Cálculo y Dimensionamiento de Empresillado en Perfiles Compuestos
+//            (`gestcomp.dll`, `piezamet.dll`)
+//   - A-063: Diálogo Modal Interactivo de Opciones/Agrupación/Búsqueda de Uniones y
+//            Editor Avanzado de Encepados sobre Pilotes/Micropilotes y Vigas Centradoras
+//            (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
+// ============================================================================
+
+/**
+ * @brief Combinación seleccionada para Análisis No Lineal y efectos de 2.º orden P-Delta
+ * (`combsanl.dll`: `cnlcombs_panel`, `cnldatcalc_*` — Fase 22 / A-061).
+ */
+struct EntradaCombinacionNoLineal {
+    std::uint32_t id{1};
+    std::string nombre_formula;
+    codes::SituacionProyecto situacion{codes::SituacionProyecto::ELU_PersistenteTransitoria};
+    std::vector<std::pair<std::uint32_t, double>> factores_hipotesis;
+    bool activa_para_calculo{true};
+    bool incluir_efectos_pdelta{true};
+    bool incluir_tirantes_y_levantamiento{true};
+};
+
+/**
+ * @brief Fila de resultados de convergencia, índice de estabilidad global $\gamma_z$ y estado
+ * de tirantes/puntales/apoyos con levantamiento por combinación no lineal (`cyopensees.dll` — Fase 22 / A-061).
+ */
+struct FilaResultadoCombinacionANL {
+    std::uint32_t combinacion_id{1};
+    std::string nombre_combinacion;
+    bool converged_pdelta{false};
+    std::uint32_t iteraciones_pdelta{0};
+    double indice_estabilidad_gamma_z{1.0};
+    double factor_amplificacion_pdelta{1.0};
+    bool requiere_segundo_orden{false};
+    bool estructura_inestable{false};
+
+    bool converged_no_lineal{false};
+    std::uint32_t iteraciones_no_lineal{0};
+    std::vector<std::uint32_t> tirantes_desactivados_por_compresion;
+    std::vector<std::uint32_t> puntales_desactivados_por_traccion;
+    std::vector<std::uint32_t> apoyos_levantados_sin_contacto;
+    double desplazamiento_maximo_mm{0.0};
+};
+
+/**
+ * @brief Grupo de análisis de pandeo y subconjunto de barras analizadas
+ * (`Calculo_GruAnPan`, `Calculo_CombsPanL`, `cyosgruanpan_crea_modelo_completo`, `cnlcombs_panel_pandeo` — Fase 22 / A-061).
+ */
+struct GrupoAnalisisPandeo {
+    std::uint32_t id{1};
+    std::string nombre{"Grupo Pandeo Modelo Completo"};
+    bool incluye_modelo_completo{true};
+    std::vector<std::uint32_t> barra_ids;
+    std::vector<std::uint32_t> combinacion_ids_activas;
+    std::uint32_t num_modos_pandeo{4};
+    bool calculado{false};
+    double lambda_cr_minimo{0.0};
+    bool exige_segundo_orden_ec3{false};
+};
+
+/**
+ * @brief Fila comparativa de coeficientes de pandeo $\beta_{\text{actual}}$ frente a
+ * $\beta_{\text{Julian-Lawrence / Wood}}$ (`elements.dll`: `vpandeo_beta_traslacional`,
+ * `vpandeo_beta_intraslacional` — Fase 22 / A-061).
+ */
+struct FilaComparativaBetaBarra {
+    std::uint32_t barra_id{0};
+    std::string referencia_barra;
+    std::string perfil;
+    double longitud_m{0.0};
+    bool es_tirante{false};
+    double k1_xy{0.5};
+    double k2_xy{0.5};
+    double k1_xz{0.5};
+    double k2_xz{0.5};
+    double beta_xy_actual{1.0};
+    double beta_xz_actual{1.0};
+    double beta_xy_wood_propuesto{1.0};
+    double beta_xz_wood_propuesto{1.0};
+    double lk_xy_propuesto_m{0.0};
+    double lk_xz_propuesto_m{0.0};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Combinaciones No Lineales ($P-\Delta$, Tirantes/Levantamiento
+ * de Apoyos), Grupos de Análisis de Pandeo y Asignación Automática de Coeficientes $\beta$
+ * (`Calculo_CombsANL`, `Calculo_GruAnPan`, `Calculo_CombsPanL`, `Calculo_AsignaCoefsPan`,
+ * `combsanl.dll`, `cyopensees.dll`, `elements.dll` /
+ * `ActiveModalDialog::AnalisisNoLinealYPandeoBarras` — Fase 22 / A-061).
+ */
+class DialogoAnalisisNoLinealYPandeoBarras {
+public:
+    static constexpr int kWidthPx  = 940;
+    static constexpr int kHeightPx = 620;
+
+    void load_from_obra(
+        const model::Obra& obra,
+        solver::SolverSummary& solver_results,
+        std::size_t initial_tab = 0,
+        std::vector<std::uint32_t> selected_bar_ids = {});
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 3; }
+
+    // --- Pestaña 0: Combinaciones no lineales y efectos de 2.º orden (P-Delta + Tirantes/Apoyos) ---
+    const std::vector<EntradaCombinacionNoLineal>& combinaciones_no_lineales() const noexcept {
+        return combinaciones_anl_;
+    }
+    std::size_t selected_combinacion_index() const noexcept { return selected_comb_idx_; }
+    void set_selected_combinacion_index(std::size_t idx) noexcept;
+
+    bool set_combinacion_activa(std::size_t idx, bool activa) noexcept;
+    void toggle_combinacion_activa(std::size_t idx) noexcept;
+    void activar_todas_las_combinaciones(bool activas) noexcept;
+
+    std::uint32_t max_iteraciones_anl() const noexcept { return max_iteraciones_anl_; }
+    void set_max_iteraciones_anl(std::uint32_t max_it) noexcept {
+        max_iteraciones_anl_ = std::clamp(max_it, 2u, 100u);
+    }
+
+    double tolerancia_relativa_anl() const noexcept { return tolerancia_rel_anl_; }
+    void set_tolerancia_relativa_anl(double tol) noexcept {
+        tolerancia_rel_anl_ = std::clamp(tol, 1.0e-8, 1.0e-1);
+    }
+
+    solver::MetodoCalculoTirantes metodo_calculo_tirantes() const noexcept { return metodo_tirantes_; }
+    void set_metodo_calculo_tirantes(solver::MetodoCalculoTirantes m) noexcept { metodo_tirantes_ = m; }
+
+    const std::vector<FilaResultadoCombinacionANL>& ejecutar_calculo_no_lineal_en_vivo(
+        const model::Obra& obra,
+        solver::SolverSummary& solver_results);
+
+    const std::vector<FilaResultadoCombinacionANL>& resultados_anl() const noexcept {
+        return resultados_anl_;
+    }
+    double gamma_z_maximo_obtenido() const noexcept { return gamma_z_maximo_; }
+
+    // --- Pestaña 1: Grupos y combinaciones de análisis de pandeo (`Calculo_GruAnPan`, `Calculo_CombsPanL`) ---
+    const std::vector<GrupoAnalisisPandeo>& grupos_pandeo() const noexcept { return grupos_pandeo_; }
+    std::size_t selected_grupo_pandeo_index() const noexcept { return selected_grupo_idx_; }
+    void set_selected_grupo_pandeo_index(std::size_t idx) noexcept;
+
+    std::uint32_t crear_grupo_analisis_pandeo(
+        const model::Obra& obra,
+        std::string_view nombre,
+        const std::vector<std::uint32_t>& subconjunto_barras = {},
+        std::uint32_t num_modos = 4);
+    bool editar_subconjunto_barras_grupo(
+        std::uint32_t grupo_id,
+        const std::vector<std::uint32_t>& nuevas_barras,
+        bool modelo_completo = false);
+    bool eliminar_grupo_pandeo_por_id(std::uint32_t grupo_id);
+    bool eliminar_grupo_pandeo_seleccionado();
+
+    double ejecutar_pandeo_grupo_seleccionado(
+        const model::Obra& obra,
+        solver::SolverSummary& solver_results);
+
+    // --- Pestaña 2: Asignación automática de coeficientes beta (`vpandeo_beta_traslacional`, `vpandeo_beta_intraslacional`) ---
+    bool estructura_traslacional_xy() const noexcept { return traslacional_xy_; }
+    void set_estructura_traslacional_xy(const model::Obra& obra, bool traslacional);
+
+    bool estructura_traslacional_xz() const noexcept { return traslacional_xz_; }
+    void set_estructura_traslacional_xz(const model::Obra& obra, bool traslacional);
+
+    bool aplicar_solo_a_seleccion() const noexcept { return aplicar_solo_seleccion_; }
+    void set_aplicar_solo_a_seleccion(bool solo_sel) noexcept { aplicar_solo_seleccion_ = solo_sel; }
+
+    const std::vector<std::uint32_t>& barras_seleccionadas_ids() const noexcept { return selected_bar_ids_; }
+    void set_barras_seleccionadas_ids(std::vector<std::uint32_t> ids) { selected_bar_ids_ = std::move(ids); }
+
+    static double calcular_vpandeo_beta_intraslacional_cype(double k1, double k2) noexcept;
+    static double calcular_vpandeo_beta_traslacional_cype(double k1, double k2) noexcept;
+
+    void recalcular_tabla_comparativa_betas(const model::Obra& obra);
+    const std::vector<FilaComparativaBetaBarra>& tabla_comparativa_betas() const noexcept {
+        return tabla_betas_;
+    }
+
+    std::size_t aplicar_coeficientes_beta_a_obra(
+        model::Obra& obra,
+        bool forzar_solo_seleccion = false);
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    void sync_nonlinear_combinations_from_obra(const model::Obra& obra);
+
+    std::size_t active_tab_idx_{0};
+    std::vector<std::uint32_t> selected_bar_ids_;
+
+    // Pestaña 0: Combinaciones no lineales
+    std::vector<EntradaCombinacionNoLineal> combinaciones_anl_;
+    std::size_t selected_comb_idx_{0};
+    std::uint32_t max_iteraciones_anl_{15};
+    double tolerancia_rel_anl_{1.0e-4};
+    solver::MetodoCalculoTirantes metodo_tirantes_{solver::MetodoCalculoTirantes::MetodoGeneralIterativoOpenSees};
+    std::vector<FilaResultadoCombinacionANL> resultados_anl_;
+    double gamma_z_maximo_{1.0};
+
+    // Pestaña 1: Grupos de análisis de pandeo
+    std::vector<GrupoAnalisisPandeo> grupos_pandeo_;
+    std::size_t selected_grupo_idx_{0};
+    std::uint32_t next_grupo_id_{1};
+
+    // Pestaña 2: Coeficientes beta Wood / Julian-Lawrence
+    bool traslacional_xy_{false};
+    bool traslacional_xz_{true};
+    bool aplicar_solo_seleccion_{false};
+    std::vector<FilaComparativaBetaBarra> tabla_betas_;
+
+    std::string ultimo_mensaje_;
+};
+
+// ============================================================================
+// A-062 (`P-23.2` / `T-047`): Diálogo Modal Interactivo del Visor Global de
+// Incidencias/Errores de Cálculo y Dimensionamiento de Empresillado en Perfiles
+// Compuestos (`Calculo_mostrar_errores`, `Calculo_MostrarErrores`,
+// `uaut_consultar_incidencias`, `Calculo_Empresillado`, `gestcomp.dll`, `piezamet.dll`)
+// ============================================================================
+
+enum class SubsistemaIncidenciaCalculo : std::uint8_t {
+    Todos = 0,
+    BarrasEluElsFuego = 1,
+    PilaresYVigasHormigon = 2,
+    UnionesYPlacasAnclaje = 3,
+    Cimentacion = 4
+};
+
+enum class SeveridadIncidenciaCalculo : std::uint8_t {
+    Todas = 0,
+    ErrorNoCumple = 1,
+    Aviso = 2,
+    Informacion = 3
+};
+
+struct EntradaIncidenciaGlobal {
+    std::uint32_t id{1};
+    SubsistemaIncidenciaCalculo subsistema{SubsistemaIncidenciaCalculo::BarrasEluElsFuego};
+    SeveridadIncidenciaCalculo severidad{SeveridadIncidenciaCalculo::ErrorNoCumple};
+    cad::EntityKind kind_entidad{cad::EntityKind::Barra};
+    std::uint32_t elemento_id{0};
+    std::string referencia_elemento;
+    std::string articulo_o_criterio;
+    double aprovechamiento_pct{0.0};
+    std::string descripcion_detallada;
+    core::Vec3d punto_enfoque_3d{0.0, 0.0, 0.0};
+};
+
+/**
+ * @brief Resultado normativo CTE DB SE-A Art. 6.3.2.5 / EN 1993-1-1 Art. 6.4.3 de comprobación
+ * y dimensionamiento de empresillado en barras metálicas compuestas (`piezamet.dll`:
+ * `pzmetcal_parametros_calculo_presillas`, `pzmetcal_separacion_entre_presillas` — Fase 22 / A-062).
+ */
+struct ResultadoComprobacionEmpresillado {
+    std::uint32_t barra_id{0};
+    std::string referencia_barra;
+    std::string perfil_cordon;
+    double longitud_barra_m{0.0};
+    bool es_perfil_compuesto_empresillable{true};
+
+    std::uint32_t num_planos_presillas{2};
+    std::uint32_t num_tramos_m{4};                ///< m >= 3 tramos
+    std::uint32_t num_presillas_por_cara{5};      ///< m + 1 >= 4 presillas por plano
+    std::uint32_t num_presillas_totales{10};
+    double paso_entre_presillas_a_m{1.0};         ///< a = L / m (m)
+    double separacion_entre_perfiles_mm{80.0};
+    double distancia_ejes_cordones_h0_mm{160.0};
+
+    // Dimensiones de cada presilla (bp x hp x tp en mm) y soldadura (aw en mm)
+    double ancho_presilla_bp_mm{180.0};           ///< Dimensión transversal al eje de la pieza (>= h0 + solapes)
+    double alto_presilla_hp_mm{140.0};            ///< Dimensión paralela al eje de la pieza (hp >= 0.75 * h0)
+    double espesor_presilla_tp_mm{8.0};
+    double garganta_soldadura_aw_mm{5.0};
+
+    // Esbeltez mecánica de un cordón aislado y rigidez a cortante Sv
+    double esbeltez_local_cordon_a_imin{0.0};     ///< a / i_min <= 50 (CTE DB SE-A / EC3)
+    double limite_esbeltez_cordon{50.0};
+    bool cumple_esbeltez_cordon{true};
+
+    double rigidez_cortante_sv_kn{0.0};
+    bool cumple_rigidez_minima_presillas{true};   ///< n * Ip / h0 >= 10 * Ich / a
+
+    // Esfuerzos solicitantes y resistentes sobre presilla y soldadura
+    double axil_compresion_ned_kn{0.0};
+    double cortante_calculo_equivalente_ved_kn{0.0};
+    double cortante_presilla_vbp_kn{0.0};
+    double momento_presilla_mbp_knm{0.0};
+    double tension_combinada_presilla_ed_mpa{0.0};
+    double tension_admisible_presilla_fyd_mpa{275.0};
+    double aprovechamiento_chapa_presilla_pct{0.0};
+
+    double tension_equivalente_soldadura_ed_mpa{0.0};
+    double tension_resistente_soldadura_rd_mpa{220.0};
+    double aprovechamiento_soldadura_pct{0.0};
+
+    double aprovechamiento_max_pct{0.0};
+    bool cumple_global{true};
+    std::string listado_justificado;
+};
+
+/**
+ * @brief Diálogo modal interactivo del Visor Global de Incidencias/Errores de Cálculo y
+ * Dimensionamiento de Empresillado en Perfiles Compuestos
+ * (`Calculo_mostrar_errores`, `Calculo_MostrarErrores`, `uaut_consultar_incidencias`,
+ * `Calculo_Empresillado`, `gestcomp.dll`, `piezamet.dll` /
+ * `ActiveModalDialog::VisorIncidenciasYEmpresillado` — Fase 22 / A-062).
+ */
+class DialogoVisorIncidenciasYEmpresillado {
+public:
+    static constexpr int kWidthPx  = 950;
+    static constexpr int kHeightPx = 630;
+
+    void load_and_evaluate(
+        model::Obra& obra,
+        solver::SolverSummary& solver_results,
+        codes::ResumenComprobacionObra& design_summary,
+        const std::vector<connections::PlacaAnclaje3d>& baseplates,
+        const std::vector<connections::UnionEstructural3d>& connections,
+        const foundation::ModeloCompletoCimentacion& foundation_model,
+        std::size_t initial_tab = 0,
+        SubsistemaIncidenciaCalculo initial_filter = SubsistemaIncidenciaCalculo::Todos,
+        std::uint32_t target_barra_id = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    // --- Pestaña 0: Visor global de incidencias, errores y avisos ---
+    void recopilar_incidencias_globales(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        const codes::ResumenComprobacionObra& design_summary,
+        const std::vector<connections::PlacaAnclaje3d>& baseplates,
+        const std::vector<connections::UnionEstructural3d>& connections,
+        const foundation::ModeloCompletoCimentacion& foundation_model);
+
+    SubsistemaIncidenciaCalculo filtro_subsistema() const noexcept { return filtro_subsistema_; }
+    void set_filtro_subsistema(SubsistemaIncidenciaCalculo f) noexcept;
+
+    SeveridadIncidenciaCalculo filtro_severidad() const noexcept { return filtro_severidad_; }
+    void set_filtro_severidad(SeveridadIncidenciaCalculo s) noexcept;
+
+    const std::vector<EntradaIncidenciaGlobal>& todas_las_incidencias() const noexcept {
+        return todas_incidencias_;
+    }
+    std::vector<EntradaIncidenciaGlobal> incidencias_filtradas() const;
+
+    std::size_t selected_incidencia_index() const noexcept { return selected_inc_idx_; }
+    void set_selected_incidencia_index(std::size_t idx) noexcept;
+    std::optional<EntradaIncidenciaGlobal> incidencia_seleccionada() const;
+
+    std::size_t total_errores_no_cumple() const noexcept;
+    std::size_t total_avisos() const noexcept;
+    std::string generar_informe_texto_incidencias(const model::Obra& obra) const;
+
+    // Resaltado y enfoque directo en el visor 3D del elemento seleccionado
+    bool enfocar_incidencia_en_visor_3d(
+        std::vector<cad::PickHit>& out_selected_entities,
+        cad::MdiViewManager& mdi_manager) const;
+
+    // Redimensionamiento óptimo automático de todos los elementos con fallo
+    std::size_t redimensionar_elementos_con_fallo(
+        model::Obra& obra,
+        solver::SolverSummary& solver_results,
+        codes::ResumenComprobacionObra& design_summary,
+        std::vector<connections::PlacaAnclaje3d>& baseplates,
+        std::vector<connections::UnionEstructural3d>& connections,
+        foundation::ModeloCompletoCimentacion& foundation_model);
+
+    // --- Pestaña 1: Comprobación y dimensionamiento de empresillado (`Calculo_Empresillado`, `piezamet.dll`) ---
+    std::uint32_t barra_empresillado_id() const noexcept { return barra_emp_id_; }
+    bool seleccionar_barra_empresillado(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::uint32_t barra_id);
+
+    double separacion_perfiles_mm() const noexcept { return sep_perfiles_mm_; }
+    void set_separacion_perfiles_mm(double s_mm) noexcept { sep_perfiles_mm_ = std::clamp(s_mm, 0.0, 600.0); }
+
+    std::uint32_t num_tramos_presillas() const noexcept { return num_tramos_m_; }
+    void set_num_tramos_presillas(std::uint32_t m) noexcept { num_tramos_m_ = std::clamp(m, 3u, 40u); }
+
+    double dimensiones_presilla_bp_mm() const noexcept { return bp_mm_; }
+    double dimensiones_presilla_hp_mm() const noexcept { return hp_mm_; }
+    double dimensiones_presilla_tp_mm() const noexcept { return tp_mm_; }
+    void set_dimensiones_presilla_mm(double bp_mm, double hp_mm, double tp_mm) noexcept;
+
+    double garganta_soldadura_presilla_mm() const noexcept { return aw_mm_; }
+    void set_garganta_soldadura_presilla_mm(double aw_mm) noexcept { aw_mm_ = std::clamp(aw_mm, 3.0, 20.0); }
+
+    const ResultadoComprobacionEmpresillado& comprobar_empresillado_en_vivo(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results);
+
+    const ResultadoComprobacionEmpresillado& dimensionar_empresillado_optimo(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results);
+
+    bool aplicar_empresillado_a_obra(model::Obra& obra) const;
+
+    const ResultadoComprobacionEmpresillado& resultado_empresillado() const noexcept {
+        return resultado_empresillado_;
+    }
+
+    static std::string_view nombre_subsistema(SubsistemaIncidenciaCalculo s) noexcept;
+    static std::string_view nombre_severidad(SeveridadIncidenciaCalculo s) noexcept;
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+
+    // Pestaña 0: Incidencias globales
+    SubsistemaIncidenciaCalculo filtro_subsistema_{SubsistemaIncidenciaCalculo::Todos};
+    SeveridadIncidenciaCalculo filtro_severidad_{SeveridadIncidenciaCalculo::Todas};
+    std::vector<EntradaIncidenciaGlobal> todas_incidencias_;
+    std::size_t selected_inc_idx_{0};
+
+    // Pestaña 1: Empresillado
+    std::uint32_t barra_emp_id_{0};
+    double sep_perfiles_mm_{80.0};
+    std::uint32_t num_tramos_m_{5};
+    double bp_mm_{180.0};
+    double hp_mm_{140.0};
+    double tp_mm_{8.0};
+    double aw_mm_{5.0};
+    ResultadoComprobacionEmpresillado resultado_empresillado_{};
+
+    std::string ultimo_mensaje_;
+};
+
+// ============================================================================
+// A-063 (`P-23.3` / `T-048`): Diálogo Modal Interactivo de Opciones/Agrupación/
+// Búsqueda de Uniones (`uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`) y Editor
+// Avanzado de Encepados sobre Pilotes/Micropilotes y Vigas Centradoras
+// (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
+// ============================================================================
+
+/**
+ * @brief Opciones generales de cálculo y dimensionamiento de uniones soldadas y atornilladas
+ * (`uniones.dll`: `unopcun_panel`, `unopcun_crea_por_defecto`, `untabla_clases_acero_tornillos_ordinarios` — Fase 22 / A-063).
+ */
+struct OpcionesCalculoUnionesObra {
+    bool preferir_uniones_atornilladas{true};
+    connections::ClaseAceroTornillo clase_tornillos_ordinarios{connections::ClaseAceroTornillo::Clase_8_8};
+    std::string diametro_defecto_ordinarios{"M20"};
+    bool emplear_tornillos_pretensados{false};
+    connections::ClaseAceroTornillo clase_tornillos_pretensados{connections::ClaseAceroTornillo::Clase_10_9};
+    std::string diametro_defecto_pretensados{"M20"};
+    connections::ClaseSuperficieRozamiento superficie_rozamiento{connections::ClaseSuperficieRozamiento::ClaseA_Granallado_Mu050};
+
+    std::string acero_chapas_y_rigidizadores{"S275"};
+    bool disponer_rigidizadores_alma_pilar{true};
+    bool disponer_cartelas_en_alero_y_cumbrera{true};
+    double garganta_minima_soldadura_mm{4.0};
+    bool penetracion_completa_en_alas_traccionadas{false};
+
+    bool transferir_automaticamente_rigideces_sj_al_modelo{true};
+    double tolerancia_diferencia_rigidez_sj_pct{20.0};
+};
+
+struct ResumenGrupoUnionTipologia {
+    std::uint32_t grupo_id{1};
+    connections::TipologiaUnionEstructural tipologia{connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada};
+    std::string nombre_tipologia;
+    std::vector<std::uint32_t> union_ids;
+    std::vector<std::uint32_t> nudo_ids;
+    double aprovechamiento_max_grupo_pct{0.0};
+    bool cumple_grupo{true};
+};
+
+/**
+ * @brief Diálogo modal interactivo de Opciones/Agrupación/Búsqueda de Uniones
+ * (`uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`) y Editor Avanzado de Encepados
+ * sobre Pilotes/Micropilotes y Vigas Centradoras/de Atado
+ * (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll` /
+ * `ActiveModalDialog::OpcionesUnionesYEncepadosPilotes` — Fase 22 / A-063).
+ */
+class DialogoOpcionesUnionesYEncepadosPilotes {
+public:
+    static constexpr int kWidthPx  = 960;
+    static constexpr int kHeightPx = 640;
+
+    void load_from_models(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::vector<connections::UnionEstructural3d>& connections,
+        foundation::ModeloCompletoCimentacion& foundation_model,
+        std::size_t initial_tab = 0,
+        std::uint32_t target_encepado_id = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t tab) noexcept { active_tab_idx_ = tab % 2; }
+
+    // --- Pestaña 0: Opciones de cálculo, agrupación por tipología y buscador de uniones ---
+    OpcionesCalculoUnionesObra& opciones_uniones_mut() noexcept { return opciones_uniones_; }
+    const OpcionesCalculoUnionesObra& opciones_uniones() const noexcept { return opciones_uniones_; }
+
+    std::size_t regenerar_y_aplicar_opciones_uniones(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::vector<connections::UnionEstructural3d>& connections);
+
+    std::size_t agrupar_uniones_por_tipologia(std::vector<connections::UnionEstructural3d>& connections);
+    void desagrupar_todas_las_uniones(std::vector<connections::UnionEstructural3d>& connections);
+
+    const std::vector<ResumenGrupoUnionTipologia>& resumen_grupos_uniones() const noexcept {
+        return grupos_uniones_;
+    }
+
+    const std::string& texto_busqueda_uniones() const noexcept { return filtro_texto_uniones_; }
+    void set_texto_busqueda_uniones(std::string q) { filtro_texto_uniones_ = std::move(q); selected_union_res_idx_ = 0; }
+
+    bool filtrar_solo_no_cumplen() const noexcept { return solo_uniones_con_fallo_; }
+    void set_filtrar_solo_no_cumplen(bool v) noexcept { solo_uniones_con_fallo_ = v; selected_union_res_idx_ = 0; }
+
+    bool filtro_tipologia_activo() const noexcept { return filtro_tipologia_activo_; }
+    connections::TipologiaUnionEstructural tipologia_buscada() const noexcept { return tipologia_buscada_; }
+    void set_filtro_tipologia(
+        bool activar,
+        connections::TipologiaUnionEstructural tip = connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada) noexcept;
+
+    std::vector<connections::UnionEstructural3d> buscar_uniones(
+        const std::vector<connections::UnionEstructural3d>& connections) const;
+
+    std::size_t selected_union_busqueda_index() const noexcept { return selected_union_res_idx_; }
+    void set_selected_union_busqueda_index(std::size_t idx) noexcept { selected_union_res_idx_ = idx; }
+
+    static std::string_view nombre_tipologia_union(connections::TipologiaUnionEstructural tip) noexcept;
+    static std::string_view nombre_clase_tornillo(connections::ClaseAceroTornillo c) noexcept;
+
+    // --- Pestaña 1: Editor avanzado de encepados sobre 1..9 pilotes/micropilotes y vigas centradoras/de atado ---
+    std::size_t encepado_activo_index() const noexcept { return encepado_idx_; }
+    void seleccionar_encepado_index(
+        const model::Obra& obra,
+        const foundation::ModeloCompletoCimentacion& foundation_model,
+        std::size_t idx);
+
+    std::uint32_t crear_nuevo_encepado_en_arranque(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        foundation::ModeloCompletoCimentacion& foundation_model,
+        std::uint32_t nudo_arranque_id = 0,
+        std::uint32_t num_pilotes = 4,
+        bool usar_micropilotes = false);
+
+    foundation::EncepadoCimentacion& encepado_borrador_mut() noexcept { return encepado_draft_; }
+    const foundation::EncepadoCimentacion& encepado_borrador() const noexcept { return encepado_draft_; }
+    const foundation::ResultadoComprobacionEncepado& resultado_encepado() const noexcept {
+        return resultado_encepado_;
+    }
+
+    void configurar_grupo_pilotes_o_micropilotes(
+        const model::Obra& obra,
+        std::uint32_t num_pilotes_1_a_9,
+        foundation::FormaPilote forma = foundation::FormaPilote::CircularInSitu,
+        double diametro_o_lado_m = 0.45,
+        double separacion_ejes_m = 1.35,
+        double capacidad_portante_pers_kn = 650.0,
+        double espesor_camisa_mm = 0.0);
+
+    void set_dimensiones_encepado_m(
+        const model::Obra& obra,
+        double ancho_x_m,
+        double ancho_y_m,
+        double canto_m,
+        double vuelo_borde_m = 0.25);
+
+    void set_armado_encepado(
+        const model::Obra& obra,
+        std::uint32_t num_barras_tirante_ppal,
+        double diametro_tirante_mm,
+        std::uint32_t num_barras_sup,
+        double diametro_sup_mm,
+        double diametro_cercos_mm,
+        double separacion_cercos_m,
+        std::uint32_t num_ramas_cercos = 2);
+
+    const foundation::ResultadoComprobacionEncepado& comprobar_encepado_en_vivo(
+        const model::Obra& obra);
+    const foundation::ResultadoComprobacionEncepado& dimensionar_encepado_en_vivo(
+        const model::Obra& obra);
+
+    // Vigas centradoras y de atado asociadas al encepado (`vigacim.dll`)
+    foundation::VigaCimentacion& viga_asociada_mut() noexcept { return viga_draft_; }
+    const foundation::VigaCimentacion& viga_asociada() const noexcept { return viga_draft_; }
+    const foundation::ResultadoComprobacionVigaCimentacion& resultado_viga_asociada() const noexcept {
+        return resultado_viga_;
+    }
+
+    void configurar_viga_centradora_o_atado(
+        const model::Obra& obra,
+        bool es_centradora,
+        double ancho_b_m,
+        double canto_h_m,
+        std::uint32_t n_sup,
+        double d_sup_mm,
+        std::uint32_t n_inf,
+        double d_inf_mm,
+        double d_est_mm = 8.0,
+        double sep_est_m = 0.20);
+
+    const foundation::ResultadoComprobacionVigaCimentacion& dimensionar_viga_asociada_en_vivo(
+        const model::Obra& obra);
+
+    bool apply_to_models(
+        model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        std::vector<connections::UnionEstructural3d>& connections,
+        foundation::ModeloCompletoCimentacion& foundation_model);
+
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    void rebuild_union_group_summary(const std::vector<connections::UnionEstructural3d>& connections);
+    void ensure_default_encepado_and_beam(
+        const model::Obra& obra,
+        const solver::SolverSummary& solver_results,
+        foundation::ModeloCompletoCimentacion& foundation_model);
+
+    std::size_t active_tab_idx_{0};
+
+    // Pestaña 0: Opciones, agrupación y búsqueda de uniones
+    OpcionesCalculoUnionesObra opciones_uniones_{};
+    std::vector<ResumenGrupoUnionTipologia> grupos_uniones_;
+    std::string filtro_texto_uniones_;
+    bool solo_uniones_con_fallo_{false};
+    bool filtro_tipologia_activo_{false};
+    connections::TipologiaUnionEstructural tipologia_buscada_{connections::TipologiaUnionEstructural::PilarVigaChapaFrontalAtornillada};
+    std::size_t selected_union_res_idx_{0};
+
+    // Pestaña 1: Editor avanzado de encepados y vigas centradoras/atado
+    std::size_t encepado_idx_{0};
+    foundation::ArranqueCimentacion arranque_activo_{};
+    foundation::ArranqueCimentacion arranque_opuesto_{};
+    foundation::OpcionesCalculoCimentacion opciones_cim_{};
+    foundation::EncepadoCimentacion encepado_draft_{};
+    foundation::ResultadoComprobacionEncepado resultado_encepado_{};
+    foundation::VigaCimentacion viga_draft_{};
+    foundation::ResultadoComprobacionVigaCimentacion resultado_viga_{};
+
+    std::string ultimo_mensaje_;
+};
+
 } // namespace cypeclon::gui
 
 

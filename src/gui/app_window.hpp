@@ -74,7 +74,10 @@ enum class ActiveModalDialog : std::uint8_t {
   BimServerCenter = 43,        ///< Fase 20 (A-057): `vincular_bim` / `desvincular_BIM` / `actualizar_bim` / `exportar_bim` (`bimcenter.dll`, `bimifc.dll`)
   HipotesisYCombinaciones = 44,///< Fase 21 (A-058): `ghipocal.dll`, `sestlim.dll`, `combs.dll`, `Carga_hipotesis_vista`
   PlantillasDxfYEscalasCargas = 45, ///< Fase 21 (A-059): `Planos_PlantillasDXF`, `dxflib.dll`, `cyplanobj.dll`, `Carga_escalas`, `Carga_visible`
-  AnalisisModalYPandeoGlobal = 46   ///< Fase 21 (A-060): `Calculo_CalcModal`, `Calculo_CalcPan`, `Calculo_sismo_dinamico`, `sismocal.dll`, `cyopensees.dll`
+  AnalisisModalYPandeoGlobal = 46,  ///< Fase 21 (A-060): `Calculo_CalcModal`, `Calculo_CalcPan`, `Calculo_sismo_dinamico`, `sismocal.dll`, `cyopensees.dll`
+  AnalisisNoLinealYPandeoBarras = 47, ///< Fase 22 (A-061): `Calculo_CombsANL`, `Calculo_GruAnPan`, `Calculo_CombsPanL`, `Calculo_AsignaCoefsPan` (`combsanl.dll`, `elements.dll`)
+  VisorIncidenciasYEmpresillado = 48, ///< Fase 22 (A-062): `Calculo_mostrar_errores`, `Calculo_MostrarErrores`, `uaut_consultar_incidencias`, `Calculo_Empresillado` (`gestcomp.dll`, `piezamet.dll`)
+  OpcionesUnionesYEncepadosPilotes = 49 ///< Fase 22 (A-063): `uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`, `opciones_encepados` (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
 };
 
 /**
@@ -481,6 +484,33 @@ public:
   bool confirm_plantillas_dxf_y_escalas_cargas_dialog();
   bool open_analisis_modal_y_pandeo_global_dialog(std::size_t initial_tab = 0);
   bool confirm_analisis_modal_y_pandeo_global_dialog();
+
+  // Fase 22 (A-061, A-062, A-063): Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes/Micropilotes
+  DialogoAnalisisNoLinealYPandeoBarras &dlg_analisis_no_lineal_y_pandeo_barras() noexcept { return dlg_analisis_no_lineal_y_pandeo_barras_; }
+  const DialogoAnalisisNoLinealYPandeoBarras &dlg_analisis_no_lineal_y_pandeo_barras() const noexcept { return dlg_analisis_no_lineal_y_pandeo_barras_; }
+
+  DialogoVisorIncidenciasYEmpresillado &dlg_visor_incidencias_y_empresillado() noexcept { return dlg_visor_incidencias_y_empresillado_; }
+  const DialogoVisorIncidenciasYEmpresillado &dlg_visor_incidencias_y_empresillado() const noexcept { return dlg_visor_incidencias_y_empresillado_; }
+
+  DialogoOpcionesUnionesYEncepadosPilotes &dlg_opciones_uniones_y_encepados_pilotes() noexcept { return dlg_opciones_uniones_y_encepados_pilotes_; }
+  const DialogoOpcionesUnionesYEncepadosPilotes &dlg_opciones_uniones_y_encepados_pilotes() const noexcept { return dlg_opciones_uniones_y_encepados_pilotes_; }
+
+  bool open_analisis_no_lineal_y_pandeo_barras_dialog(std::size_t initial_tab = 0);
+  bool confirm_analisis_no_lineal_y_pandeo_barras_dialog();
+
+  bool open_visor_incidencias_y_empresillado_dialog(
+      std::size_t initial_tab = 0,
+      SubsistemaIncidenciaCalculo initial_filter = SubsistemaIncidenciaCalculo::Todos,
+      std::uint32_t barra_id = 0);
+  bool confirm_visor_incidencias_y_empresillado_dialog();
+  bool focus_selected_incident_in_3d();
+  bool jump_to_selected_incident_check_dialog();
+  std::size_t redimensionar_incidencias_con_fallo();
+
+  bool open_opciones_uniones_y_encepados_pilotes_dialog(
+      std::size_t initial_tab = 0,
+      std::uint32_t target_encepado_id = 0);
+  bool confirm_opciones_uniones_y_encepados_pilotes_dialog();
 
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
@@ -890,6 +920,11 @@ private:
   DialogoHipotesisYCombinaciones dlg_hipotesis_y_combinaciones_{};
   DialogoPlantillasDxfYEscalasCargas dlg_plantillas_dxf_y_escalas_cargas_{};
   DialogoAnalisisModalYPandeoGlobal dlg_analisis_modal_y_pandeo_global_{};
+
+  // Fase 22 (A-061, A-062, A-063): Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes
+  DialogoAnalisisNoLinealYPandeoBarras dlg_analisis_no_lineal_y_pandeo_barras_{};
+  DialogoVisorIncidenciasYEmpresillado dlg_visor_incidencias_y_empresillado_{};
+  DialogoOpcionesUnionesYEncepadosPilotes dlg_opciones_uniones_y_encepados_pilotes_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};
