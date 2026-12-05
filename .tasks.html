@@ -141,6 +141,12 @@
       border: 1px solid rgba(34, 197, 94, 0.4);
     }
 
+    .badge-progress {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+    }
+
     .badge-pending {
       background: rgba(100, 116, 139, 0.2);
       color: #cbd5e1;
@@ -185,41 +191,42 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">PROYECTO 100% COMPLETADO — 63 / 63 TAREAS ATÓMICAS COMPLETADAS (100.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Finalizadas A-061, A-062 y A-063 (Fase 22: Diálogos Modales de Análisis No Lineal/2.º Orden y Pandeo por Barras,
-        Visor Global de Incidencias y Empresillado, y Opciones de Uniones + Editor Avanzado de Encepados sobre 1..9 Pilotes/Micropilotes)</p>
+      <span class="badge badge-progress">AUDITORÍA REA 100% COMERCIAL — 63 / 90 TAREAS ATÓMICAS COMPLETADAS (70.0%)</span>
+      <p style="margin-top: 4px;">Última actualización: Auditoría exhaustiva con REA sobre los 682 archivos de CYPE 3D 2027
+        (<code>rea_evidence/full_commercial_capabilities_spec.md</code>) e incorporación de las Fases 23 a 31 (<code>A-064</code> a <code>A-090</code>)
+        para paridad funcional 100% sin concesiones</p>
     </div>
   </header>
 
   <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
-      <div class="kpi-value">100.0%</div>
-      <div class="kpi-sub">63 de 63 tareas atómicas completadas (Fases 0 a 22)</div>
+      <div class="kpi-value">70.0%</div>
+      <div class="kpi-sub">63 completadas [x] · 0 en marcha [o] · 27 pendientes [ ] (total 90)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 100%;"></div>
+        <div class="progress-fill" style="width: 70.0%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">23 / 23</div>
-      <div class="kpi-sub">Fases 0 a 22 finalizadas al 100%</div>
+      <div class="kpi-value">23 / 32</div>
+      <div class="kpi-sub">Fases 0 a 22 finalizadas · Fases 23 a 31 especificadas con REA (90 hitos P-01.1..P-32.3)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 100%;"></div>
+        <div class="progress-fill" style="width: 71.88%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">DLLs Nativas Inspeccionadas (REA)</div>
-      <div class="kpi-value">112 DLLs</div>
-      <div class="kpi-sub">678 binarios inventariados + 112 DLLs decompiladas/inspeccionadas</div>
+      <div class="kpi-value">152+ DLLs</div>
+      <div class="kpi-sub">682 archivos inventariados (673 DLL + 5 EXE) + 152+ DLLs decompiladas/inspeccionadas</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-title">Suites de Pruebas Unitarias (CTest)</div>
+      <div class="kpi-title">Suites CTest &amp; Tickets (.ticktets.md)</div>
       <div class="kpi-value">23 / 23</div>
-      <div class="kpi-sub">100% PASS en cypeclon_core_tests (Fases 1 a 22)</div>
+      <div class="kpi-sub">100% PASS en Fases 1–22 · 7 Tickets de dependencia activos (TK-001..TK-007)</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -275,6 +282,24 @@
           (T-043 a T-045)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 22: Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes
           (T-046 a T-048)</span><span class="badge badge-done">100% Completada</span></div>
+      <div class="phase-row"><span>Fase 23: Paños y Láminas 3D Completos, Viento 3D Global, Orografía y Nieve/Hielo (T-049 a T-051)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 24: Forjados Colaborantes, Steel Joists, Mixtos EC4/AISC, Secciones Poligonales, Malla 3D y Puente Grúa (T-052 a T-054)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 25: Motores Nativos Internacionales de Acero Laminado (AISC 360/341, NBR, CSA, BS, DIN, IS) y Conformado AISI S100 (T-055 a T-057)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 26: Motores Nativos H.A. (ACI 318, CIRSOC, NSR, NBR, EHE), Nudos Sísmicos H.A., Ménsulas Cortas, Madera NDS/NBR y Fuego (T-058 a T-060)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 27: Catálogo Completo Uniones I–V (896 exports), Multi-Norma (AISC 358/EC3/CSA/NBR) y MEF Elastoplástico Local (T-061 a T-063)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 28: Interacción Terreno-Estructura Acoplada, Zapatas Combinadas/Corridas, Bielas-Tirantes 3D (8 Normas) y Pilotes Multicapa (T-064 a T-066)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 29: Solver Avanzado OpenSees/MEF: Láminas MITC4/6N J2, Corrotacional 3D, Rótulas P-My-Mz y Time-History Sísmico (T-067 a T-069)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 30: PDF con Gráficos Vectoriales Nativo, Presupuesto FIEBDC-3 (.bc3), DWG/SHX, SAP2000 (.s2k), BCF 2.1 y 19 Detalles (T-070 a T-072)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
+      <div class="phase-row"><span>Fase 31: 14 Ejemplos Oficiales Integrados, Compresión .cyp/.bak, Pulido Ergonómico UI/CAD 3D y Paridad Comercial 100% (T-073 a T-075)</span><span
+          class="badge badge-pending">[ ] Pendiente</span></div>
     </div>
 
     <div class="card">
@@ -365,8 +390,74 @@
     </div>
   </section>
 
+  <section class="card" style="margin-bottom: 24px;">
+    <h2>Registro de Tickets de Dependencias Cruzadas (.ticktets.md)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Ticket</th>
+          <th>Tareas Dependientes</th>
+          <th>Prerequisitos</th>
+          <th>Descripción Técnica</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>TK-001</strong></td>
+          <td><code>A-065</code>, <code>A-066</code></td>
+          <td><code>A-064</code></td>
+          <td>Las cargas superficiales zonificadas de viento (<code>A–E</code>, <code>F–J</code>) y ventisqueros de nieve requieren primero las bandas oblicuas/variables, la exclusión por barra y el renderizado 3D de paños de <code>A-064</code>.</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+        <tr>
+          <td><strong>TK-002</strong></td>
+          <td><code>A-067</code></td>
+          <td><code>A-064</code></td>
+          <td>Los forjados de chapa colaborante (<code>forchapa.dll</code>) y <em>Steel Joists</em> (<code>viguejst.dll</code>) se apoyan en el cierre poligonal, dirección de nervios y reparto de paños de <code>A-064</code>.</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+        <tr>
+          <td><strong>TK-003</strong></td>
+          <td><code>A-072</code></td>
+          <td><code>A-070</code></td>
+          <td>El diseño sismorresistente por capacidad ANSI/AISC 341 (<code>SMF/IMF/OMF/SCBF/OCBF/EBF</code>) requiere las resistencias nominales y compacidad sísmica de AISC 360 (<code>A-070</code>).</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+        <tr>
+          <td><strong>TK-004</strong></td>
+          <td><code>A-074</code></td>
+          <td><code>A-073</code></td>
+          <td>Los nudos sísmicos viga-pilar H.A. americanos (<code>cenudhaaci.dll</code>, <code>cenudhacirsoc.dll</code>) dependen de momentos probables M<sub>pr</sub> y factores φ de ACI 318 (<code>A-073</code>).</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+        <tr>
+          <td><strong>TK-005</strong></td>
+          <td><code>A-077</code>, <code>A-078</code></td>
+          <td><code>A-070</code>, <code>A-076</code>, <code>A-082</code></td>
+          <td>Los motores multi-norma de uniones (<code>unmetcomp.dll</code>) requieren el catálogo completo Uniones I–V (<code>A-076</code>) y AISC 360 (<code>A-070</code>); el MEF local de uniones (<code>A-078</code>) comparte placa J<sub>2</sub> con <code>A-082</code>.</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+        <tr>
+          <td><strong>TK-006</strong></td>
+          <td><code>A-085</code></td>
+          <td><code>A-064</code>..<code>A-084</code></td>
+          <td>El motor PDF vectorial nativo (<code>pdf.dll</code>) culmina su cobertura de croquis constructivos al integrarse con ménsulas, nudos H.A., uniones CIDECT y bielas-tirantes 3D.</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+        <tr>
+          <td><strong>TK-007</strong></td>
+          <td><code>A-090</code></td>
+          <td><code>A-064</code>..<code>A-089</code></td>
+          <td>La batería de validación End-to-End de paridad comercial 100% sobre las 14 obras oficiales de <code>ejed3d.dll</code> (<code>A-088</code>) cierra el proyecto tras completar <code>A-064</code>..<code>A-089</code>.</td>
+          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
   <section class="card">
-    <h2>Desglose de Tareas Atómicas Recientes (Fases 8 a 13)</h2>
+    <h2>Desglose de Tareas Atómicas (Fases 8 a 31 — A-025 a A-090)</h2>
     <table>
       <thead>
         <tr>
@@ -782,6 +873,195 @@
             <code>micropilotes.dll</code>, <code>vigacim.dll</code> /
             <code>test_nonlinear_incidents_pilecaps_phase22.cpp</code></td>
           <td><span class="badge badge-done">[x] Completada</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-064</strong></td>
+          <td>Fase 23 (P-24.1)</td>
+          <td>Flujo CAD 3D sin fricciones de Paños y Láminas (cierre por doble clic/<code>Enter</code>/clic derecho/snap en píxeles), relleno traslúcido, flecha interactiva de reparto (<code>seleccionar_direcc_panyo</code>), exclusión selectiva de barras interiores (<code>activar_desactivar_cargas_superf_barra</code>), bandas superficiales variables/oblicuas y renderizado 3D de prismas de cargas superficiales</td>
+          <td><code>panyos3d.dll</code> (<code>ev_a99712a1</code>, <code>ev_ed127309</code>, <code>ev_184e8b5d</code>), <code>ed3dlib.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-065</strong></td>
+          <td>Fase 23 (P-24.2)</td>
+          <td>Generador Global 3D de Cargas de Viento en Envolvente (fachadas/cubiertas zonas <code>A–E</code> y <code>F–J</code>, petos, marquesinas, huecos <code>±Cpi</code>, excentricidades) y Efecto Topográfico/Orográfico Direccional (<code>vientoorog.dll</code>: llano, colina/loma 2D/3D, escarpe y valle en 8 rumbos) en todas las normas internacionales</td>
+          <td><code>veviento.dll</code> (<code>ev_f5f7beed</code>), <code>compviento.dll</code> (<code>ev_88977ad0</code>), <code>vientoorog.dll</code> (<code>ev_8a66dab7</code>), <code>ec1.dll</code>, <code>asce.dll</code>, <code>frnv.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-066</strong></td>
+          <td>Fase 23 (P-24.3)</td>
+          <td>Generador Global 3D de Nieve, Ventisqueros por Acumulación/Deslizamiento/Resaltos, Manguitos de Hielo en Perfiles y Lluvia en Cubiertas + Base Geográfica Municipal (<code>pobesp.dll</code>, <code>bpzonmap.dll</code>)</td>
+          <td><code>ec1.dll</code> (<code>ev_a13eba77</code>), <code>frnv.dll</code> (<code>ev_3367072e</code>), <code>asce.dll</code> (<code>ev_cb1b68ca</code>), <code>pobesp.dll</code> (<code>ev_909a15b9</code>), <code>panyos3d.dll</code> (<code>ev_d5365136</code>)</td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-067</strong></td>
+          <td>Fase 24 (P-25.1)</td>
+          <td>Forjados de Chapa Colaborante (fase de hormigonado y fase mixta con punzonamiento y fuego), Paños de Viguetas Metálicas <em>Steel Joists</em> SJI y Vigas Mixtas Acero-Hormigón con Pernos Conectadores Nelson (<code>EN 1994-1-1</code> y <code>AISC 360 Cap. I</code>)</td>
+          <td><code>forchapa.dll</code> (<code>ev_cf1b443d</code>), <code>viguejst.dll</code> (<code>ev_c297393c</code>), <code>vgmixta.dll</code> (<code>ev_be5d1de9</code>)</td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-068</strong></td>
+          <td>Fase 24 (P-25.2)</td>
+          <td>Pilares Mixtos Acero-Hormigón (perfiles embebidos y tubulares rellenos <code>CFST</code> rectangulares/circulares con curva N-M<sub>y</sub>-M<sub>z</sub>, amplificación y fuego EC4/AISC) y Secciones Genéricas Poligonales Libres con Huecos y Armado Arbitrario</td>
+          <td><code>comppilmix.dll</code> (<code>ev_4565d60a</code>), <code>secgenelelin.dll</code> (<code>ev_e7e60ac2</code>), <code>seccion.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-069</strong></td>
+          <td>Fase 24 (P-25.3)</td>
+          <td>Reparación Automática de Geometría 3D (<code>Obra_RepararGeometria</code>), Mallado Volumétrico Tetraédrico 3D (<code>Obra_GenerMallaTetraedros</code>), Interacción de Barras Interiores Contenidas en Láminas y Trenes Móviles de Puente Grúa (impacto, frenado y lazo)</td>
+          <td><code>ed3dlib.dll</code> (<code>ev_3b474a6b</code>), <code>calcmallad3d.dll</code>, <code>calcmef.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-070</strong></td>
+          <td>Fase 25 (P-26.1)</td>
+          <td>Motor Nativo ANSI/AISC 360 (ediciones 2005, 2010, 2016 y 2022) en métodos <code>LRFD</code> y <code>ASD</code> + NTC-CDMX: Capítulos B, D, E, F, G, H, J, K con alabeo torsional B<sub>w</sub>, esbeltez de alma y <em>Direct Analysis Method</em></td>
+          <td><code>aisc05.dll</code> (<code>ev_2a4eeb7e</code>), <code>normamet.dll</code>, <code>cypenorma.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-071</strong></td>
+          <td>Fase 25 (P-26.2)</td>
+          <td>Motor Nativo de Acero Conformado en Frío AISI S100 (EE.UU., México, Canadá CSA S136), ABNT NBR 14762 e IS 801: método de ancho eficaz unificado, pandeo local/distorsional/global y <em>web crippling</em></td>
+          <td><code>aisigen.dll</code> (<code>ev_cac72cda</code>), <code>nbr14762.dll</code>, <code>is801.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-072</strong></td>
+          <td>Fase 25 (P-26.3)</td>
+          <td>Diseño Sismorresistente de Acero ANSI/AISC 341 por Elemento (<code>SMF</code>, <code>IMF</code>, <code>OMF</code>, <code>SCBF</code>, <code>OCBF</code> y enlaces <code>EBF</code>) + Normas Internacionales Adicionales (<code>NBR 8800</code>, <code>CSA S16</code>, <code>BS 5950</code>, <code>DIN 18800</code>, <code>IS 800</code>, <code>CIRSOC 301</code>, <code>NCh427</code>, <code>SP 16.13330</code> y Anejos Nacionales EC3)</td>
+          <td><code>aisc341comp.dll</code> (<code>ev_0098e58b</code>), <code>nbr8800.dll</code>, <code>csa_s16_01.dll</code>, <code>british.dll</code>, <code>din18800.dll</code>, <code>is800.dll</code>, <code>rusia.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-073</strong></td>
+          <td>Fase 26 (P-27.1)</td>
+          <td>Motor Nativo ACI 318 (08/11/14/19/25) y Normas Internacionales de Hormigón (<code>CIRSOC 201</code>, <code>NSR-10</code>, <code>NCh430</code>, <code>NTE E.060</code>, <code>NTC-CDMX</code>, <code>NBR 6118</code>, <code>EHE-08 + Anejo 10</code>, <code>BAEL 91</code>, <code>BS 8110</code>, <code>IS 456</code>) con detallado sísmico Cap. 18</td>
+          <td><code>acicomp.dll</code> (<code>ev_545594cc</code>), <code>nbrcomphorm.dll</code>, <code>baelcomp.dll</code>, <code>ishcomp.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-074</strong></td>
+          <td>Fase 26 (P-27.2)</td>
+          <td>Comprobación Sísmica de Nudos Viga-Pilar H.A. (cortante horizontal/vertical y criterio columna fuerte-viga débil), Diseño Completo de Ménsulas Cortas Rectangulares/Trapeciales, Huecos en Vigas H.A., Exposición Ambiental y Fuego en H.A.</td>
+          <td><code>cenudhaec.dll</code> (<code>ev_f7708f62</code>), <code>cenudhaaci.dll</code>, <code>cenudhacirsoc.dll</code>, <code>mstipos.dll</code> (<code>ev_e6d8c5b3</code>), <code>comphorm.dll</code>, <code>ambiente.dll</code>, <code>calcrec.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-075</strong></td>
+          <td>Fase 26 (P-27.3)</td>
+          <td>Motores Nativos de Madera ANSI/AWC NDS, CIRSOC 601 y ABNT NBR 7190 (factores de ajuste C<sub>D</sub>..C<sub>P</sub>) + Resistencia al Fuego en Madera (carbonización β<sub>n</sub> EN 1995-1-2 / NDS) y Aluminio (EN 1999-1-2)</td>
+          <td><code>ndscomp.dll</code> (<code>ev_1977fc67</code>), <code>nbrmadera.dll</code>, <code>ecgmad.dll</code>, <code>eurocodigo9.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-076</strong></td>
+          <td>Fase 27 (P-28.1)</td>
+          <td>Catálogo Completo de Tipologías de Uniones I, II, III, IV y V: 10 familias pilar-viga/viga-pilar (al ala y al alma, ortogonales y esviadas), brochales con destajes, empalmes con cubrejuntas/chapa frontal y las 8 familias tubulares huecas CIDECT (<code>T, Y, X, K, N, KT, TT, KK</code>)</td>
+          <td><code>unionmet.dll</code> (<code>ev_734f8a9a</code> — 896 exports), <code>uniones.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-077</strong></td>
+          <td>Fase 27 (P-28.2)</td>
+          <td>Motores Multi-Norma de Uniones Metálicas: método de las componentes <code>EN 1993-1-8</code> / <code>CTE</code>, <code>ANSI/AISC 360 Cap. J/K + AWS D1.1</code>, uniones sísmicas precalificadas <code>ANSI/AISC 358</code> (<code>4E</code>, <code>4ES</code>, <code>8ES</code>, <code>RBS</code>), <code>CSA S16</code>, <code>NBR 8800</code> e <code>IS 800</code></td>
+          <td><code>unmetcomp.dll</code> (<code>ev_8af125e1</code> — 794 exports), <code>unionbase2.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-078</strong></td>
+          <td>Fase 27 (P-28.3)</td>
+          <td>Editor CAD Libre de Operaciones Constructivas de Unión (<code>unechapa</code>, <code>unerigid</code>, <code>unecartela</code>, <code>unecjtorn</code>, <code>unesold</code>, cortes/recortes) y Análisis MEF Elastoplástico Local (J<sub>2</sub>, ε<sub>pl</sub> ≤ 5%, contacto unilateral y tornillos/soldaduras estilo CYPE Connect)</td>
+          <td><code>unionelems.dll</code> (<code>ev_9c3fae54</code> — 1088 exports), <code>ed3dlib.dll</code> (<code>ed3obra_se_genera_modelo_analitico_uniones_mef</code>), <code>bimjsunion.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-079</strong></td>
+          <td>Fase 28 (P-29.1)</td>
+          <td>Interacción Terreno-Estructura Acoplada (<code>elemcim_valores_K_interaccion_terreno_estructura</code>: módulo de balasto k<sub>s</sub> y rigidez axial de pilotes ensamblados en el solver 3D) y Zapatas Piramidales, Combinadas de 2..N Soportes y Corridas Lineales</td>
+          <td><code>elemcim.dll</code> (<code>ev_86f3f346</code>), <code>zptipos.dll</code> (<code>ev_a595da81</code>), <code>planocim.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-080</strong></td>
+          <td>Fase 28 (P-29.2)</td>
+          <td>Catálogo Completo de Encepados (<code>eztipos.dll</code>: 1..N pilotes, mallas m×n, pentagonales, hexagonales, lineales y <em>tubulões</em>) con Motor Espacial 3D de Bielas y Tirantes (<code>strut3d.dll</code>) verificado en 8 códigos internacionales</td>
+          <td><code>eztipos.dll</code> (<code>ev_d5aa4807</code>), <code>strut3d.dll</code> (<code>ev_a94ab882</code>), <code>compencep.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-081</strong></td>
+          <td>Fase 28 (P-29.3)</td>
+          <td>Cálculo Geotécnico Multicapa de Pilotes y Micropilotes (columnas estratigráficas SPT/c<sub>u</sub>/φ, hundimiento punta+fuste, arrancamiento, rozamiento negativo, grupo, EC7 A1/A2) y Estabilidad Lateral Winkler del Fuste</td>
+          <td><code>terrepilot.dll</code> (<code>ev_bcdf5340</code>), <code>pilothorm.dll</code> (<code>ev_fbff6cac</code>), <code>pilotes.dll</code>, <code>micropilotes.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-082</strong></td>
+          <td>Fase 29 (P-30.1)</td>
+          <td>Elementos Lámina Cuadriláteros de 4 Nodos (<code>MITC4</code>) y Triangulares Cuadráticos de 6 Nodos, Secciones por Fibras Elastoplásticas J<sub>2</sub> (<code>PlateFiber_J2Plasticity</code>) y Participación Modal/Pandeo en Láminas</td>
+          <td><code>cyopensees.dll</code> (<code>ev_74c425e9</code>), <code>calcmef.dll</code>, <code>calcmallad3d.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-083</strong></td>
+          <td>Fase 29 (P-30.2)</td>
+          <td>No Linealidad Geométrica Corrotacional 3D (grandes desplazamientos/rotaciones), Rótulas Plásticas con Interacción Biaxial Acoplada P-M<sub>y</sub>-M<sub>z</sub> y Algoritmos Avanzados de Convergencia No Lineal (Newton/Modified/Krylov + <em>Line Search</em>)</td>
+          <td><code>cyopensees.dll</code> (<code>ev_74c425e9</code>: <code>cyopcnlgeo</code>, <code>cyosrpiamymz</code>, <code>cyopcmejcnv</code>), <code>pushover.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-084</strong></td>
+          <td>Fase 29 (P-30.3)</td>
+          <td>Análisis Sísmico Dinámico en el Dominio del Tiempo (<em>Time-History</em> Newmark-β / Hilber-Hughes-Taylor con acelerogramas) y Verificaciones Globales de Edificio: Deriva (<code>sislimdesp</code>), Piso Blando (<code>scoefpisobla</code>), Torsión y Sobrerresistencia Ω<sub>0</sub></td>
+          <td><code>sismo.dll</code> (<code>ev_8565277a</code>), <code>sismocal.dll</code>, <code>cyopensees.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-085</strong></td>
+          <td>Fase 30 (P-31.1)</td>
+          <td>Motor PDF Nativo con Gráficos Vectoriales Incrustados (diagramas de leyes/envolventes, curvas N-M<sub>y</sub>-M<sub>z</sub>, ADRS Pushover, despieces de vigas/pilares/zapatas/encepados/uniones), Vistas 3D, Portada/Índice y Árbol de Marcadores (<code>/Outlines</code>)</td>
+          <td><code>pdf.dll</code> (<code>ev_a830be41</code>), <code>graficas.dll</code>, <code>listados.dll</code>, <code>cypedocu.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-086</strong></td>
+          <td>Fase 30 (P-31.2)</td>
+          <td>Exportación e Importación Presupuestaria FIEBDC-3 (<code>.bc3</code> para Arquímedes / Presto / Generador de Precios) con capítulos, partidas descompuestas, líneas de medición detalladas y trazabilidad <code>GUID</code> BIM</td>
+          <td><code>exportbc3.dll</code> (<code>ev_59740f80</code>), <code>medbase.dll</code>, <code>genprecios.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-087</strong></td>
+          <td>Fase 30 (P-31.3)</td>
+          <td>Importación/Exportación DWG Nativa + Fuentes SHX y Sombreados HATCH, Importación Bidireccional SAP2000 (<code>.s2k</code>), Exportación de Incidencias OpenBIM BCF 2.1 (<code>.bcfzip</code>), Mallas 3D OBJ/FBX y las 19 Colecciones de Detalles Constructivos (<code>det_*.dll</code>)</td>
+          <td><code>cydwgdxf.dll</code> (<code>ev_6073aa33</code>), <code>imporstr.dll</code> (<code>ev_8ab48a2a</code>), <code>bsbcf.dll</code> (<code>ev_fd06988e</code>), <code>det_*.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-088</strong></td>
+          <td>Fase 31 (P-32.1)</td>
+          <td>Biblioteca Integrada de las 14 Obras de Ejemplo Oficiales de CYPE 3D (Nave industrial, Edificio mixto, Celosía espacial, Torre celosía, Puente grúa, Silo/depósito láminas, Marquesina, etc.) + Compresión/Descompresión <code>.cyp</code> y Copias <code>.bak</code></td>
+          <td><code>ejemplos.dll</code> (<code>ev_6658f68f</code>), <code>ejed3d.dll</code> (<code>ev_75d68e9c</code>), <code>cfgenvio.dll</code> (<code>ev_6cb608cd</code>), <code>ziplib.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-089</strong></td>
+          <td>Fase 31 (P-32.2)</td>
+          <td>Pulido Ergonómico Integral de la UI y del Lienzo CAD 3D: escalado High-DPI nítido, diálogos redimensionables con scroll y tablas copiables, pinzamientos <em>Grips</em> 3D en caliente, <em>Dynamic Input</em> polar/ortogonal y giros/simetrías 3D por 2 y 3 puntos</td>
+          <td><code>entograf.dll</code>, <code>ribbon.dll</code>, <code>paneldib.dll</code>, <code>ed3dlib.dll</code></td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+        </tr>
+        <tr>
+          <td><strong>A-090</strong></td>
+          <td>Fase 31 (P-32.3)</td>
+          <td>Batería de Verificación End-to-End de Paridad Comercial 100% frente a <code>CYPE 3D.exe</code> sobre los 14 Arquetipos Oficiales y Todos los Subsistemas (Viento/Orografía/Nieve, Forjados/Mixtas, Normativas Internacionales, Uniones I–V + MEF, Cimentación 3D, OpenSees y Exportaciones)</td>
+          <td>Suite integral CTest End-to-End sobre las 90 tareas atómicas (<code>A-001</code>..<code>A-090</code>)</td>
+          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
         </tr>
       </tbody>
     </table>
