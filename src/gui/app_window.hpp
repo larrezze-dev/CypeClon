@@ -77,7 +77,8 @@ enum class ActiveModalDialog : std::uint8_t {
   AnalisisModalYPandeoGlobal = 46,  ///< Fase 21 (A-060): `Calculo_CalcModal`, `Calculo_CalcPan`, `Calculo_sismo_dinamico`, `sismocal.dll`, `cyopensees.dll`
   AnalisisNoLinealYPandeoBarras = 47, ///< Fase 22 (A-061): `Calculo_CombsANL`, `Calculo_GruAnPan`, `Calculo_CombsPanL`, `Calculo_AsignaCoefsPan` (`combsanl.dll`, `elements.dll`)
   VisorIncidenciasYEmpresillado = 48, ///< Fase 22 (A-062): `Calculo_mostrar_errores`, `Calculo_MostrarErrores`, `uaut_consultar_incidencias`, `Calculo_Empresillado` (`gestcomp.dll`, `piezamet.dll`)
-  OpcionesUnionesYEncepadosPilotes = 49 ///< Fase 22 (A-063): `uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`, `opciones_encepados` (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
+  OpcionesUnionesYEncepadosPilotes = 49, ///< Fase 22 (A-063): `uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`, `opciones_encepados` (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
+  GeneradorViento3dYOrografia = 50       ///< Fase 23 (A-065): `Carga_viento_global_3d` (`veviento.dll`, `compviento.dll`, `vientoorog.dll`, `ec1.dll`, `frnv.dll`, `asce.dll`)
 };
 
 /**
@@ -518,6 +519,12 @@ public:
       std::uint32_t target_encepado_id = 0);
   bool confirm_opciones_uniones_y_encepados_pilotes_dialog();
 
+  // Fase 23 (A-065 / P-24.2 / T-050): Diálogo Modal Interactivo de Viento 3D Global y Efectos Orográficos Direccionales
+  DialogoGeneradorViento3dYOrografia &dlg_generador_viento_3d() noexcept { return dlg_generador_viento_3d_; }
+  const DialogoGeneradorViento3dYOrografia &dlg_generador_viento_3d() const noexcept { return dlg_generador_viento_3d_; }
+  bool open_generador_viento_3d_y_orografia_dialog(std::size_t initial_tab = 0);
+  bool confirm_generador_viento_3d_y_orografia_dialog();
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -936,6 +943,9 @@ private:
   DialogoAnalisisNoLinealYPandeoBarras dlg_analisis_no_lineal_y_pandeo_barras_{};
   DialogoVisorIncidenciasYEmpresillado dlg_visor_incidencias_y_empresillado_{};
   DialogoOpcionesUnionesYEncepadosPilotes dlg_opciones_uniones_y_encepados_pilotes_{};
+
+  // Fase 23 (A-065): Asistente Global de Cargas de Viento 3D y Efectos Orográficos
+  DialogoGeneradorViento3dYOrografia dlg_generador_viento_3d_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

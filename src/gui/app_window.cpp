@@ -738,6 +738,9 @@ bool AppWindow::execute_command(std::string_view command_id) {
                            ", Superficial=" + std::to_string(vis.escala_cargas_superficiales) + ")";
         return true;
     }
+    if (command_id == "Carga_viento_global_3d") {
+        return open_generador_viento_3d_y_orografia_dialog(0);
+    }
 
     // Comandos de Fase 8 y Fase 21 (Cálculo Matricial 3D, MEF, Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral — P-09.1 / P-09.2 / P-22.3)
     if (command_id == "Calculo_calcular" || command_id == "Calculo_Calcular") {
@@ -5682,6 +5685,25 @@ bool AppWindow::confirm_opciones_uniones_y_encepados_pilotes_dialog() {
     return ok;
 }
 
+bool AppWindow::open_generador_viento_3d_y_orografia_dialog(std::size_t initial_tab) {
+    dlg_generador_viento_3d_.load_from_obra(obra_, initial_tab);
+    active_modal_ = ActiveModalDialog::GeneradorViento3dYOrografia;
+    status_bar_text_ = dlg_generador_viento_3d_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_generador_viento_3d_y_orografia_dialog() {
+    if (active_modal_ != ActiveModalDialog::GeneradorViento3dYOrografia) {
+        return false;
+    }
+    push_obra_undo_snapshot("Generación Global de Cargas de Viento 3D y Orografía");
+    const bool ok = dlg_generador_viento_3d_.apply_to_obra(obra_);
+    last_exported_payload_ = dlg_generador_viento_3d_.generar_listado_justificativo(obra_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_generador_viento_3d_.ultimo_mensaje();
+    return ok;
+}
+
 std::string AppWindow::window_title() const {
     if (!obra_.abierta()) {
         return "CYPE 3D v2027.a (CypeClon C++20)";
@@ -6044,7 +6066,14 @@ enum class GuiEditField {
     CargaPanyoAnchoBandaIzq,
     CargaPanyoAnchoBandaDer,
     CargaPanyoCoefLinealA,
-    CargaPanyoCoefLinealB
+    CargaPanyoCoefLinealB,
+    // Fase 23 (A-065): Campos numéricos de Viento 3D Global y Orografía
+    Viento3dVelocidadVb,
+    Viento3dAlturaPetoHp,
+    Viento3dOrogAlturaCrestaH,
+    Viento3dOrogLongBarloventoLu,
+    Viento3dOrogLongSotaventoLd,
+    Viento3dOrogDistanciaX
 };
 
 enum class GuiDropdownId {
@@ -12301,9 +12330,166 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
 
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
-    }
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::GeneradorViento3dYOrografia) {
+        // DIÁLOGO 50 (Fase 23 / A-065): Asistente Global de Cargas de Viento 3D y Efectos Orográficos (`veviento.dll`, `vientoorog.dll`) — 960 x 640
+        const int mw = 960;
+        const int mh = 640;
+        const int mx = std::max(24, (win_w - mw) / 2);
+        const int my = std::max(24, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 242, 246});
+        draw_cype_title_bar(mrc, "Acción Global del Viento 3D, Zonificación A–E / F–J y Efectos Orográficos (veviento.dll / vientoorog.dll)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
 
-    // 8.75 Fase 16 (A-042): Popup de Submenú Desplegable del Ribbon (`open_ribbon_submenu`)
+        auto& dlg_w = ctx->app->dlg_generador_viento_3d();
+        const auto& cfg_w = dlg_w.config();
+        const auto& res_w = dlg_w.resumen_actual();
+
+        // Barra de 3 pestañas interactivas
+        draw_cype_button({mx + 14,  my + 34, 300, 26}, "1. Normativa, Viento Básico y Dinámica", "W3D_TAB_0", dlg_w.active_tab_index() == 0);
+        draw_cype_button({mx + 320, my + 34, 305, 26}, "2. Efectos Orográficos (+X/+Y/-X/-Y)",    "W3D_TAB_1", dlg_w.active_tab_index() == 1);
+        draw_cype_button({mx + 631, my + 34, 315, 26}, "3. Zonificación 3D (A–J) y Plantas",      "W3D_TAB_2", dlg_w.active_tab_index() == 2);
+
+        RectPx grp{mx + 12, my + 66, mw - 24, mh - 114};
+        if (dlg_w.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Normativa internacional, velocidad básica, exposición, cerramiento y curva q_p(z)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 430, 24},
+                             "Norma: " + std::string(codes::WindOrography3dEngine::nombre_norma(cfg_w.norma)),
+                             "W3D_CYC_NORMA", true);
+            draw_cype_button({grp.x + 454, grp.y + 24, 464, 24},
+                             "Aspereza / Exposición: Grado " + std::to_string(static_cast<int>(cfg_w.grado_aspereza) + 1) + " (clic para ciclar)",
+                             "W3D_CYC_ASP");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 58, 165, 22}, "Velocidad básica vb (m/s):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 184, grp.y + 58, 86, 22}, GuiEditField::Viento3dVelocidadVb, FormatDoubleCompact(cfg_w.velocidad_basica_vb_m_s, 1), "EDIT_W3D_VB");
+            DrawTextUtf8(hdc, {grp.x + 284, grp.y + 58, 165, 22}, "Altura peto cubierta hp (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 454, grp.y + 58, 80, 22}, GuiEditField::Viento3dAlturaPetoHp, FormatDoubleCompact(cfg_w.altura_peto_cubierta_hp_m, 2), "EDIT_W3D_HP");
+            draw_cype_checkbox({grp.x + 550, grp.y + 58, 360, 22}, cfg_w.calcular_cscd_dinamico,
+                               "Calcular factor dinámico estructural cs·cd / ráfaga G", "W3D_TOG_CSCD");
+
+            draw_cype_button({grp.x + 14, grp.y + 90, 430, 24},
+                             "Cerramiento: " + std::string(codes::WindOrography3dEngine::nombre_cerramiento(cfg_w.modo_cerramiento)),
+                             "W3D_CYC_CERR");
+            draw_cype_button({grp.x + 454, grp.y + 90, 464, 24},
+                             "Cubierta: " + std::string(codes::WindOrography3dEngine::nombre_tipologia_cubierta(cfg_w.tipologia_cubierta)),
+                             "W3D_CYC_CUB");
+
+            // Gráfica GDI en vivo de q_p(z) para el rumbo activo
+            RectPx plot_rc{grp.x + 14, grp.y + 126, grp.width - 28, grp.height - 140};
+            FillRectColor(hdc, plot_rc, {255, 255, 255});
+            DrawBorderRect(hdc, plot_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {plot_rc.x + 12, plot_rc.y + 8, plot_rc.width - 24, 20},
+                         "Perfil vertical de presión dinámica de punta qp(z) — qb = " + FormatDoubleCompact(res_w.presion_basica_qb_kn_m2, 3) +
+                         " kN/m² | H = " + FormatDoubleCompact(res_w.altura_coronacion_h_m, 2) +
+                         " m | cs·cd = " + FormatDoubleCompact(res_w.factor_cscd_por_rumbo[static_cast<std::size_t>(dlg_w.rumbo_seleccionado())], 3),
+                         {15, 23, 42}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            const auto& curva = dlg_w.curva_presiones_rumbo_activo();
+            if (curva.size() >= 2) {
+                double max_qp = 0.5;
+                double max_z = 5.0;
+                for (const auto& pt : curva) {
+                    max_qp = std::max(max_qp, pt.qp_punta_kn_m2 * 1.15);
+                    max_z = std::max(max_z, pt.z_m);
+                }
+                const int gx0 = plot_rc.x + 56;
+                const int gy0 = plot_rc.bottom() - 28;
+                const int gw = plot_rc.width - 96;
+                const int gh = plot_rc.height - 64;
+
+                HPEN pen_curve = CreatePen(PS_SOLID, 2, RGB(2, 132, 199));
+                HGDIOBJ old_p = SelectObject(hdc, pen_curve);
+                for (std::size_t i = 0; i < curva.size(); ++i) {
+                    const int px = gx0 + static_cast<int>((curva[i].qp_punta_kn_m2 / max_qp) * gw);
+                    const int py = gy0 - static_cast<int>((curva[i].z_m / max_z) * gh);
+                    if (i == 0) MoveToEx(hdc, px, py, nullptr);
+                    else LineTo(hdc, px, py);
+                }
+                SelectObject(hdc, old_p);
+                DeleteObject(pen_curve);
+            }
+        } else if (dlg_w.active_tab_index() == 1) {
+            draw_cype_group_box(grp, "Configuración orográfica independiente por rumbo (+X, +Y, -X, -Y) — vientoorog.dll");
+            for (int r = 0; r < 4; ++r) {
+                const auto rumbo = static_cast<codes::RumboVientoCardinal>(r);
+                draw_cype_button({grp.x + 14 + r * 226, grp.y + 22, 218, 24},
+                                 std::string(codes::WindOrography3dEngine::nombre_rumbo(rumbo)),
+                                 "W3D_SEL_RUMBO_" + std::to_string(r),
+                                 dlg_w.rumbo_seleccionado() == rumbo);
+            }
+            const std::size_t r_idx = static_cast<std::size_t>(dlg_w.rumbo_seleccionado());
+            const auto& porog = dlg_w.perfil_orografico_activo();
+            draw_cype_checkbox({grp.x + 14, grp.y + 56, 220, 22}, cfg_w.rumbos_activos[r_idx],
+                               "Activar generación en este rumbo", "W3D_TOG_RUMBO_ACT");
+            draw_cype_button({grp.x + 246, grp.y + 54, 420, 24},
+                             "Relieve: " + std::string(codes::WindOrography3dEngine::nombre_orografia(porog.tipo)),
+                             "W3D_CYC_OROG", true);
+            draw_cype_button({grp.x + 676, grp.y + 54, 242, 24},
+                             "Copiar relieve a los 4 rumbos", "W3D_COPY_OROG_ALL");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 90, 145, 22}, "Altura cresta H (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({grp.x + 162, grp.y + 90, 74, 22}, GuiEditField::Viento3dOrogAlturaCrestaH, FormatDoubleCompact(porog.altura_cresta_h_m, 1), "EDIT_W3D_OROG_H");
+            DrawTextUtf8(hdc, {grp.x + 250, grp.y + 90, 155, 22}, "Long. barlovento Lu (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({grp.x + 408, grp.y + 90, 74, 22}, GuiEditField::Viento3dOrogLongBarloventoLu, FormatDoubleCompact(porog.longitud_barlovento_lu_m, 1), "EDIT_W3D_OROG_LU");
+            DrawTextUtf8(hdc, {grp.x + 494, grp.y + 90, 150, 22}, "Long. sotavento Ld (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({grp.x + 646, grp.y + 90, 74, 22}, GuiEditField::Viento3dOrogLongSotaventoLd, FormatDoubleCompact(porog.longitud_sotavento_ld_m, 1), "EDIT_W3D_OROG_LD");
+            DrawTextUtf8(hdc, {grp.x + 732, grp.y + 90, 106, 22}, "Posición x (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({grp.x + 840, grp.y + 90, 78, 22}, GuiEditField::Viento3dOrogDistanciaX, FormatDoubleCompact(porog.distancia_edificio_x_m, 1), "EDIT_W3D_OROG_X");
+
+            // Esquema GDI del accidente topográfico + valores c_o(H), K_zt(H), q_p(H)
+            RectPx sk_rc{grp.x + 14, grp.y + 124, grp.width - 28, grp.height - 138};
+            FillRectColor(hdc, sk_rc, {255, 255, 255});
+            DrawBorderRect(hdc, sk_rc, {148, 163, 184});
+            const auto orog_top = codes::WindOrography3dEngine::calcular_factor_orografico(
+                cfg_w.norma, cfg_w.grado_aspereza, porog, res_w.altura_coronacion_h_m);
+            DrawTextUtf8(hdc, {sk_rc.x + 12, sk_rc.y + 8, sk_rc.width - 24, 22},
+                         "Resultado en coronación (z = " + FormatDoubleCompact(res_w.altura_coronacion_h_m, 2) +
+                         " m): Φ = " + FormatDoubleCompact(orog_top.pendiente_phi, 3) +
+                         " | s = " + FormatDoubleCompact(orog_top.factor_ubicacion_s, 3) +
+                         " | co(H) = " + FormatDoubleCompact(orog_top.co_velocidad, 3) +
+                         " | Kzt(H) = " + FormatDoubleCompact(orog_top.kzt_presion, 3) +
+                         " | qp(H) = " + FormatDoubleCompact(res_w.qp_coronacion_por_rumbo_kn_m2[r_idx], 3) + " kN/m²",
+                         {22, 101, 52}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            const int base_y = sk_rc.bottom() - 36;
+            const int crest_x = sk_rc.x + sk_rc.width / 2;
+            const int crest_h_px = (porog.tipo == codes::TipoOrografiaTerreno::TerrenoLlano) ? 0 : 95;
+            HPEN pen_terr = CreatePen(PS_SOLID, 3, RGB(101, 67, 33));
+            HGDIOBJ old_p = SelectObject(hdc, pen_terr);
+            MoveToEx(hdc, sk_rc.x + 40, base_y, nullptr);
+            LineTo(hdc, crest_x - 160, base_y);
+            LineTo(hdc, crest_x, base_y - crest_h_px);
+            if (porog.tipo == codes::TipoOrografiaTerreno::EscarpaduraAscendente) {
+                LineTo(hdc, sk_rc.right() - 40, base_y - crest_h_px);
+            } else {
+                LineTo(hdc, crest_x + 180, base_y);
+                LineTo(hdc, sk_rc.right() - 40, base_y);
+            }
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_terr);
+        } else {
+            draw_cype_group_box(grp, "Aplicación de cargas superficiales zonificadas 3D (Paños / Láminas) y cargas por planta");
+            draw_cype_checkbox({grp.x + 14,  grp.y + 24, 210, 22}, cfg_w.aplicar_sobre_panyos,
+                               "Aplicar en Paños (Panyo3d)", "W3D_TOG_PANYOS");
+            draw_cype_checkbox({grp.x + 234, grp.y + 24, 230, 22}, cfg_w.aplicar_sobre_laminas,
+                               "Aplicar en Láminas (Lamina3d)", "W3D_TOG_LAMINAS");
+            draw_cype_checkbox({grp.x + 474, grp.y + 24, 240, 22}, cfg_w.zonificar_bordes_esquinas,
+                               "Zonificar bordes A–C y F–J", "W3D_TOG_ZONAS");
+            draw_cype_checkbox({grp.x + 722, grp.y + 24, 200, 22}, cfg_w.generar_cargas_en_plantas,
+                               "Cargas en Plantas (±e)", "W3D_TOG_PLANTAS");
+
+            RectPx tbl_rc{grp.x + 14, grp.y + 56, grp.width - 28, grp.height - 70};
+            FillRectColor(hdc, tbl_rc, {255, 255, 255});
+            DrawBorderRect(hdc, tbl_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {tbl_rc.x + 10, tbl_rc.y + 8, tbl_rc.width - 20, tbl_rc.height - 16},
+                         dlg_w.generar_listado_justificativo(ctx->app->obra()),
+                         {20, 26, 36}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+        }
+
+        draw_cype_button({mx + 14, my + mh - 36, 250, 24}, "Ver Memoria Justificativa Completa", "W3D_BTN_REPORT");
+        draw_cype_button({mx + mw - 246, my + mh - 36, 138, 24}, "Generar Cargas 3D", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    }
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
         const auto& sm = ctx->app->open_ribbon_submenu();
         const int item_h = 26;
@@ -12961,6 +13147,37 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
                     std::stod(val),
                     app.dlg_carga_superficial_panyo().valor_kn_m2(),
                     app.dlg_carga_superficial_panyo().carga().ley_en_coordenadas_globales_xy);
+            } catch (...) {}
+            break;
+        case GuiEditField::Viento3dVelocidadVb:
+            app.dlg_generador_viento_3d().config_mut().velocidad_basica_vb_m_s =
+                std::max(5.0, parse_pos_double(val, app.dlg_generador_viento_3d().config().velocidad_basica_vb_m_s));
+            app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Viento3dAlturaPetoHp:
+            app.dlg_generador_viento_3d().config_mut().altura_peto_cubierta_hp_m =
+                parse_pos_double(val, app.dlg_generador_viento_3d().config().altura_peto_cubierta_hp_m);
+            app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Viento3dOrogAlturaCrestaH:
+            app.dlg_generador_viento_3d().perfil_orografico_activo_mut().altura_cresta_h_m =
+                parse_pos_double(val, app.dlg_generador_viento_3d().perfil_orografico_activo().altura_cresta_h_m);
+            app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Viento3dOrogLongBarloventoLu:
+            app.dlg_generador_viento_3d().perfil_orografico_activo_mut().longitud_barlovento_lu_m =
+                std::max(1.0, parse_pos_double(val, app.dlg_generador_viento_3d().perfil_orografico_activo().longitud_barlovento_lu_m));
+            app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Viento3dOrogLongSotaventoLd:
+            app.dlg_generador_viento_3d().perfil_orografico_activo_mut().longitud_sotavento_ld_m =
+                std::max(1.0, parse_pos_double(val, app.dlg_generador_viento_3d().perfil_orografico_activo().longitud_sotavento_ld_m));
+            app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Viento3dOrogDistanciaX:
+            try {
+                app.dlg_generador_viento_3d().perfil_orografico_activo_mut().distancia_edificio_x_m = std::stod(val);
+                app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
             } catch (...) {}
             break;
         case GuiEditField::CargaLaminaValorQ:
@@ -15361,6 +15578,76 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         return;
     }
 
+    // Fase 23 (A-065): Controles interactivos de DialogoGeneradorViento3dYOrografia
+    if (action == "W3D_TAB_0") { app.dlg_generador_viento_3d().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_TAB_1") { app.dlg_generador_viento_3d().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_TAB_2") { app.dlg_generador_viento_3d().set_active_tab_index(2); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_CYC_NORMA") { app.dlg_generador_viento_3d().ciclar_norma(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_CYC_ASP")   { app.dlg_generador_viento_3d().ciclar_aspereza(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_CYC_CERR")  { app.dlg_generador_viento_3d().ciclar_modo_cerramiento(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_CYC_CUB")   { app.dlg_generador_viento_3d().ciclar_tipologia_cubierta(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_CYC_OROG")  { app.dlg_generador_viento_3d().ciclar_tipo_orografia_rumbo_activo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_COPY_OROG_ALL") { app.dlg_generador_viento_3d().copiar_orografia_a_todos_los_rumbos(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_TOG_CSCD") {
+        app.dlg_generador_viento_3d().config_mut().calcular_cscd_dinamico = !app.dlg_generador_viento_3d().config().calcular_cscd_dinamico;
+        app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action.rfind("W3D_SEL_RUMBO_", 0) == 0) {
+        const int r = std::stoi(action.substr(14));
+        if (r >= 0 && r < 4) {
+            app.dlg_generador_viento_3d().set_rumbo_seleccionado(static_cast<codes::RumboVientoCardinal>(r));
+            app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        }
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "W3D_TOG_RUMBO_ACT") {
+        const std::size_t r = static_cast<std::size_t>(app.dlg_generador_viento_3d().rumbo_seleccionado());
+        app.dlg_generador_viento_3d().config_mut().rumbos_activos[r] = !app.dlg_generador_viento_3d().config().rumbos_activos[r];
+        app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "W3D_TOG_PANYOS") {
+        app.dlg_generador_viento_3d().config_mut().aplicar_sobre_panyos = !app.dlg_generador_viento_3d().config().aplicar_sobre_panyos;
+        app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "W3D_TOG_LAMINAS") {
+        app.dlg_generador_viento_3d().config_mut().aplicar_sobre_laminas = !app.dlg_generador_viento_3d().config().aplicar_sobre_laminas;
+        app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "W3D_TOG_ZONAS") {
+        app.dlg_generador_viento_3d().config_mut().zonificar_bordes_esquinas = !app.dlg_generador_viento_3d().config().zonificar_bordes_esquinas;
+        app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "W3D_TOG_PLANTAS") {
+        app.dlg_generador_viento_3d().config_mut().generar_cargas_en_plantas = !app.dlg_generador_viento_3d().config().generar_cargas_en_plantas;
+        app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "EDIT_W3D_VB")      { BeginEditField(ctx, GuiEditField::Viento3dVelocidadVb, FormatDoubleCompact(app.dlg_generador_viento_3d().config().velocidad_basica_vb_m_s, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_W3D_HP")      { BeginEditField(ctx, GuiEditField::Viento3dAlturaPetoHp, FormatDoubleCompact(app.dlg_generador_viento_3d().config().altura_peto_cubierta_hp_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_W3D_OROG_H")  { BeginEditField(ctx, GuiEditField::Viento3dOrogAlturaCrestaH, FormatDoubleCompact(app.dlg_generador_viento_3d().perfil_orografico_activo().altura_cresta_h_m, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_W3D_OROG_LU") { BeginEditField(ctx, GuiEditField::Viento3dOrogLongBarloventoLu, FormatDoubleCompact(app.dlg_generador_viento_3d().perfil_orografico_activo().longitud_barlovento_lu_m, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_W3D_OROG_LD") { BeginEditField(ctx, GuiEditField::Viento3dOrogLongSotaventoLd, FormatDoubleCompact(app.dlg_generador_viento_3d().perfil_orografico_activo().longitud_sotavento_ld_m, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_W3D_OROG_X")  { BeginEditField(ctx, GuiEditField::Viento3dOrogDistanciaX, FormatDoubleCompact(app.dlg_generador_viento_3d().perfil_orografico_activo().distancia_edificio_x_m, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "W3D_BTN_REPORT") {
+        ctx->show_report_modal = true;
+        ctx->report_modal_title = "Memoria Justificativa — Viento 3D y Efectos Orográficos (veviento.dll / vientoorog.dll)";
+        ctx->report_modal_body = app.dlg_generador_viento_3d().generar_listado_justificativo(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+
     if (action == "MODAL_CANCEL") {
         ctx->show_report_modal = false;
         app.cancel_modal_dialog();
@@ -15443,6 +15730,9 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_visor_incidencias_y_empresillado_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::OpcionesUnionesYEncepadosPilotes) {
             app.confirm_opciones_uniones_y_encepados_pilotes_dialog();
+        } else if (app.active_modal_dialog() == ActiveModalDialog::GeneradorViento3dYOrografia) {
+            app.confirm_generador_viento_3d_y_orografia_dialog();
+            ctx->show_loads_3d = true;
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
             app.confirm_dialogo_datos_generales();

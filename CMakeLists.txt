@@ -81,6 +81,7 @@ target_link_libraries(cypeclon_cad PUBLIC cypeclon_core cypeclon_model)
 
 add_library(cypeclon_codes STATIC
     src/codes/normativa_engine.cpp
+    src/codes/wind_orography_3d_engine.cpp
 )
 target_link_libraries(cypeclon_codes PUBLIC cypeclon_core cypeclon_units cypeclon_model)
 

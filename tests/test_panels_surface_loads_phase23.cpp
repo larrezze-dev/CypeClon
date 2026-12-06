@@ -1,4 +1,5 @@
 #include "cad/cad_engine.hpp"
+#include "codes/wind_orography_3d_engine.hpp"
 #include "gui/app_window.hpp"
 #include "io/cypesave.hpp"
 #include "model/obra.hpp"
@@ -518,6 +519,198 @@ void test_3d_load_prisms_and_shell_subpolygon_edge_solver() {
     P23_ASSERT(std::abs(sum_rz_kn - 30.0) < 0.25);
 }
 
+// -----------------------------------------------------------------------------
+// 6. Fase 23 (A-065): Efecto Topográfico / Orográfico Direccional (`vientoorog.dll`)
+//    y Factor Dinámico Estructural (`compviento.dll`) en Normativas Internacionales
+// -----------------------------------------------------------------------------
+void test_directional_orography_and_international_wind_standards() {
+    using namespace cypeclon::codes;
+
+    PerfilOrograficoDireccional colina_cresta{};
+    colina_cresta.tipo = TipoOrografiaTerreno::ColinaLoma2D;
+    colina_cresta.altura_cresta_h_m = 20.0;
+    colina_cresta.longitud_barlovento_lu_m = 60.0; // Φ = 0.333 >= 0.30
+    colina_cresta.longitud_sotavento_ld_m = 80.0;
+    colina_cresta.distancia_edificio_x_m = 0.0;    // En la cresta exacta
+
+    // EC1 / CTE: c_o(z=5m) > 1.35 en la cresta de una colina escarpada, mientras terreno llano da 1.0
+    const auto orog_ec1 = WindOrography3dEngine::calcular_factor_orografico(
+        NormaVientoGlobal3d::EC1_EN1991_1_4_Generico,
+        GradoAsperezaEntorno::GradoII_RuralLlano,
+        colina_cresta, 5.0);
+    P23_ASSERT(orog_ec1.co_velocidad > 1.30 && orog_ec1.co_velocidad < 1.70);
+    P23_ASSERT(orog_ec1.kzt_presion > 1.69);
+
+    // ASCE 7-22: K_zt = (1 + K1 * K2 * K3)^2 > 1.50 en la cresta y decae con la altura z
+    const auto orog_asce_low = WindOrography3dEngine::calcular_factor_orografico(
+        NormaVientoGlobal3d::ASCE_7_22_USA,
+        GradoAsperezaEntorno::GradoII_RuralLlano,
+        colina_cresta, 4.0);
+    const auto orog_asce_high = WindOrography3dEngine::calcular_factor_orografico(
+        NormaVientoGlobal3d::ASCE_7_22_USA,
+        GradoAsperezaEntorno::GradoII_RuralLlano,
+        colina_cresta, 45.0);
+    P23_ASSERT(orog_asce_low.kzt_presion > 1.50);
+    P23_ASSERT(orog_asce_low.kzt_presion > orog_asce_high.kzt_presion);
+
+    // ABNT NBR 6123 (S_1 > 1.0) e IS 875 India (1.0 < k_3 <= 1.36)
+    const auto orog_nbr = WindOrography3dEngine::calcular_factor_orografico(
+        NormaVientoGlobal3d::ABNT_NBR_6123_2023,
+        GradoAsperezaEntorno::GradoII_RuralLlano,
+        colina_cresta, 6.0);
+    P23_ASSERT(orog_nbr.co_velocidad > 1.15);
+
+    const auto orog_ind = WindOrography3dEngine::calcular_factor_orografico(
+        NormaVientoGlobal3d::IS_875_2015_India,
+        GradoAsperezaEntorno::GradoII_RuralLlano,
+        colina_cresta, 6.0);
+    P23_ASSERT(orog_ind.co_velocidad > 1.10 && orog_ind.co_velocidad <= 1.361);
+
+    // Asimetría direccional: rumbo +X con escarpadura ascendente vs rumbo -X con terreno llano
+    ConfiguracionVientoGlobal3d cfg{};
+    cfg.norma = NormaVientoGlobal3d::CTE_DB_SE_AE_Espana;
+    cfg.velocidad_basica_vb_m_s = 29.0;
+    cfg.orografia_por_rumbo[static_cast<std::size_t>(RumboVientoCardinal::MasX_0deg)] = colina_cresta;
+    cfg.orografia_por_rumbo[static_cast<std::size_t>(RumboVientoCardinal::MenosX_180deg)].tipo =
+        TipoOrografiaTerreno::TerrenoLlano;
+
+    const auto qp_pos_x = WindOrography3dEngine::evaluar_presion_punta_z(cfg, RumboVientoCardinal::MasX_0deg, 10.0);
+    const auto qp_neg_x = WindOrography3dEngine::evaluar_presion_punta_z(cfg, RumboVientoCardinal::MenosX_180deg, 10.0);
+    P23_ASSERT(qp_pos_x.qp_punta_kn_m2 > qp_neg_x.qp_punta_kn_m2 * 1.40);
+
+    // Factor dinámico estructural c_s*c_d en edificio esbelto metálico de H = 55 m vs nave baja de H = 8 m
+    const double cscd_bajo = WindOrography3dEngine::calcular_factor_dinamico_estructural(
+        cfg, RumboVientoCardinal::MasX_0deg, 20.0, 30.0, 8.0);
+    const double cscd_esbelto = WindOrography3dEngine::calcular_factor_dinamico_estructural(
+        cfg, RumboVientoCardinal::MasX_0deg, 16.0, 16.0, 55.0);
+    P23_ASSERT(std::abs(cscd_bajo - 1.0) < 1e-6);
+    P23_ASSERT(cscd_esbelto > 0.85 && cscd_esbelto <= 1.35);
+}
+
+// -----------------------------------------------------------------------------
+// 7. Fase 23 (A-065): Generación Global de Cargas de Viento 3D Zonificadas (A–E y F–J)
+//    sobre Paños y Láminas Arbitrarias, Marquesinas y Plantas con Excentricidad (`veviento.dll`)
+// -----------------------------------------------------------------------------
+void test_global_3d_wind_zoning_panels_shells_and_dialog() {
+    using namespace cypeclon;
+    using namespace cypeclon::model;
+    using namespace cypeclon::codes;
+
+    gui::AppWindow app;
+    init_empty_app(app, "Obra_Viento3D_Global");
+    auto& obra = app.obra_mut();
+
+    // Construir nave/edificio 3D libre de 12 x 18 m, aleros a Z = 6 m y cumbrera a Z = 8 m
+    const auto n1 = obra.add_nudo({0.0,  0.0, 0.0}, VinculacionExterior::Empotrado);
+    const auto n2 = obra.add_nudo({12.0, 0.0, 0.0}, VinculacionExterior::Empotrado);
+    const auto n3 = obra.add_nudo({12.0, 18.0, 0.0}, VinculacionExterior::Empotrado);
+    const auto n4 = obra.add_nudo({0.0,  18.0, 0.0}, VinculacionExterior::Empotrado);
+
+    const auto n5 = obra.add_nudo({0.0,  0.0, 6.0});
+    const auto n6 = obra.add_nudo({12.0, 0.0, 6.0});
+    const auto n7 = obra.add_nudo({12.0, 18.0, 6.0});
+    const auto n8 = obra.add_nudo({0.0,  18.0, 6.0});
+
+    const auto n9  = obra.add_nudo({6.0, 0.0,  8.0});
+    const auto n10 = obra.add_nudo({6.0, 18.0, 8.0});
+
+    // Pilares, vigas de alero, dinteles y cumbrera
+    obra.add_barra(n1, n5, "HEB 240", "S275");
+    obra.add_barra(n2, n6, "HEB 240", "S275");
+    obra.add_barra(n3, n7, "HEB 240", "S275");
+    obra.add_barra(n4, n8, "HEB 240", "S275");
+    obra.add_barra(n5, n8, "IPE 240", "S275");
+    obra.add_barra(n6, n7, "IPE 240", "S275");
+    obra.add_barra(n5, n9, "IPE 300", "S275");
+    obra.add_barra(n9, n6, "IPE 300", "S275");
+    obra.add_barra(n8, n10, "IPE 300", "S275");
+    obra.add_barra(n10, n7, "IPE 300", "S275");
+    obra.add_barra(n9, n10, "IPE 220", "S275");
+    obra.add_barra(n1, n4, "IPE 200", "S275");
+    obra.add_barra(n2, n3, "IPE 200", "S275");
+
+    // Fachada izquierda (X = 0, área = 18 * 6 = 108 m²) y fachada derecha (X = 12) como Paños 3D
+    const auto p_fach_izq = obra.add_panyo(
+        {{0.0, 0.0, 0.0}, {0.0, 18.0, 0.0}, {0.0, 18.0, 6.0}, {0.0, 0.0, 6.0}},
+        {0.0, 0.0, 1.0});
+    const auto p_fach_der = obra.add_panyo(
+        {{12.0, 0.0, 0.0}, {12.0, 18.0, 0.0}, {12.0, 18.0, 6.0}, {12.0, 0.0, 6.0}},
+        {0.0, 0.0, 1.0});
+    // Faldón izquierdo de cubierta como Paño 3D y faldón derecho como Lámina MEF 3D
+    const auto p_cub_izq = obra.add_panyo(
+        {{0.0, 0.0, 6.0}, {6.0, 0.0, 8.0}, {6.0, 18.0, 8.0}, {0.0, 18.0, 6.0}},
+        {1.0, 0.0, 2.0 / 6.0});
+    const auto l_cub_der = obra.add_lamina(
+        {{6.0, 0.0, 8.0}, {12.0, 0.0, 6.0}, {12.0, 18.0, 6.0}, {6.0, 18.0, 8.0}},
+        0.15, "C25/30");
+    obra.discretizar_todas_las_laminas(3.0);
+    obra.add_nivel_planta("Nivel Alero", 6.0, 6.0, 1);
+
+    // Abrir el diálogo modal interactivo desde el comando del Ribbon `Carga_viento_global_3d`
+    P23_ASSERT(app.execute_command("Carga_viento_global_3d"));
+    P23_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::GeneradorViento3dYOrografia);
+
+    auto& dlg_w = app.dlg_generador_viento_3d();
+    dlg_w.config_mut().modo_cerramiento = ModoCerramientoViento3d::EdificioConHuecos_MasMenosCpi;
+    dlg_w.config_mut().generar_cargas_en_plantas = true;
+    dlg_w.config_mut().incluir_excentricidad_planta = true;
+    dlg_w.set_rumbo_seleccionado(RumboVientoCardinal::MasY_90deg);
+    dlg_w.perfil_orografico_activo_mut().tipo = TipoOrografiaTerreno::EscarpaduraAscendente;
+    dlg_w.perfil_orografico_activo_mut().altura_cresta_h_m = 16.0;
+    dlg_w.perfil_orografico_activo_mut().longitud_barlovento_lu_m = 45.0;
+    dlg_w.actualizar_previsualizacion(obra);
+
+    // Verificar partición exacta de área: para rumbo +Y (+cpi), la fachada lateral p_fach_izq (108 m²)
+    // se divide en Zonas A, B y C cuya suma de áreas debe coincidir al 100% con 108.0 m²!
+    double area_fach_lat_vy = 0.0;
+    int zonas_abc_count = 0;
+    int zonas_fgh_count = 0;
+    for (const auto& z : dlg_w.resumen_actual().zonas_generadas) {
+        if (!z.es_lamina && z.entidad_id == p_fach_izq && z.codigo_hipotesis == "V+Y(+cpi)") {
+            area_fach_lat_vy += z.area_zona_m2;
+            ++zonas_abc_count;
+        }
+        if (!z.es_lamina && z.entidad_id == p_cub_izq && z.codigo_hipotesis == "V+X(+cpi)") {
+            ++zonas_fgh_count;
+        }
+    }
+    P23_ASSERT(zonas_abc_count >= 2);
+    P23_ASSERT(std::abs(area_fach_lat_vy - 108.0) < 1e-3);
+    P23_ASSERT(zonas_fgh_count >= 3); // Zonas F (2 esquinas), G (alero central) y H (interior faldón)
+
+    // Confirmar el diálogo y verificar hipótesis incompatibles, cargas en paños/láminas/plantas e idempotencia
+    P23_ASSERT(app.confirm_generador_viento_3d_y_orografia_dialog());
+    const std::size_t n_hips_1 = obra.estructura().hipotesis.size();
+    const std::size_t n_csup_1 = obra.estructura().cargas_superficiales.size();
+    const std::size_t n_clam_1 = obra.estructura().cargas_laminas.size();
+    P23_ASSERT(n_hips_1 >= 9); // PP + 8 subhipótesis (±cpi) + hipótesis de planta (±e)
+    P23_ASSERT(n_csup_1 >= 20);
+    P23_ASSERT(n_clam_1 >= 8);
+    P23_ASSERT(!app.last_exported_payload().empty());
+
+    // Verificar equilibrio estático exacto del reparto a barras de las zonas eólicas en los 3 paños
+    for (std::uint32_t pid : {p_fach_izq, p_fach_der, p_cub_izq}) {
+        const auto eq = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *obra.find_panyo(pid),
+            obra.estructura().cargas_superficiales,
+            obra.estructura().cargas_lineales,
+            obra.estructura().barras,
+            obra.estructura().nudos);
+        P23_ASSERT(eq.en_equilibrio);
+    }
+
+    // Re-aplicar debe reemplazar limpiamente sin duplicar hipótesis `[Viento3D]`
+    P23_ASSERT(app.open_generador_viento_3d_y_orografia_dialog(2));
+    P23_ASSERT(app.confirm_generador_viento_3d_y_orografia_dialog());
+    P23_ASSERT(obra.estructura().hipotesis.size() == n_hips_1);
+    P23_ASSERT(obra.estructura().cargas_superficiales.size() == n_csup_1);
+
+    // Verificar que los prismas 3D de viento se generan en el visor OpenGL
+    const auto wind_scene_3d = app.build_active_loads_3d_scene();
+    P23_ASSERT(!wind_scene_3d.prism_triangles.empty());
+    P23_ASSERT(!wind_scene_3d.arrow_segments.empty());
+}
+
 } // namespace
 
 void run_panels_surface_loads_phase23_tests() {
@@ -526,4 +719,6 @@ void run_panels_surface_loads_phase23_tests() {
     test_selective_bar_exclusion_and_visual_markers();
     test_panel_editing_commands_and_serialization();
     test_3d_load_prisms_and_shell_subpolygon_edge_solver();
+    test_directional_orography_and_international_wind_standards();
+    test_global_3d_wind_zoning_panels_shells_and_dialog();
 }

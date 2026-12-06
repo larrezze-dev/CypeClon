@@ -10219,6 +10219,103 @@ bool DialogoOpcionesUnionesYEncepadosPilotes::apply_to_models(
     return true;
 }
 
+// ============================================================================
+// Fase 23 (A-065 / P-24.2 / T-050): DialogoGeneradorViento3dYOrografia
+// (`veviento.dll`, `compviento.dll`, `vientoorog.dll`, `ec1.dll`, `frnv.dll`, `asce.dll`)
+// ============================================================================
+
+void DialogoGeneradorViento3dYOrografia::load_from_obra(
+    const model::Obra& obra,
+    std::size_t initial_tab
+) {
+    active_tab_idx_ = initial_tab % 3;
+    const auto& dg = obra.datos_generales();
+    if (dg.norma_acero_laminado.find("AISC") != std::string::npos) {
+        cfg_.norma = codes::NormaVientoGlobal3d::ASCE_7_22_USA;
+    } else if (dg.norma_acero_laminado.find("NBR") != std::string::npos) {
+        cfg_.norma = codes::NormaVientoGlobal3d::ABNT_NBR_6123_2023;
+    } else if (dg.norma_acero_laminado.find("CIRSOC") != std::string::npos) {
+        cfg_.norma = codes::NormaVientoGlobal3d::CIRSOC_102_2025;
+    } else if (dg.norma_acero_laminado.find("Eurocódigo") != std::string::npos) {
+        cfg_.norma = codes::NormaVientoGlobal3d::EC1_EN1991_1_4_Generico;
+    }
+    if (!obra.estructura().niveles.empty() &&
+        obra.estructura().panyos.empty() &&
+        obra.estructura().laminas.empty()) {
+        cfg_.generar_cargas_en_plantas = true;
+    }
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::ciclar_norma(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.norma) + 1) % 12;
+    cfg_.norma = static_cast<codes::NormaVientoGlobal3d>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::ciclar_aspereza(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.grado_aspereza) + 1) % 5;
+    cfg_.grado_aspereza = static_cast<codes::GradoAsperezaEntorno>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::ciclar_modo_cerramiento(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.modo_cerramiento) + 1) % 4;
+    cfg_.modo_cerramiento = static_cast<codes::ModoCerramientoViento3d>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::ciclar_tipologia_cubierta(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.tipologia_cubierta) + 1) % 8;
+    cfg_.tipologia_cubierta = static_cast<codes::TipologiaCubiertaViento>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::ciclar_amortiguamiento(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.amortiguamiento) + 1) % 4;
+    cfg_.amortiguamiento = static_cast<codes::TipoAmortiguamientoEstructural>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::ciclar_tipo_orografia_rumbo_activo(const model::Obra& obra) {
+    auto& perf = perfil_orografico_activo_mut();
+    const int next = (static_cast<int>(perf.tipo) + 1) % 6;
+    perf.tipo = static_cast<codes::TipoOrografiaTerreno>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::copiar_orografia_a_todos_los_rumbos(const model::Obra& obra) {
+    const auto base = perfil_orografico_activo();
+    for (auto& p : cfg_.orografia_por_rumbo) {
+        p = base;
+    }
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorViento3dYOrografia::actualizar_previsualizacion(const model::Obra& obra) {
+    resumen_ = codes::WindOrography3dEngine::calcular_previsualizacion(obra, cfg_);
+    curva_qp_ = codes::WindOrography3dEngine::generar_curva_perfil_presiones(
+        cfg_, rumbo_sel_, std::max(6.0, resumen_.altura_coronacion_h_m), 24);
+    ultimo_mensaje_ = "Viento 3D (" + std::string(codes::WindOrography3dEngine::nombre_norma(cfg_.norma)) +
+                      "): " + std::to_string(resumen_.zonas_generadas.size()) + " zonas 3D (A-E/F-J) y " +
+                      std::to_string(resumen_.cargas_plantas.size()) + " cargas en planta previsualizadas.";
+}
+
+bool DialogoGeneradorViento3dYOrografia::apply_to_obra(model::Obra& obra) {
+    resumen_ = codes::WindOrography3dEngine::aplicar_a_obra(obra, cfg_);
+    curva_qp_ = codes::WindOrography3dEngine::generar_curva_perfil_presiones(
+        cfg_, rumbo_sel_, std::max(6.0, resumen_.altura_coronacion_h_m), 24);
+    ultimo_mensaje_ = "Generadas " + std::to_string(resumen_.hipotesis_viento_creadas) +
+                      " hipótesis de viento, " + std::to_string(resumen_.cargas_panyos_creadas) +
+                      " cargas en paños, " + std::to_string(resumen_.cargas_laminas_creadas) +
+                      " en láminas y " + std::to_string(resumen_.cargas_nudos_planta_creadas) + " en plantas.";
+    return true;
+}
+
+std::string DialogoGeneradorViento3dYOrografia::generar_listado_justificativo(const model::Obra& obra) const {
+    return codes::WindOrography3dEngine::generar_listado_justificativo(obra, cfg_, resumen_);
+}
+
 } // namespace cypeclon::gui
 
 

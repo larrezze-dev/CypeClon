@@ -163,7 +163,7 @@ int main() {
     std::cout << "[PASS] Fase 22 (A-061 a A-063) Dialogos Modales de Combinaciones No Lineales (P-Delta/Tirantes/Levantamiento) + Grupos de Pandeo + Coeficientes Beta de Wood (combsanl/elements), Visor Global de Incidencias/Errores + Empresillado (gestcomp/piezamet) y Opciones/Agrupacion/Busqueda de Uniones + Editor Avanzado de Encepados sobre 1..9 Pilotes/Micropilotes y Vigas Centradoras (uniones/compencep/encepado/pilotes/micropilotes/vigacim)" << std::endl;
 
     run_panels_surface_loads_phase23_tests();
-    std::cout << "[PASS] Fase 23 (A-064) Flujo CAD 100% Fiel y Visualizacion OpenGL 3D de Panyos (Panyo3d), Laminas (Lamina3d) y Cargas Superficiales (nuevo_panyo, editar_panyo, seleccionar_direcc_panyo, activar_desactivar_cargas_superf_barra, copiar_superficies_carga, mover_superficie_carga, panyos3d.dll)" << std::endl;
+    std::cout << "[PASS] Fase 23 (A-064 y A-065) Flujo CAD 100% Fiel y Visualizacion OpenGL 3D de Panyos/Laminas/Cargas Superficiales + Motor y Asistente Global de Cargas de Viento 3D Zonificadas (A-E / F-J) y Efectos Orograficos Direccionales (panyos3d + veviento + compviento + vientoorog)" << std::endl;
 
     std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 23 SUPERADAS CON EXITO ===" << std::endl;
     return 0;

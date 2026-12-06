@@ -191,18 +191,18 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-progress">FASE 23 EN CURSO — 64 / 90 TAREAS ATÓMICAS COMPLETADAS (71.1%)</span>
-      <p style="margin-top: 4px;">Última actualización: Completada <code>A-064</code> (<code>P-24.1</code> / <code>T-049</code>: Flujo CAD 100% fiel de Paños y Láminas, reparto exacto en equilibrio estático, bandas oblicuas, exclusión de barras interiores y prismas 3D OpenGL de cargas superficiales)</p>
+      <span class="badge badge-progress">FASE 23 EN CURSO — 65 / 90 TAREAS ATÓMICAS COMPLETADAS (72.2%)</span>
+      <p style="margin-top: 4px;">Última actualización: Completadas <code>A-064</code> (Paños/Láminas CAD 3D y reparto exacto) y <code>A-065</code> (<code>P-24.2</code> / <code>T-050</code>: Motor y Asistente Global de Viento 3D Zonificado A–E / F–J y Efectos Orográficos Direccionales en 12 normativas)</p>
     </div>
   </header>
 
   <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
-      <div class="kpi-value">71.1%</div>
-      <div class="kpi-sub">64 completadas [x] · 0 en marcha [o] · 26 pendientes [ ] (total 90)</div>
+      <div class="kpi-value">72.2%</div>
+      <div class="kpi-sub">65 completadas [x] · 0 en marcha [o] · 25 pendientes [ ] (total 90)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 71.11%;"></div>
+        <div class="progress-fill" style="width: 72.22%;"></div>
       </div>
     </div>
     <div class="kpi-card">
@@ -281,7 +281,7 @@
       <div class="phase-row"><span>Fase 22: Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes
           (T-046 a T-048)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 23: Paños y Láminas 3D Completos, Viento 3D Global, Orografía y Nieve/Hielo (T-049 a T-051)</span><span
-          class="badge badge-progress">[o] 33% En marcha (1/3)</span></div>
+          class="badge badge-progress">[o] 67% En marcha (2/3)</span></div>
       <div class="phase-row"><span>Fase 24: Forjados Colaborantes, Steel Joists, Mixtos EC4/AISC, Secciones Poligonales, Malla 3D y Puente Grúa (T-052 a T-054)</span><span
           class="badge badge-pending">[ ] Pendiente</span></div>
       <div class="phase-row"><span>Fase 25: Motores Nativos Internacionales de Acero Laminado (AISC 360/341, NBR, CSA, BS, DIN, IS) y Conformado AISI S100 (T-055 a T-057)</span><span
@@ -882,9 +882,9 @@
         <tr>
           <td><strong>A-065</strong></td>
           <td>Fase 23 (P-24.2)</td>
-          <td>Generador Global 3D de Cargas de Viento en Envolvente (fachadas/cubiertas zonas <code>A–E</code> y <code>F–J</code>, petos, marquesinas, huecos <code>±Cpi</code>, excentricidades) y Efecto Topográfico/Orográfico Direccional (<code>vientoorog.dll</code>: llano, colina/loma 2D/3D, escarpe y valle en 8 rumbos) en todas las normas internacionales</td>
-          <td><code>veviento.dll</code> (<code>ev_f5f7beed</code>), <code>compviento.dll</code> (<code>ev_88977ad0</code>), <code>vientoorog.dll</code> (<code>ev_8a66dab7</code>), <code>ec1.dll</code>, <code>asce.dll</code>, <code>frnv.dll</code></td>
-          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+          <td>Generador Global 3D de Cargas de Viento en Envolvente (<code>DialogoGeneradorViento3dYOrografia</code> / <code>WindOrography3dEngine</code>: fachadas/cubiertas zonas <code>A–E</code> y <code>F–J</code>, petos, diente de sierra, marquesinas abiertas, huecos <code>±cpi</code>, cargas por planta <code>±e</code>, factor dinámico <code>cs·cd / G</code>) y Efecto Topográfico/Orográfico Direccional (<code>vientoorog.dll</code>: llano, colina 2D/3D, escarpadura y valle en <code>+X/+Y/-X/-Y</code>) en 12 normativas internacionales</td>
+          <td><code>veviento.dll</code> (<code>ev_f5f7beed</code>), <code>compviento.dll</code> (<code>ev_88977ad0</code>), <code>vientoorog.dll</code> (<code>ev_8a66dab7</code>), <code>ec1.dll</code>, <code>asce.dll</code>, <code>frnv.dll</code> / <code>test_panels_surface_loads_phase23.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
         <tr>
           <td><strong>A-066</strong></td>

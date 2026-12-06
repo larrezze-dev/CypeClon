@@ -4,6 +4,7 @@
 #include "cad/results_visualization_engine.hpp"
 #include "codes/design_check_engine.hpp"
 #include "codes/normativa_engine.hpp"
+#include "codes/wind_orography_3d_engine.hpp"
 #include "connections/connections_engine.hpp"
 #include "foundation/foundation_engine.hpp"
 #include "gui/docking_system.hpp"
@@ -4187,6 +4188,57 @@ private:
     foundation::VigaCimentacion viga_draft_{};
     foundation::ResultadoComprobacionVigaCimentacion resultado_viga_{};
 
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Fase 23 (A-065 / P-24.2 / T-050): Diálogo Modal Interactivo del Asistente Global de Cargas de Viento 3D
+ *        y Efectos Orográficos Direccionales (`veviento.dll`, `compviento.dll`, `vientoorog.dll`, `ec1.dll`, `frnv.dll`, `asce.dll`).
+ */
+class DialogoGeneradorViento3dYOrografia {
+public:
+    DialogoGeneradorViento3dYOrografia() = default;
+
+    void load_from_obra(const model::Obra& obra, std::size_t initial_tab = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t idx) noexcept { active_tab_idx_ = idx % 3; }
+
+    codes::ConfiguracionVientoGlobal3d& config_mut() noexcept { return cfg_; }
+    const codes::ConfiguracionVientoGlobal3d& config() const noexcept { return cfg_; }
+
+    codes::RumboVientoCardinal rumbo_seleccionado() const noexcept { return rumbo_sel_; }
+    void set_rumbo_seleccionado(codes::RumboVientoCardinal r) noexcept { rumbo_sel_ = r; }
+
+    codes::PerfilOrograficoDireccional& perfil_orografico_activo_mut() noexcept {
+        return cfg_.orografia_por_rumbo[static_cast<std::size_t>(rumbo_sel_)];
+    }
+    const codes::PerfilOrograficoDireccional& perfil_orografico_activo() const noexcept {
+        return cfg_.orografia_por_rumbo[static_cast<std::size_t>(rumbo_sel_)];
+    }
+
+    void ciclar_norma(const model::Obra& obra);
+    void ciclar_aspereza(const model::Obra& obra);
+    void ciclar_modo_cerramiento(const model::Obra& obra);
+    void ciclar_tipologia_cubierta(const model::Obra& obra);
+    void ciclar_amortiguamiento(const model::Obra& obra);
+    void ciclar_tipo_orografia_rumbo_activo(const model::Obra& obra);
+    void copiar_orografia_a_todos_los_rumbos(const model::Obra& obra);
+
+    void actualizar_previsualizacion(const model::Obra& obra);
+    bool apply_to_obra(model::Obra& obra);
+
+    const codes::ResumenGeneracionViento3d& resumen_actual() const noexcept { return resumen_; }
+    const std::vector<codes::PuntoPerfilPresionViento>& curva_presiones_rumbo_activo() const noexcept { return curva_qp_; }
+    std::string generar_listado_justificativo(const model::Obra& obra) const;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+    codes::ConfiguracionVientoGlobal3d cfg_{};
+    codes::RumboVientoCardinal rumbo_sel_{codes::RumboVientoCardinal::MasX_0deg};
+    codes::ResumenGeneracionViento3d resumen_{};
+    std::vector<codes::PuntoPerfilPresionViento> curva_qp_;
     std::string ultimo_mensaje_;
 };
 
