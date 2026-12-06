@@ -1,4 +1,5 @@
 #include "cad/cad_engine.hpp"
+#include "codes/snow_ice_municipal_3d_engine.hpp"
 #include "codes/wind_orography_3d_engine.hpp"
 #include "gui/app_window.hpp"
 #include "io/cypesave.hpp"
@@ -711,6 +712,210 @@ void test_global_3d_wind_zoning_panels_shells_and_dialog() {
     P23_ASSERT(!wind_scene_3d.arrow_segments.empty());
 }
 
+// -----------------------------------------------------------------------------
+// 8. Fase 23 (A-066): Base Geográfica Municipal (`pobesp.dll`, `bpzonmap.dll`) y
+//    Cálculos Normativos de Nieve, Manguito de Hielo y Lluvia (`ec1.dll`, `ctesebas.dll`, `asce.dll`)
+// -----------------------------------------------------------------------------
+void test_municipal_climatic_database_and_international_snow_ice_rain() {
+    using namespace cypeclon;
+    using namespace cypeclon::codes;
+
+    // 1. Consulta municipal en España, Portugal, Francia, EE.UU. y Canadá
+    const auto m_navacerrada = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::Espana, "Navacerrada");
+    const auto m_granada     = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::Espana, "Granada");
+    const auto m_laspalmas   = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::Espana, "Las Palmas");
+    const auto m_guarda      = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::Portugal, "Guarda");
+    const auto m_chamonix    = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::Francia, "Chamonix");
+    const auto m_denver      = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::EEUU, "Denver");
+    const auto m_montreal    = SnowIceMunicipal3dEngine::buscar_municipio(PaisMapaClimatico::Canada, "Montréal");
+
+    P23_ASSERT(m_navacerrada.has_value() && m_navacerrada->altitud_m > 1150.0);
+    P23_ASSERT(m_granada.has_value() && m_granada->aceleracion_sismica_ab_g >= 0.20);
+    P23_ASSERT(m_laspalmas.has_value());
+    P23_ASSERT(m_guarda.has_value() && m_chamonix.has_value() && m_denver.has_value() && m_montreal.has_value());
+
+    model::Obra obra_test;
+    ConfiguracionNieveHieloGlobal3d cfg_s{};
+    ConfiguracionVientoGlobal3d cfg_v{};
+
+    // Canarias nivel del mar -> sk = 0; Navacerrada (>1200 m, Zona 1) -> sk >= 2.2 kN/m²
+    SnowIceMunicipal3dEngine::aplicar_municipio_a_configuracion(*m_laspalmas, cfg_s, &cfg_v, &obra_test);
+    P23_ASSERT(SnowIceMunicipal3dEngine::calcular_sk_terreno_kn_m2(cfg_s) < 1e-6);
+
+    SnowIceMunicipal3dEngine::aplicar_municipio_a_configuracion(*m_granada, cfg_s, &cfg_v, &obra_test);
+    P23_ASSERT(std::abs(obra_test.datos_generales().aceleracion_sismica_basica_g - m_granada->aceleracion_sismica_ab_g) < 1e-6);
+
+    SnowIceMunicipal3dEngine::aplicar_municipio_a_configuracion(*m_navacerrada, cfg_s, &cfg_v, &obra_test);
+    const double sk_nava = SnowIceMunicipal3dEngine::calcular_sk_terreno_kn_m2(cfg_s);
+    P23_ASSERT(sk_nava >= 2.25 && sk_nava < 3.50);
+    P23_ASSERT(std::abs(cfg_v.velocidad_basica_vb_m_s - m_navacerrada->velocidad_viento_vb_m_s) < 1e-6);
+
+    // Portugal (RSA/EC1-AN) y Francia (N84/EC1-AN)
+    SnowIceMunicipal3dEngine::aplicar_municipio_a_configuracion(*m_guarda, cfg_s, &cfg_v, &obra_test);
+    P23_ASSERT(SnowIceMunicipal3dEngine::calcular_sk_terreno_kn_m2(cfg_s) > 1.40);
+
+    SnowIceMunicipal3dEngine::aplicar_municipio_a_configuracion(*m_chamonix, cfg_s, &cfg_v, &obra_test);
+    P23_ASSERT(SnowIceMunicipal3dEngine::calcular_sk_terreno_kn_m2(cfg_s) > 3.00);
+
+    // Coeficiente de forma μ_1 con y sin barreras retienenieve y limahoya μ_2
+    cfg_s.norma = NormaNieveGlobal3d::CTE_DB_SE_AE_Espana;
+    cfg_s.impedimento_deslizamiento_faldones = false;
+    P23_ASSERT(std::abs(SnowIceMunicipal3dEngine::calcular_coeficiente_forma_mu1(cfg_s, 20.0) - 0.80) < 1e-6);
+    P23_ASSERT(std::abs(SnowIceMunicipal3dEngine::calcular_coeficiente_forma_mu1(cfg_s, 45.0) - 0.40) < 1e-6);
+    P23_ASSERT(SnowIceMunicipal3dEngine::calcular_coeficiente_forma_mu1(cfg_s, 65.0) < 1e-6);
+
+    cfg_s.impedimento_deslizamiento_faldones = true;
+    P23_ASSERT(std::abs(SnowIceMunicipal3dEngine::calcular_coeficiente_forma_mu1(cfg_s, 45.0) - 0.80) < 1e-6);
+    P23_ASSERT(std::abs(SnowIceMunicipal3dEngine::calcular_coeficiente_limahoya_mu2(15.0) - 1.20) < 1e-6);
+    P23_ASSERT(std::abs(SnowIceMunicipal3dEngine::calcular_coeficiente_limahoya_mu2(35.0) - 1.60) < 1e-6);
+
+    // Manguito radial de hielo atmosférico crece con la altura Z y el canto del perfil
+    cfg_s.espesor_radial_hielo_t0_mm = 15.0;
+    model::Barra3d b_ipe{};
+    b_ipe.id = 1;
+    b_ipe.perfil = "IPE 300";
+    const auto ice_low  = SnowIceMunicipal3dEngine::evaluar_manguito_hielo_barra(cfg_s, b_ipe, 5.0);
+    const auto ice_high = SnowIceMunicipal3dEngine::evaluar_manguito_hielo_barra(cfg_s, b_ipe, 40.0);
+    P23_ASSERT(ice_low.q_vertical_kn_m > 0.05);
+    P23_ASSERT(ice_high.espesor_hielo_td_mm > ice_low.espesor_hielo_td_mm);
+    P23_ASSERT(ice_high.q_vertical_kn_m > ice_low.q_vertical_kn_m);
+}
+
+// -----------------------------------------------------------------------------
+// 9. Fase 23 (A-066): Detección 3D de Ventisqueros en Limahoyas, Saltos de Cubierta,
+//    Petos, Aleros, Hielo y Lluvia sobre `Panyo3d` y `Lamina3d` + Equilibrio Estático
+// -----------------------------------------------------------------------------
+void test_global_3d_snow_drifts_valleys_stepdowns_ice_rain_and_dialog() {
+    using namespace cypeclon;
+    using namespace cypeclon::model;
+    using namespace cypeclon::codes;
+
+    gui::AppWindow app;
+    init_empty_app(app, "Obra_Nieve3D_Ventisqueros");
+    auto& obra = app.obra_mut();
+
+    // Nave doble con LIMAhoya central en X = 8 m (Z_lima = 7.0 m, cumbreras en X=4 y X=12 a Z=8.5 m)
+    // MÁS cuerpo anexo inferior plano en X ∈ [16, 24] a cota Z = 4.5 m (salto neto Δh = 2.5 m -> ls = 5.0 m)
+    const auto n_l1 = obra.add_nudo({0.0,  0.0,  7.0}, VinculacionExterior::Empotrado);
+    const auto n_l2 = obra.add_nudo({0.0,  12.0, 7.0}, VinculacionExterior::Empotrado);
+    const auto n_r1 = obra.add_nudo({4.0,  0.0,  8.5}, VinculacionExterior::Empotrado);
+    const auto n_r2 = obra.add_nudo({4.0,  12.0, 8.5}, VinculacionExterior::Empotrado);
+    const auto n_v1 = obra.add_nudo({8.0,  0.0,  7.0}, VinculacionExterior::Empotrado);
+    const auto n_v2 = obra.add_nudo({8.0,  12.0, 7.0}, VinculacionExterior::Empotrado);
+    const auto n_r3 = obra.add_nudo({12.0, 0.0,  8.5}, VinculacionExterior::Empotrado);
+    const auto n_r4 = obra.add_nudo({12.0, 12.0, 8.5}, VinculacionExterior::Empotrado);
+    const auto n_e1 = obra.add_nudo({16.0, 0.0,  7.0}, VinculacionExterior::Empotrado);
+    const auto n_e2 = obra.add_nudo({16.0, 12.0, 7.0}, VinculacionExterior::Empotrado);
+
+    // Nudos del anexo bajo (Z = 4.5 m, X ∈ [16, 24])
+    const auto n_a1 = obra.add_nudo({16.0, 0.0,  4.5}, VinculacionExterior::Empotrado);
+    const auto n_a2 = obra.add_nudo({24.0, 0.0,  4.5}, VinculacionExterior::Empotrado);
+    const auto n_a3 = obra.add_nudo({24.0, 12.0, 4.5}, VinculacionExterior::Empotrado);
+    const auto n_a4 = obra.add_nudo({16.0, 12.0, 4.5}, VinculacionExterior::Empotrado);
+
+    // Barras de contorno de los faldones de limahoya y del anexo bajo
+    obra.add_barra(n_r1, n_r2, "IPE 240", "S275");
+    obra.add_barra(n_v1, n_v2, "IPE 300", "S275");
+    obra.add_barra(n_r3, n_r4, "IPE 240", "S275");
+    obra.add_barra(n_r1, n_v1, "IPE 270", "S275");
+    obra.add_barra(n_r2, n_v2, "IPE 270", "S275");
+    obra.add_barra(n_v1, n_r3, "IPE 270", "S275");
+    obra.add_barra(n_v2, n_r4, "IPE 270", "S275");
+    obra.add_barra(n_r3, n_e1, "IPE 270", "S275");
+    obra.add_barra(n_r4, n_e2, "IPE 270", "S275");
+    obra.add_barra(n_e1, n_e2, "IPE 220", "S275");
+    obra.add_barra(n_l1, n_l2, "IPE 220", "S275");
+    obra.add_barra(n_l1, n_r1, "IPE 270", "S275");
+    obra.add_barra(n_l2, n_r2, "IPE 270", "S275");
+
+    obra.add_barra(n_a1, n_a2, "IPE 240", "S275");
+    obra.add_barra(n_a2, n_a3, "IPE 240", "S275");
+    obra.add_barra(n_a3, n_a4, "IPE 240", "S275");
+    obra.add_barra(n_a4, n_a1, "IPE 240", "S275");
+
+    // Dos paños convergiendo hacia la limahoya X = 8 m + paño exterior X ∈ [12, 16] + paño anexo bajo X ∈ [16, 24] + lámina MEF
+    const auto p_lima_izq = obra.add_panyo(
+        {{4.0, 0.0, 8.5}, {8.0, 0.0, 7.0}, {8.0, 12.0, 7.0}, {4.0, 12.0, 8.5}},
+        {4.0, 0.0, -1.5});
+    const auto p_lima_der = obra.add_panyo(
+        {{8.0, 0.0, 7.0}, {12.0, 0.0, 8.5}, {12.0, 12.0, 8.5}, {8.0, 12.0, 7.0}},
+        {4.0, 0.0, 1.5});
+    const auto p_faldon_ext = obra.add_panyo(
+        {{12.0, 0.0, 8.5}, {16.0, 0.0, 7.0}, {16.0, 12.0, 7.0}, {12.0, 12.0, 8.5}},
+        {4.0, 0.0, -1.5});
+    const auto p_anexo_bajo = obra.add_panyo(
+        {{16.0, 0.0, 4.5}, {24.0, 0.0, 4.5}, {24.0, 12.0, 4.5}, {16.0, 12.0, 4.5}},
+        {1.0, 0.0, 0.0});
+    const auto l_faldon_izq = obra.add_lamina(
+        {{0.0, 0.0, 7.0}, {4.0, 0.0, 8.5}, {4.0, 12.0, 8.5}, {0.0, 12.0, 7.0}},
+        0.14, "C25/30");
+    (void)l_faldon_izq;
+
+    // Abrir el asistente desde el comando del Ribbon `Carga_nieve_global_3d`
+    P23_ASSERT(app.execute_command("Carga_nieve_global_3d"));
+    P23_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::GeneradorNieveHieloMunicipio3d);
+
+    auto& dlg_s = app.dlg_generador_nieve_hielo_municipio_3d();
+    P23_ASSERT(dlg_s.seleccionar_municipio_por_nombre("Navacerrada", obra, &app.dlg_generador_viento_3d().config_mut()));
+    dlg_s.config_mut().generar_hielo_atmosferico_barras = true;
+    dlg_s.config_mut().generar_sobrecarga_lluvia = true;
+    dlg_s.config_mut().incluir_nieve_colgante_aleros = true;
+    dlg_s.actualizar_previsualizacion(obra);
+
+    // Debe haber detectado automáticamente la limahoya en X=8 y el salto de cubierta hacia el anexo bajo en X=16
+    P23_ASSERT(dlg_s.resumen_actual().limahoyas_detectadas >= 1);
+    P23_ASSERT(dlg_s.resumen_actual().saltos_cubierta_detectados >= 1);
+
+    // Verificar que en `p_anexo_bajo` el ventisquero `Salto-Cota` tiene ley trapecial decreciente (q_inicio > q_fin)
+    // y que la suma de áreas en planta de `Salto-Cota` + `Resto-Cub` iguala exactamente 8 * 12 = 96.0 m²
+    double area_ventisq_anexo = 0.0;
+    bool found_step_trap = false;
+    for (const auto& zs : dlg_s.resumen_actual().zonas_superficiales) {
+        if (!zs.es_lamina && zs.entidad_id == p_anexo_bajo && zs.codigo_hipotesis == "N_Ventisq") {
+            area_ventisq_anexo += zs.area_planta_m2;
+            if (zs.tipo_zona == "Salto-Cota" && zs.es_trapecial_variable) {
+                P23_ASSERT(zs.q_proy_inicio_kn_m2 > zs.q_proy_fin_kn_m2 * 1.50);
+                found_step_trap = true;
+            }
+        }
+    }
+    P23_ASSERT(found_step_trap);
+    P23_ASSERT(std::abs(area_ventisq_anexo - 96.0) < 1e-3);
+
+    // Confirmar diálogo y verificar equilibrio estático exacto de fuerzas + momentos en los 4 paños (incluyendo leyes trapeciales!)
+    P23_ASSERT(app.confirm_generador_nieve_hielo_municipio_3d_dialog());
+    const std::size_t n_hips = obra.estructura().hipotesis.size();
+    const std::size_t n_csup = obra.estructura().cargas_superficiales.size();
+    P23_ASSERT(n_hips >= 6); // PP + N_Unif + N_Asim1 + N_Asim2 + N_Ventisq + H_Hielo + Q_Lluvia
+    P23_ASSERT(n_csup >= 12);
+    P23_ASSERT(!app.last_exported_payload().empty());
+
+    for (std::uint32_t pid : {p_lima_izq, p_lima_der, p_faldon_ext, p_anexo_bajo}) {
+        const auto eq = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *obra.find_panyo(pid),
+            obra.estructura().cargas_superficiales,
+            obra.estructura().cargas_lineales,
+            obra.estructura().barras,
+            obra.estructura().nudos);
+        P23_ASSERT(eq.en_equilibrio);
+    }
+
+    // Re-aplicar es idempotente (no duplica hipótesis `[Nieve3D]`)
+    P23_ASSERT(app.open_generador_nieve_hielo_municipio_3d_dialog(1));
+    P23_ASSERT(app.confirm_generador_nieve_hielo_municipio_3d_dialog());
+    P23_ASSERT(obra.estructura().hipotesis.size() == n_hips);
+    P23_ASSERT(obra.estructura().cargas_superficiales.size() == n_csup);
+
+    // Verificar además que al guardar y leer en binario `.ed3` se regenera automáticamente la malla MEF de `Lamina3d`
+    io::BinaryWriter bw;
+    obra.write_binary(bw);
+    io::BinaryReader br(bw.buffer());
+    Obra obra_reloaded;
+    P23_ASSERT(obra_reloaded.read_binary(br));
+    P23_ASSERT(!obra_reloaded.estructura().laminas.empty());
+    P23_ASSERT(!obra_reloaded.estructura().laminas.front().malla.triangulos.empty());
+}
+
 } // namespace
 
 void run_panels_surface_loads_phase23_tests() {
@@ -721,4 +926,6 @@ void run_panels_surface_loads_phase23_tests() {
     test_3d_load_prisms_and_shell_subpolygon_edge_solver();
     test_directional_orography_and_international_wind_standards();
     test_global_3d_wind_zoning_panels_shells_and_dialog();
+    test_municipal_climatic_database_and_international_snow_ice_rain();
+    test_global_3d_snow_drifts_valleys_stepdowns_ice_rain_and_dialog();
 }

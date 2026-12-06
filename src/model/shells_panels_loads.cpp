@@ -1865,9 +1865,19 @@ VerificacionEquilibrioRepartoPanyo PanelLoadDistributionEngine::verificar_equili
         return nullptr;
     };
 
+    bool hay_etiquetadas_por_panyo = false;
     for (const auto& cl : cargas_barras_generadas) {
-        if (cl.generada_por_panyo && cl.panyo_origen_id != 0 && cl.panyo_origen_id != panyo.id) {
-            continue;
+        if (cl.generada_por_panyo) {
+            hay_etiquetadas_por_panyo = true;
+            break;
+        }
+    }
+
+    for (const auto& cl : cargas_barras_generadas) {
+        if (hay_etiquetadas_por_panyo) {
+            if (!cl.generada_por_panyo || (cl.panyo_origen_id != 0 && cl.panyo_origen_id != panyo.id)) {
+                continue;
+            }
         }
         if (filtro_hipotesis_id != 0 && cl.hipotesis_id != filtro_hipotesis_id) {
             continue;

@@ -509,7 +509,8 @@ void RibbonCatalog::build_estructura_ribbon() {
             make_cmd("copiar_superficies_carga",            "Copiar",    "b",      tag_car, RibbonButtonKind::ReceptorOpcion),
             make_cmd("mover_superficie_carga",              "Mover",     "n",      tag_car, RibbonButtonKind::ReceptorOpcion),
             make_cmd("activar_desactivar_cargas_superf_barra","Asignar", "l",      tag_car, RibbonButtonKind::ReceptorOpcion),
-            make_cmd("Carga_viento_global_3d",              "Viento 3D y Orografía", "viento3d", tag_car, RibbonButtonKind::BotonDlgObra)
+            make_cmd("Carga_viento_global_3d",              "Viento 3D y Orografía", "viento3d", tag_car, RibbonButtonKind::BotonDlgObra),
+            make_cmd("Carga_nieve_global_3d",               "Nieve, Hielo y Municipio", "nieve3d", tag_car, RibbonButtonKind::BotonDlgObra)
         }};
 
         tab_carga.groups = {
@@ -801,7 +802,7 @@ void RibbonCatalog::build_classic_menubars() {
         {"menu_barras",  "Barras",  {"Barra_Nueva", "Barra_CrearPieza", "Barra_Borrar", "Barra_Describir", "Barra_DescribirMaterial", "Barra_DescribirEnrase", "Barra_Pandeo", "Barra_Pandeo_Lateral", "Barra_Flecha_Limite"}},
         {"menu_laminas", "Láminas", {"lamef_nueva_lamina", "lamef_borrar", "lamef_desc_seccion", "lamef_material", "lamef_vinc_int_aristas", "lamef_vinc_ext_aristas"}},
         {"menu_panyos",  "Paños",   {"nuevo_panyo", "editar_panyo", "borrar_panyo", "mover_panyo", "dividir_panyo", "seleccionar_direcc_panyo"}},
-        {"menu_cargas",  "Cargas",  {"Carga_hipotesis_vista", "Carga_nudo_nueva_carga", "Carga_barra_nueva_carga", "nueva_carga_lamina", "nueva_superficie_carga", "Carga_viento_global_3d"}},
+        {"menu_cargas",  "Cargas",  {"Carga_hipotesis_vista", "Carga_nudo_nueva_carga", "Carga_barra_nueva_carga", "nueva_carga_lamina", "nueva_superficie_carga", "Carga_viento_global_3d", "Carga_nieve_global_3d"}},
         {"menu_uniones", "Uniones", {"ued_nueva", "ued_borrar", "ued_editar", "ued_generar", "ued_analisis_rigidez_rotacional"}},
         {"menu_placas",  "Placas de anclaje", {"Placas_Anclaje_generar", "Placas_Anclaje_borrar", "Placas_Anclaje_editar", "Placas_Anclaje_igualar", "Placas_Anclaje_comprobar", "Placas_Anclaje_dimensionar"}},
         {"menu_calculo", "Cálculo", {"Calculo_calcular", "dimensionar", "Calculo_Desplazamientos", "Calculo_Reacciones", "Calculo_esfuerzos", "Calculo_esfuerzos3D", "Calculo_comprueba_elementos", "Calculo_mostrar_errores"}},

@@ -78,7 +78,8 @@ enum class ActiveModalDialog : std::uint8_t {
   AnalisisNoLinealYPandeoBarras = 47, ///< Fase 22 (A-061): `Calculo_CombsANL`, `Calculo_GruAnPan`, `Calculo_CombsPanL`, `Calculo_AsignaCoefsPan` (`combsanl.dll`, `elements.dll`)
   VisorIncidenciasYEmpresillado = 48, ///< Fase 22 (A-062): `Calculo_mostrar_errores`, `Calculo_MostrarErrores`, `uaut_consultar_incidencias`, `Calculo_Empresillado` (`gestcomp.dll`, `piezamet.dll`)
   OpcionesUnionesYEncepadosPilotes = 49, ///< Fase 22 (A-063): `uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`, `opciones_encepados` (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
-  GeneradorViento3dYOrografia = 50       ///< Fase 23 (A-065): `Carga_viento_global_3d` (`veviento.dll`, `compviento.dll`, `vientoorog.dll`, `ec1.dll`, `frnv.dll`, `asce.dll`)
+  GeneradorViento3dYOrografia = 50,      ///< Fase 23 (A-065): `Carga_viento_global_3d` (`veviento.dll`, `compviento.dll`, `vientoorog.dll`, `ec1.dll`, `frnv.dll`, `asce.dll`)
+  GeneradorNieveHieloMunicipio3d = 51    ///< Fase 23 (A-066): `Carga_nieve_global_3d` (`ec1.dll`, `ctesebas.dll`, `asce.dll`, `pobesp.dll`, `bpzonmap.dll`)
 };
 
 /**
@@ -525,6 +526,12 @@ public:
   bool open_generador_viento_3d_y_orografia_dialog(std::size_t initial_tab = 0);
   bool confirm_generador_viento_3d_y_orografia_dialog();
 
+  // Fase 23 (A-066 / P-24.3 / T-051): Diálogo Modal Interactivo de Nieve 3D, Ventisqueros, Hielo, Lluvia y Base Municipal
+  DialogoGeneradorNieveHieloMunicipio3d &dlg_generador_nieve_hielo_municipio_3d() noexcept { return dlg_generador_nieve_hielo_municipio_3d_; }
+  const DialogoGeneradorNieveHieloMunicipio3d &dlg_generador_nieve_hielo_municipio_3d() const noexcept { return dlg_generador_nieve_hielo_municipio_3d_; }
+  bool open_generador_nieve_hielo_municipio_3d_dialog(std::size_t initial_tab = 0);
+  bool confirm_generador_nieve_hielo_municipio_3d_dialog();
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -944,8 +951,9 @@ private:
   DialogoVisorIncidenciasYEmpresillado dlg_visor_incidencias_y_empresillado_{};
   DialogoOpcionesUnionesYEncepadosPilotes dlg_opciones_uniones_y_encepados_pilotes_{};
 
-  // Fase 23 (A-065): Asistente Global de Cargas de Viento 3D y Efectos Orográficos
+  // Fase 23 (A-065 y A-066): Asistentes Globales de Viento 3D/Orografía y Nieve 3D/Ventisqueros/Hielo/Municipio
   DialogoGeneradorViento3dYOrografia dlg_generador_viento_3d_{};
+  DialogoGeneradorNieveHieloMunicipio3d dlg_generador_nieve_hielo_municipio_3d_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

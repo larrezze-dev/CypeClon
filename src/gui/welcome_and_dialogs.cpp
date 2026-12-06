@@ -10316,6 +10316,146 @@ std::string DialogoGeneradorViento3dYOrografia::generar_listado_justificativo(co
     return codes::WindOrography3dEngine::generar_listado_justificativo(obra, cfg_, resumen_);
 }
 
+// ============================================================================
+// Fase 23 (A-066 / P-24.3 / T-051): DialogoGeneradorNieveHieloMunicipio3d
+// (`ec1.dll`, `ctesebas.dll`, `asce.dll`, `pobesp.dll`, `pobpor.dll`, `pobcol.dll`, `pobcan.dll`, `bpzonmap.dll`)
+// ============================================================================
+
+void DialogoGeneradorNieveHieloMunicipio3d::recargar_lista_municipios_pais() {
+    municipios_filtrados_.clear();
+    for (const auto& m : codes::SnowIceMunicipal3dEngine::catalogo_municipios()) {
+        if (m.pais == cfg_.pais) {
+            municipios_filtrados_.push_back(m);
+        }
+    }
+    if (municipios_filtrados_.empty()) {
+        municipio_idx_ = 0;
+        return;
+    }
+    municipio_idx_ = 0;
+    for (std::size_t i = 0; i < municipios_filtrados_.size(); ++i) {
+        if (municipios_filtrados_[i].municipio == cfg_.municipio_seleccionado) {
+            municipio_idx_ = i;
+            break;
+        }
+    }
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::load_from_obra(
+    const model::Obra& obra,
+    std::size_t initial_tab
+) {
+    active_tab_idx_ = initial_tab % 3;
+    recargar_lista_municipios_pais();
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::ciclar_pais(
+    model::Obra& obra,
+    codes::ConfiguracionVientoGlobal3d* cfg_viento_opt
+) {
+    const int next = (static_cast<int>(cfg_.pais) + 1) % 9;
+    cfg_.pais = static_cast<codes::PaisMapaClimatico>(next);
+    recargar_lista_municipios_pais();
+    if (!municipios_filtrados_.empty()) {
+        seleccionar_municipio_index(0, obra, cfg_viento_opt);
+    } else {
+        actualizar_previsualizacion(obra);
+    }
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::seleccionar_municipio_index(
+    std::size_t idx,
+    model::Obra& obra,
+    codes::ConfiguracionVientoGlobal3d* cfg_viento_opt
+) {
+    if (municipios_filtrados_.empty()) return;
+    municipio_idx_ = idx % municipios_filtrados_.size();
+    const auto& mun = municipios_filtrados_[municipio_idx_];
+    codes::SnowIceMunicipal3dEngine::aplicar_municipio_a_configuracion(mun, cfg_, cfg_viento_opt, &obra);
+    actualizar_previsualizacion(obra);
+}
+
+bool DialogoGeneradorNieveHieloMunicipio3d::seleccionar_municipio_por_nombre(
+    std::string_view nombre,
+    model::Obra& obra,
+    codes::ConfiguracionVientoGlobal3d* cfg_viento_opt
+) {
+    const auto found = codes::SnowIceMunicipal3dEngine::buscar_municipio(cfg_.pais, nombre);
+    if (!found.has_value()) {
+        // Buscar también en todos los países si no está en el país activo
+        for (int p = 0; p < 9; ++p) {
+            const auto fp = codes::SnowIceMunicipal3dEngine::buscar_municipio(static_cast<codes::PaisMapaClimatico>(p), nombre);
+            if (fp.has_value()) {
+                cfg_.pais = fp->pais;
+                recargar_lista_municipios_pais();
+                for (std::size_t i = 0; i < municipios_filtrados_.size(); ++i) {
+                    if (municipios_filtrados_[i].municipio == fp->municipio) {
+                        seleccionar_municipio_index(i, obra, cfg_viento_opt);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    recargar_lista_municipios_pais();
+    for (std::size_t i = 0; i < municipios_filtrados_.size(); ++i) {
+        if (municipios_filtrados_[i].municipio == found->municipio) {
+            seleccionar_municipio_index(i, obra, cfg_viento_opt);
+            return true;
+        }
+    }
+    return false;
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::ciclar_norma(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.norma) + 1) % 8;
+    cfg_.norma = static_cast<codes::NormaNieveGlobal3d>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::ciclar_zona_climatica(const model::Obra& obra) {
+    cfg_.zona_climatica_nieve = static_cast<std::uint8_t>((cfg_.zona_climatica_nieve % 7) + 1);
+    cfg_.usar_sk_usuario_manual = false;
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::ciclar_exposicion(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.exposicion) + 1) % 3;
+    cfg_.exposicion = static_cast<codes::ExposicionNieveTejado>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::ciclar_condicion_termica(const model::Obra& obra) {
+    const int next = (static_cast<int>(cfg_.condicion_termica) + 1) % 4;
+    cfg_.condicion_termica = static_cast<codes::CondicionTermicaCubierta>(next);
+    actualizar_previsualizacion(obra);
+}
+
+void DialogoGeneradorNieveHieloMunicipio3d::actualizar_previsualizacion(const model::Obra& obra) {
+    resumen_ = codes::SnowIceMunicipal3dEngine::calcular_previsualizacion(obra, cfg_);
+    ultimo_mensaje_ = "Nieve 3D y Municipio [" + cfg_.municipio_seleccionado +
+                      ", sk=" + std::to_string(core::round_decimals(resumen_.sk_terreno_kn_m2, 2)) +
+                      " kN/m²]: " + std::to_string(resumen_.zonas_superficiales.size()) +
+                      " zonas superficiales, " + std::to_string(resumen_.limahoyas_detectadas) +
+                      " limahoyas y " + std::to_string(resumen_.saltos_cubierta_detectados) + " saltos detectados.";
+}
+
+bool DialogoGeneradorNieveHieloMunicipio3d::apply_to_obra(model::Obra& obra) {
+    resumen_ = codes::SnowIceMunicipal3dEngine::aplicar_a_obra(obra, cfg_);
+    ultimo_mensaje_ = "Generadas " + std::to_string(resumen_.hipotesis_creadas) +
+                      " hipótesis [Nieve3D], " + std::to_string(resumen_.cargas_panyos_creadas) +
+                      " cargas en paños, " + std::to_string(resumen_.cargas_laminas_creadas) +
+                      " en láminas y " + std::to_string(resumen_.cargas_lineales_hielo_alero_creadas) +
+                      " cargas lineales de hielo/alero.";
+    return true;
+}
+
+std::string DialogoGeneradorNieveHieloMunicipio3d::generar_listado_justificativo(const model::Obra& obra) const {
+    return codes::SnowIceMunicipal3dEngine::generar_listado_justificativo(obra, cfg_, resumen_);
+}
+
 } // namespace cypeclon::gui
 
 

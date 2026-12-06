@@ -4,6 +4,7 @@
 #include "cad/results_visualization_engine.hpp"
 #include "codes/design_check_engine.hpp"
 #include "codes/normativa_engine.hpp"
+#include "codes/snow_ice_municipal_3d_engine.hpp"
 #include "codes/wind_orography_3d_engine.hpp"
 #include "connections/connections_engine.hpp"
 #include "foundation/foundation_engine.hpp"
@@ -4239,6 +4240,60 @@ private:
     codes::RumboVientoCardinal rumbo_sel_{codes::RumboVientoCardinal::MasX_0deg};
     codes::ResumenGeneracionViento3d resumen_{};
     std::vector<codes::PuntoPerfilPresionViento> curva_qp_;
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Fase 23 (A-066 / P-24.3 / T-051): Diálogo Modal Interactivo del Asistente Global de Cargas de Nieve 3D,
+ *        Acumulaciones / Ventisqueros, Manguito de Hielo, Lluvia y Base Geográfica Municipal (`ec1.dll`, `ctesebas.dll`, `asce.dll`, `pobesp.dll`, `bpzonmap.dll`).
+ */
+class DialogoGeneradorNieveHieloMunicipio3d {
+public:
+    DialogoGeneradorNieveHieloMunicipio3d() = default;
+
+    void load_from_obra(const model::Obra& obra, std::size_t initial_tab = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t idx) noexcept { active_tab_idx_ = idx % 3; }
+
+    codes::ConfiguracionNieveHieloGlobal3d& config_mut() noexcept { return cfg_; }
+    const codes::ConfiguracionNieveHieloGlobal3d& config() const noexcept { return cfg_; }
+
+    const std::vector<codes::RegistroTerminoMunicipal>& municipios_pais_activo() const noexcept { return municipios_filtrados_; }
+    std::size_t municipio_activo_index() const noexcept { return municipio_idx_; }
+
+    void ciclar_pais(model::Obra& obra, codes::ConfiguracionVientoGlobal3d* cfg_viento_opt = nullptr);
+    void seleccionar_municipio_index(
+        std::size_t idx,
+        model::Obra& obra,
+        codes::ConfiguracionVientoGlobal3d* cfg_viento_opt = nullptr
+    );
+    bool seleccionar_municipio_por_nombre(
+        std::string_view nombre,
+        model::Obra& obra,
+        codes::ConfiguracionVientoGlobal3d* cfg_viento_opt = nullptr
+    );
+
+    void ciclar_norma(const model::Obra& obra);
+    void ciclar_zona_climatica(const model::Obra& obra);
+    void ciclar_exposicion(const model::Obra& obra);
+    void ciclar_condicion_termica(const model::Obra& obra);
+
+    void actualizar_previsualizacion(const model::Obra& obra);
+    bool apply_to_obra(model::Obra& obra);
+
+    const codes::ResumenGeneracionNieveHielo3d& resumen_actual() const noexcept { return resumen_; }
+    std::string generar_listado_justificativo(const model::Obra& obra) const;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    void recargar_lista_municipios_pais();
+
+    std::size_t active_tab_idx_{0};
+    codes::ConfiguracionNieveHieloGlobal3d cfg_{};
+    std::vector<codes::RegistroTerminoMunicipal> municipios_filtrados_;
+    std::size_t municipio_idx_{0};
+    codes::ResumenGeneracionNieveHielo3d resumen_{};
     std::string ultimo_mensaje_;
 };
 

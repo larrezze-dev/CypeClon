@@ -741,6 +741,9 @@ bool AppWindow::execute_command(std::string_view command_id) {
     if (command_id == "Carga_viento_global_3d") {
         return open_generador_viento_3d_y_orografia_dialog(0);
     }
+    if (command_id == "Carga_nieve_global_3d") {
+        return open_generador_nieve_hielo_municipio_3d_dialog(0);
+    }
 
     // Comandos de Fase 8 y Fase 21 (Cálculo Matricial 3D, MEF, Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral — P-09.1 / P-09.2 / P-22.3)
     if (command_id == "Calculo_calcular" || command_id == "Calculo_Calcular") {
@@ -5704,6 +5707,25 @@ bool AppWindow::confirm_generador_viento_3d_y_orografia_dialog() {
     return ok;
 }
 
+bool AppWindow::open_generador_nieve_hielo_municipio_3d_dialog(std::size_t initial_tab) {
+    dlg_generador_nieve_hielo_municipio_3d_.load_from_obra(obra_, initial_tab);
+    active_modal_ = ActiveModalDialog::GeneradorNieveHieloMunicipio3d;
+    status_bar_text_ = dlg_generador_nieve_hielo_municipio_3d_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_generador_nieve_hielo_municipio_3d_dialog() {
+    if (active_modal_ != ActiveModalDialog::GeneradorNieveHieloMunicipio3d) {
+        return false;
+    }
+    push_obra_undo_snapshot("Generación Global de Cargas de Nieve 3D, Ventisqueros, Hielo y Municipio");
+    const bool ok = dlg_generador_nieve_hielo_municipio_3d_.apply_to_obra(obra_);
+    last_exported_payload_ = dlg_generador_nieve_hielo_municipio_3d_.generar_listado_justificativo(obra_);
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_generador_nieve_hielo_municipio_3d_.ultimo_mensaje();
+    return ok;
+}
+
 std::string AppWindow::window_title() const {
     if (!obra_.abierta()) {
         return "CYPE 3D v2027.a (CypeClon C++20)";
@@ -6073,7 +6095,13 @@ enum class GuiEditField {
     Viento3dOrogAlturaCrestaH,
     Viento3dOrogLongBarloventoLu,
     Viento3dOrogLongSotaventoLd,
-    Viento3dOrogDistanciaX
+    Viento3dOrogDistanciaX,
+    // Fase 23 (A-066): Campos numéricos de Nieve 3D, Ventisqueros, Hielo, Lluvia y Municipio
+    Nieve3dAltitudM,
+    Nieve3dSkManual,
+    Nieve3dAlturaPetoM,
+    Nieve3dEspesorHieloT0Mm,
+    Nieve3dIntensidadLluviaMmH
 };
 
 enum class GuiDropdownId {
@@ -12489,6 +12517,140 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + 14, my + mh - 36, 250, 24}, "Ver Memoria Justificativa Completa", "W3D_BTN_REPORT");
         draw_cype_button({mx + mw - 246, my + mh - 36, 138, 24}, "Generar Cargas 3D", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::GeneradorNieveHieloMunicipio3d) {
+        // DIÁLOGO 51 (Fase 23 / A-066): Asistente Global de Nieve 3D, Ventisqueros, Hielo, Lluvia y Municipio (`pobesp.dll`, `ctesebas.dll`, `ec1.dll`, `asce.dll`) — 960 x 640
+        const int mw = 960;
+        const int mh = 640;
+        const int mx = std::max(24, (win_w - mw) / 2);
+        const int my = std::max(24, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 242, 246});
+        draw_cype_title_bar(mrc, "Sobrecarga de Nieve 3D, Ventisqueros, Hielo, Lluvia y Base Geográfica Municipal (ec1 / asce / pobesp / bpzonmap)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        auto& dlg_s = ctx->app->dlg_generador_nieve_hielo_municipio_3d();
+        const auto& cfg_s = dlg_s.config();
+        const auto& res_s = dlg_s.resumen_actual();
+
+        draw_cype_button({mx + 14,  my + 34, 305, 26}, "1. Término Municipal y Mapa Zonal",      "SNW3D_TAB_0", dlg_s.active_tab_index() == 0);
+        draw_cype_button({mx + 325, my + 34, 310, 26}, "2. Nieve 3D y Ventisqueros (Limahoya/Salto)", "SNW3D_TAB_1", dlg_s.active_tab_index() == 1);
+        draw_cype_button({mx + 641, my + 34, 305, 26}, "3. Manguito de Hielo, Lluvia y Resumen", "SNW3D_TAB_2", dlg_s.active_tab_index() == 2);
+
+        RectPx grp{mx + 12, my + 66, mw - 24, mh - 114};
+        if (dlg_s.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Selección geográfica de término municipal y autocompletado climático (pobesp.dll / bpzonmap.dll)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 380, 24},
+                             "País / Mapa: " + std::string(codes::SnowIceMunicipal3dEngine::nombre_pais(cfg_s.pais)),
+                             "SNW3D_CYC_PAIS", true);
+            draw_cype_button({grp.x + 404, grp.y + 24, 240, 24},
+                             "Zona Invernal: Zona " + std::to_string(cfg_s.zona_climatica_nieve) + " (ciclar)",
+                             "SNW3D_CYC_ZONA");
+            DrawTextUtf8(hdc, {grp.x + 656, grp.y + 24, 155, 24}, "Altitud emplaz. (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 816, grp.y + 24, 100, 24}, GuiEditField::Nieve3dAltitudM, FormatDoubleCompact(cfg_s.altitud_emplazamiento_m, 0), "EDIT_SNW3D_ALT");
+
+            draw_cype_checkbox({grp.x + 14, grp.y + 56, 470, 22}, cfg_s.sincronizar_viento_y_sismo_obra,
+                               "Autocompletar también Viento 3D (vb) y Aceleración Sísmica (ab/g) al elegir municipio", "SNW3D_TOG_SYNC");
+            DrawTextUtf8(hdc, {grp.x + 500, grp.y + 56, 418, 22},
+                         "sk terreno = " + FormatDoubleCompact(res_s.sk_terreno_kn_m2, 2) + " kN/m² | Municipio activo: " + cfg_s.municipio_seleccionado,
+                         {15, 23, 42}, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            // Lista clicable de términos municipales del país activo
+            RectPx lst_rc{grp.x + 14, grp.y + 86, grp.width - 28, grp.height - 100};
+            FillRectColor(hdc, lst_rc, {255, 255, 255});
+            DrawBorderRect(hdc, lst_rc, {148, 163, 184});
+            const auto& muns = dlg_s.municipios_pais_activo();
+            const std::size_t max_vis = std::min<std::size_t>(14, muns.size());
+            for (std::size_t i = 0; i < max_vis; ++i) {
+                const auto& m = muns[i];
+                const bool sel = (i == dlg_s.municipio_activo_index());
+                RectPx row_rc{lst_rc.x + 6, lst_rc.y + 6 + static_cast<int>(i) * 28, lst_rc.width - 12, 25};
+                const std::string lbl = m.municipio + " (" + m.provincia_o_departamento + ")  |  Alt: " +
+                                        FormatDoubleCompact(m.altitud_m, 0) + " m  |  " + m.codigo_zona_nieve +
+                                        "  |  Viento " + m.codigo_zona_eolica + " (" + FormatDoubleCompact(m.velocidad_viento_vb_m_s, 0) +
+                                        " m/s)  |  ab=" + FormatDoubleCompact(m.aceleracion_sismica_ab_g, 2) + "g";
+                draw_cype_button(row_rc, lbl, "SNW3D_PICK_MUN_" + std::to_string(i), sel);
+            }
+        } else if (dlg_s.active_tab_index() == 1) {
+            draw_cype_group_box(grp, "Normativa de nieve, coeficientes Ce / Ct y acumulaciones por ventisqueros 3D (EN 1991-1-3 / CTE / ASCE 7)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 460, 24},
+                             "Norma: " + std::string(codes::SnowIceMunicipal3dEngine::nombre_norma(cfg_s.norma)),
+                             "SNW3D_CYC_NORMA", true);
+            draw_cype_button({grp.x + 484, grp.y + 24, 434, 24},
+                             "Exposición: " + std::string(codes::SnowIceMunicipal3dEngine::nombre_exposicion(cfg_s.exposicion)),
+                             "SNW3D_CYC_EXP");
+
+            draw_cype_button({grp.x + 14, grp.y + 56, 460, 24},
+                             "Térmica: " + std::string(codes::SnowIceMunicipal3dEngine::nombre_condicion_termica(cfg_s.condicion_termica)),
+                             "SNW3D_CYC_CT");
+            draw_cype_checkbox({grp.x + 484, grp.y + 56, 190, 24}, cfg_s.usar_sk_usuario_manual,
+                               "sk manual (kN/m²):", "SNW3D_TOG_SKMAN");
+            draw_cype_edit_box({grp.x + 678, grp.y + 56, 76, 24}, GuiEditField::Nieve3dSkManual, FormatDoubleCompact(cfg_s.sk_manual_kn_m2, 2), "EDIT_SNW3D_SK");
+            DrawTextUtf8(hdc, {grp.x + 764, grp.y + 56, 86, 24}, "Peto hp (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({grp.x + 852, grp.y + 56, 66, 24}, GuiEditField::Nieve3dAlturaPetoM, FormatDoubleCompact(cfg_s.altura_peto_cubierta_m, 2), "EDIT_SNW3D_HP");
+
+            draw_cype_checkbox({grp.x + 14,  grp.y + 90, 215, 22}, cfg_s.generar_estado_uniforme,           "Estado Uniforme (N_Unif)", "SNW3D_TOG_UNIF");
+            draw_cype_checkbox({grp.x + 236, grp.y + 90, 230, 22}, cfg_s.generar_redistribucion_asimetrica, "Asimétrica 2 aguas (N_Asim)", "SNW3D_TOG_ASIM");
+            draw_cype_checkbox({grp.x + 474, grp.y + 90, 225, 22}, cfg_s.generar_acumulacion_limahoyas,     "Ventisqueros en Limahoyas", "SNW3D_TOG_LIMA");
+            draw_cype_checkbox({grp.x + 706, grp.y + 90, 212, 22}, cfg_s.generar_acumulacion_saltos_cubierta,"Saltos de Cubierta (ls=2Δh)", "SNW3D_TOG_SALTO");
+
+            draw_cype_checkbox({grp.x + 14,  grp.y + 118, 290, 22}, cfg_s.impedimento_deslizamiento_faldones, "Barreras retienenieve en faldones", "SNW3D_TOG_RET");
+            draw_cype_checkbox({grp.x + 316, grp.y + 118, 290, 22}, cfg_s.generar_acumulacion_petos_obstaculos,"Acumulación contra petos perimetrales", "SNW3D_TOG_PETO");
+            draw_cype_checkbox({grp.x + 618, grp.y + 118, 300, 22}, cfg_s.incluir_nieve_colgante_aleros,    "Nieve colgante lineal en aleros (se)", "SNW3D_TOG_ALERO");
+
+            // Esquema GDI de ley trapecial de ventisquero en salto de cubierta y limahoya
+            RectPx dr_rc{grp.x + 14, grp.y + 148, grp.width - 28, grp.height - 162};
+            FillRectColor(hdc, dr_rc, {255, 255, 255});
+            DrawBorderRect(hdc, dr_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {dr_rc.x + 12, dr_rc.y + 8, dr_rc.width - 24, 22},
+                         "Esquema de acumulación / ventisquero 3D — sk = " + FormatDoubleCompact(res_s.sk_terreno_kn_m2, 2) +
+                         " kN/m² | Limahoyas detectadas: " + std::to_string(res_s.limahoyas_detectadas) +
+                         " | Saltos de cota detectados: " + std::to_string(res_s.saltos_cubierta_detectados),
+                         {30, 58, 138}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            const int by = dr_rc.bottom() - 34;
+            const int step_x = dr_rc.x + 260;
+            HPEN pen_roof = CreatePen(PS_SOLID, 3, RGB(51, 65, 85));
+            HGDIOBJ old_p = SelectObject(hdc, pen_roof);
+            MoveToEx(hdc, dr_rc.x + 40, by - 110, nullptr);
+            LineTo(hdc, step_x, by - 110);
+            LineTo(hdc, step_x, by);
+            LineTo(hdc, dr_rc.right() - 40, by);
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_roof);
+
+            HPEN pen_snow = CreatePen(PS_SOLID, 2, RGB(14, 165, 233));
+            old_p = SelectObject(hdc, pen_snow);
+            MoveToEx(hdc, step_x + 2, by - 92, nullptr);
+            LineTo(hdc, step_x + 240, by - 34);
+            LineTo(hdc, dr_rc.right() - 42, by - 34);
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_snow);
+        } else {
+            draw_cype_group_box(grp, "Manguito de hielo atmosférico en perfiles (ASCE 7 Cap. 10), lluvia/embalsamiento y resumen 3D");
+            draw_cype_checkbox({grp.x + 14, grp.y + 24, 300, 24}, cfg_s.generar_hielo_atmosferico_barras,
+                               "Generar manguito radial de hielo (H_Hielo)", "SNW3D_TOG_HIELO");
+            DrawTextUtf8(hdc, {grp.x + 324, grp.y + 24, 125, 24}, "Espesor t0 (mm):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 452, grp.y + 24, 72, 24}, GuiEditField::Nieve3dEspesorHieloT0Mm, FormatDoubleCompact(cfg_s.espesor_radial_hielo_t0_mm, 1), "EDIT_SNW3D_T0");
+
+            draw_cype_checkbox({grp.x + 542, grp.y + 24, 210, 24}, cfg_s.generar_sobrecarga_lluvia,
+                               "Sobrecarga Lluvia (Q_Lluvia)", "SNW3D_TOG_LLUVIA");
+            DrawTextUtf8(hdc, {grp.x + 760, grp.y + 24, 86, 24}, "Isoyeta mm/h:", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+            draw_cype_edit_box({grp.x + 848, grp.y + 24, 70, 24}, GuiEditField::Nieve3dIntensidadLluviaMmH, FormatDoubleCompact(cfg_s.intensidad_pluviometrica_mm_h, 0), "EDIT_SNW3D_PLUV");
+
+            draw_cype_checkbox({grp.x + 14,  grp.y + 56, 240, 22}, cfg_s.aplicar_sobre_panyos,  "Aplicar en Paños (Panyo3d)", "SNW3D_TOG_PANYOS");
+            draw_cype_checkbox({grp.x + 266, grp.y + 56, 260, 22}, cfg_s.aplicar_sobre_laminas, "Aplicar en Láminas (Lamina3d)", "SNW3D_TOG_LAMINAS");
+
+            RectPx tbl_rc{grp.x + 14, grp.y + 86, grp.width - 28, grp.height - 100};
+            FillRectColor(hdc, tbl_rc, {255, 255, 255});
+            DrawBorderRect(hdc, tbl_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {tbl_rc.x + 10, tbl_rc.y + 8, tbl_rc.width - 20, tbl_rc.height - 16},
+                         dlg_s.generar_listado_justificativo(ctx->app->obra()),
+                         {20, 26, 36}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+        }
+
+        draw_cype_button({mx + 14, my + mh - 36, 250, 24}, "Ver Memoria Justificativa Completa", "SNW3D_BTN_REPORT");
+        draw_cype_button({mx + mw - 246, my + mh - 36, 138, 24}, "Generar Cargas 3D", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
         const auto& sm = ctx->app->open_ribbon_submenu();
@@ -13179,6 +13341,31 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
                 app.dlg_generador_viento_3d().perfil_orografico_activo_mut().distancia_edificio_x_m = std::stod(val);
                 app.dlg_generador_viento_3d().actualizar_previsualizacion(app.obra());
             } catch (...) {}
+            break;
+        case GuiEditField::Nieve3dAltitudM:
+            app.dlg_generador_nieve_hielo_municipio_3d().config_mut().altitud_emplazamiento_m =
+                parse_pos_double(val, app.dlg_generador_nieve_hielo_municipio_3d().config().altitud_emplazamiento_m);
+            app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Nieve3dSkManual:
+            app.dlg_generador_nieve_hielo_municipio_3d().config_mut().sk_manual_kn_m2 =
+                parse_pos_double(val, app.dlg_generador_nieve_hielo_municipio_3d().config().sk_manual_kn_m2);
+            app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Nieve3dAlturaPetoM:
+            app.dlg_generador_nieve_hielo_municipio_3d().config_mut().altura_peto_cubierta_m =
+                parse_pos_double(val, app.dlg_generador_nieve_hielo_municipio_3d().config().altura_peto_cubierta_m);
+            app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Nieve3dEspesorHieloT0Mm:
+            app.dlg_generador_nieve_hielo_municipio_3d().config_mut().espesor_radial_hielo_t0_mm =
+                parse_pos_double(val, app.dlg_generador_nieve_hielo_municipio_3d().config().espesor_radial_hielo_t0_mm);
+            app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::Nieve3dIntensidadLluviaMmH:
+            app.dlg_generador_nieve_hielo_municipio_3d().config_mut().intensidad_pluviometrica_mm_h =
+                parse_pos_double(val, app.dlg_generador_nieve_hielo_municipio_3d().config().intensidad_pluviometrica_mm_h);
+            app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
             break;
         case GuiEditField::CargaLaminaValorQ:
             try { app.dlg_carga_lamina().set_valor_kn_m2_o_kn(std::stod(val)); } catch (...) {}
@@ -15648,6 +15835,57 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         return;
     }
 
+    // Fase 23 (A-066): Controles interactivos de DialogoGeneradorNieveHieloMunicipio3d
+    if (action == "SNW3D_TAB_0") { app.dlg_generador_nieve_hielo_municipio_3d().set_active_tab_index(0); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_TAB_1") { app.dlg_generador_nieve_hielo_municipio_3d().set_active_tab_index(1); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_TAB_2") { app.dlg_generador_nieve_hielo_municipio_3d().set_active_tab_index(2); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_CYC_PAIS") {
+        app.dlg_generador_nieve_hielo_municipio_3d().ciclar_pais(app.obra_mut(), &app.dlg_generador_viento_3d().config_mut());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "SNW3D_CYC_ZONA")  { app.dlg_generador_nieve_hielo_municipio_3d().ciclar_zona_climatica(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_CYC_NORMA") { app.dlg_generador_nieve_hielo_municipio_3d().ciclar_norma(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_CYC_EXP")   { app.dlg_generador_nieve_hielo_municipio_3d().ciclar_exposicion(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_CYC_CT")    { app.dlg_generador_nieve_hielo_municipio_3d().ciclar_condicion_termica(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action.rfind("SNW3D_PICK_MUN_", 0) == 0) {
+        const std::size_t idx = static_cast<std::size_t>(std::stoul(action.substr(15)));
+        app.dlg_generador_nieve_hielo_municipio_3d().seleccionar_municipio_index(
+            idx, app.obra_mut(), &app.dlg_generador_viento_3d().config_mut());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    auto toggle_snw = [&](bool& field) {
+        field = !field;
+        app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
+        RefreshAllWindows(ctx);
+    };
+    if (action == "SNW3D_TOG_SYNC")    { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().sincronizar_viento_y_sismo_obra); return; }
+    if (action == "SNW3D_TOG_SKMAN")   { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().usar_sk_usuario_manual); return; }
+    if (action == "SNW3D_TOG_UNIF")    { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_estado_uniforme); return; }
+    if (action == "SNW3D_TOG_ASIM")    { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_redistribucion_asimetrica); return; }
+    if (action == "SNW3D_TOG_LIMA")    { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_acumulacion_limahoyas); return; }
+    if (action == "SNW3D_TOG_SALTO")   { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_acumulacion_saltos_cubierta); return; }
+    if (action == "SNW3D_TOG_RET")     { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().impedimento_deslizamiento_faldones); return; }
+    if (action == "SNW3D_TOG_PETO")    { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_acumulacion_petos_obstaculos); return; }
+    if (action == "SNW3D_TOG_ALERO")   { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().incluir_nieve_colgante_aleros); return; }
+    if (action == "SNW3D_TOG_HIELO")   { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_hielo_atmosferico_barras); return; }
+    if (action == "SNW3D_TOG_LLUVIA")  { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().generar_sobrecarga_lluvia); return; }
+    if (action == "SNW3D_TOG_PANYOS")  { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().aplicar_sobre_panyos); return; }
+    if (action == "SNW3D_TOG_LAMINAS") { toggle_snw(app.dlg_generador_nieve_hielo_municipio_3d().config_mut().aplicar_sobre_laminas); return; }
+    if (action == "EDIT_SNW3D_ALT")    { BeginEditField(ctx, GuiEditField::Nieve3dAltitudM, FormatDoubleCompact(app.dlg_generador_nieve_hielo_municipio_3d().config().altitud_emplazamiento_m, 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SNW3D_SK")     { BeginEditField(ctx, GuiEditField::Nieve3dSkManual, FormatDoubleCompact(app.dlg_generador_nieve_hielo_municipio_3d().config().sk_manual_kn_m2, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SNW3D_HP")     { BeginEditField(ctx, GuiEditField::Nieve3dAlturaPetoM, FormatDoubleCompact(app.dlg_generador_nieve_hielo_municipio_3d().config().altura_peto_cubierta_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SNW3D_T0")     { BeginEditField(ctx, GuiEditField::Nieve3dEspesorHieloT0Mm, FormatDoubleCompact(app.dlg_generador_nieve_hielo_municipio_3d().config().espesor_radial_hielo_t0_mm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_SNW3D_PLUV")   { BeginEditField(ctx, GuiEditField::Nieve3dIntensidadLluviaMmH, FormatDoubleCompact(app.dlg_generador_nieve_hielo_municipio_3d().config().intensidad_pluviometrica_mm_h, 0)); RefreshAllWindows(ctx); return; }
+    if (action == "SNW3D_BTN_REPORT") {
+        ctx->show_report_modal = true;
+        ctx->report_modal_title = "Memoria Justificativa — Nieve 3D, Ventisqueros, Hielo, Lluvia y Municipio (pobesp / ec1 / asce)";
+        ctx->report_modal_body = app.dlg_generador_nieve_hielo_municipio_3d().generar_listado_justificativo(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+
     if (action == "MODAL_CANCEL") {
         ctx->show_report_modal = false;
         app.cancel_modal_dialog();
@@ -15732,6 +15970,9 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.confirm_opciones_uniones_y_encepados_pilotes_dialog();
         } else if (app.active_modal_dialog() == ActiveModalDialog::GeneradorViento3dYOrografia) {
             app.confirm_generador_viento_3d_y_orografia_dialog();
+            ctx->show_loads_3d = true;
+        } else if (app.active_modal_dialog() == ActiveModalDialog::GeneradorNieveHieloMunicipio3d) {
+            app.confirm_generador_nieve_hielo_municipio_3d_dialog();
             ctx->show_loads_3d = true;
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {

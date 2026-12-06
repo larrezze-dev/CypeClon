@@ -191,26 +191,26 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-progress">FASE 23 EN CURSO — 65 / 90 TAREAS ATÓMICAS COMPLETADAS (72.2%)</span>
-      <p style="margin-top: 4px;">Última actualización: Completadas <code>A-064</code> (Paños/Láminas CAD 3D y reparto exacto) y <code>A-065</code> (<code>P-24.2</code> / <code>T-050</code>: Motor y Asistente Global de Viento 3D Zonificado A–E / F–J y Efectos Orográficos Direccionales en 12 normativas)</p>
+      <span class="badge badge-done">FASE 23 COMPLETADA — 66 / 90 TAREAS ATÓMICAS COMPLETADAS (73.3%)</span>
+      <p style="margin-top: 4px;">Última actualización: Cierre íntegro de <strong>Fase 23</strong> (<code>A-064</code>, <code>A-065</code> y <code>A-066</code>: Paños/Láminas CAD 3D, Viento 3D Global y Orografía Direccional, y Nieve 3D Global con Ventisqueros en Limahoyas/Saltos/Petos, Manguito de Hielo, Lluvia y Base Geográfica Municipal)</p>
     </div>
   </header>
 
   <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
-      <div class="kpi-value">72.2%</div>
-      <div class="kpi-sub">65 completadas [x] · 0 en marcha [o] · 25 pendientes [ ] (total 90)</div>
+      <div class="kpi-value">73.3%</div>
+      <div class="kpi-sub">66 completadas [x] · 0 en marcha [o] · 24 pendientes [ ] (total 90)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 72.22%;"></div>
+        <div class="progress-fill" style="width: 73.33%;"></div>
       </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Avance por Fases del Plan (.PLANNING.md)</div>
-      <div class="kpi-value">23 / 32</div>
-      <div class="kpi-sub">Fases 0 a 22 finalizadas · Fases 23 a 31 especificadas con REA (90 hitos P-01.1..P-32.3)</div>
+      <div class="kpi-value">24 / 32</div>
+      <div class="kpi-sub">Fases 0 a 23 finalizadas · Fases 24 a 31 especificadas con REA (90 hitos P-01.1..P-32.3)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 71.88%;"></div>
+        <div class="progress-fill" style="width: 75.00%;"></div>
       </div>
     </div>
     <div class="kpi-card">
@@ -281,7 +281,7 @@
       <div class="phase-row"><span>Fase 22: Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes
           (T-046 a T-048)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 23: Paños y Láminas 3D Completos, Viento 3D Global, Orografía y Nieve/Hielo (T-049 a T-051)</span><span
-          class="badge badge-progress">[o] 67% En marcha (2/3)</span></div>
+          class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 24: Forjados Colaborantes, Steel Joists, Mixtos EC4/AISC, Secciones Poligonales, Malla 3D y Puente Grúa (T-052 a T-054)</span><span
           class="badge badge-pending">[ ] Pendiente</span></div>
       <div class="phase-row"><span>Fase 25: Motores Nativos Internacionales de Acero Laminado (AISC 360/341, NBR, CSA, BS, DIN, IS) y Conformado AISI S100 (T-055 a T-057)</span><span
@@ -346,9 +346,9 @@
           </tr>
           <tr>
             <td><code>cypeclon_codes</code></td>
-            <td><code>normativa_engine.cpp</code></td>
+            <td><code>normativa_engine.cpp</code>, <code>wind_orography_3d_engine.cpp</code>, <code>snow_ice_municipal_3d_engine.cpp</code></td>
             <td><code>cypenorma</code>, <code>datmater</code>, <code>sestlim</code>, <code>sismo</code>,
-              <code>veviento</code></td>
+              <code>veviento</code>, <code>vientoorog</code>, <code>ec1</code>, <code>ctesebas</code>, <code>asce</code>, <code>pobesp</code>, <code>bpzonmap</code></td>
             <td><span class="badge badge-done">Activo</span></td>
           </tr>
           <tr>
@@ -406,14 +406,14 @@
           <td><code>A-065</code>, <code>A-066</code></td>
           <td><code>A-064</code></td>
           <td>Las cargas superficiales zonificadas de viento (<code>A–E</code>, <code>F–J</code>) y ventisqueros de nieve requieren primero las bandas oblicuas/variables, la exclusión por barra y el renderizado 3D de paños de <code>A-064</code>.</td>
-          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+          <td><span class="badge badge-done">[x] Resuelto</span></td>
         </tr>
         <tr>
           <td><strong>TK-002</strong></td>
           <td><code>A-067</code></td>
           <td><code>A-064</code></td>
           <td>Los forjados de chapa colaborante (<code>forchapa.dll</code>) y <em>Steel Joists</em> (<code>viguejst.dll</code>) se apoyan en el cierre poligonal, dirección de nervios y reparto de paños de <code>A-064</code>.</td>
-          <td><span class="badge badge-pending">[ ] Abierto</span></td>
+          <td><span class="badge badge-done">[x] Resuelto</span></td>
         </tr>
         <tr>
           <td><strong>TK-003</strong></td>
@@ -889,9 +889,9 @@
         <tr>
           <td><strong>A-066</strong></td>
           <td>Fase 23 (P-24.3)</td>
-          <td>Generador Global 3D de Nieve, Ventisqueros por Acumulación/Deslizamiento/Resaltos, Manguitos de Hielo en Perfiles y Lluvia en Cubiertas + Base Geográfica Municipal (<code>pobesp.dll</code>, <code>bpzonmap.dll</code>)</td>
-          <td><code>ec1.dll</code> (<code>ev_a13eba77</code>), <code>frnv.dll</code> (<code>ev_3367072e</code>), <code>asce.dll</code> (<code>ev_cb1b68ca</code>), <code>pobesp.dll</code> (<code>ev_909a15b9</code>), <code>panyos3d.dll</code> (<code>ev_d5365136</code>)</td>
-          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+          <td>Generador Global 3D de Nieve, Ventisqueros por Acumulación/Deslizamiento/Resaltos (<code>DialogoGeneradorNieveHieloMunicipio3d</code> / <code>SnowIceMunicipal3dEngine</code>: estados uniforme, asimétrico y ventisqueros trapeciales 3D en limahoyas, saltos de cubierta <code>ls=2Δh</code> y petos), Manguitos de Hielo en Perfiles (<code>H_Hielo</code>), Lluvia/Embalsamiento (<code>Q_Lluvia</code>) y Base Geográfica Municipal de 9 países con autocompletado climático</td>
+          <td><code>ec1.dll</code> (<code>ev_a13eba77</code>), <code>ctesebas.dll</code>, <code>frnv.dll</code>, <code>asce.dll</code> (<code>ev_cb1b68ca</code>), <code>pobesp.dll</code> (<code>ev_b2d37c9c</code>), <code>bpzonmap.dll</code> (<code>ev_87579275</code>) / <code>test_panels_surface_loads_phase23.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
         <tr>
           <td><strong>A-067</strong></td>

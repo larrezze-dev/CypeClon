@@ -55,6 +55,25 @@ double polygon_area_3d(const std::vector<core::Vec3d>& pts) noexcept {
 
 core::Vec3d polygon_centroid_3d(const std::vector<core::Vec3d>& pts) noexcept {
     if (pts.empty()) return {0.0, 0.0, 0.0};
+    if (pts.size() < 3) {
+        core::Vec3d c{0.0, 0.0, 0.0};
+        for (const auto& p : pts) c = c + p;
+        return c * (1.0 / static_cast<double>(pts.size()));
+    }
+    const core::Vec3d& p0 = pts.front();
+    core::Vec3d weighted_sum{0.0, 0.0, 0.0};
+    double area_sum = 0.0;
+    for (std::size_t i = 1; i + 1 < pts.size(); ++i) {
+        const double tri_area2 = (pts[i] - p0).cross(pts[i + 1] - p0).norm();
+        if (tri_area2 > 1e-14) {
+            const core::Vec3d tri_cent = (p0 + pts[i] + pts[i + 1]) * (1.0 / 3.0);
+            weighted_sum = weighted_sum + tri_cent * tri_area2;
+            area_sum += tri_area2;
+        }
+    }
+    if (area_sum > 1e-12) {
+        return weighted_sum * (1.0 / area_sum);
+    }
     core::Vec3d c{0.0, 0.0, 0.0};
     for (const auto& p : pts) c = c + p;
     return c * (1.0 / static_cast<double>(pts.size()));
@@ -368,9 +387,8 @@ ResultadoOrografiaZ WindOrography3dEngine::calcular_factor_orografico(
     if (x <= 0.0) {
         // Barlovento (-1.5 <= x / L_u <= 0): Ec. A.4 / A.6 de EN 1991-1-4
         const double x_lu = std::clamp(x / Lu, -3.0, 0.0);
-        const double A_up = is_cliff
-                                ? (0.1552 * std::pow(z_le, 4) - 0.8575 * std::pow(z_le, 3) + 1.8133 * z_le * z_le - 1.9115 * z_le + 1.0124)
-                                : (0.1552 * std::pow(z_le, 4) - 0.8575 * std::pow(z_le, 3) + 1.8133 * z_le * z_le - 1.9115 * z_le + 1.0124);
+        const double A_up = 0.1552 * std::pow(z_le, 4) - 0.8575 * std::pow(z_le, 3) +
+                            1.8133 * z_le * z_le - 1.9115 * z_le + 1.0124;
         const double alpha_up = is_cliff ? (2.5 * (1.0 - 0.2 * z_le)) : (3.0 * (1.0 - 0.2 * z_le));
         if (z_le <= 2.0 && x_lu >= -1.5) {
             s = std::max(0.0, A_up) * std::exp(std::max(0.5, alpha_up) * x_lu);

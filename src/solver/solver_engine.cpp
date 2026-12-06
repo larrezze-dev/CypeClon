@@ -1204,9 +1204,12 @@ ShellTriangleElement3d::Vector18 ShellTriangleElement3d::calcular_vector_cargas_
         if (norm_d > 1.0e-12) {
             dir_glob = dir_glob / norm_d;
         }
+        const double proj_scale = (c.sistema_ejes == model::SistemaEjesCarga::ProyeccionPlanta)
+                                      ? std::abs(geom.axes.w.dot(dir_glob))
+                                      : 1.0;
 
         if (c.tipo == model::TipoCargaLamina::SuperficialUniforme) {
-            total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area);
+            total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area * proj_scale);
         } else if (c.tipo == model::TipoCargaLamina::SuperficialSubpoligono) {
             if (c.subpoligono.size() >= 3) {
                 const core::Vec3d orig_lam = c.subpoligono.front();
@@ -1238,10 +1241,10 @@ ShellTriangleElement3d::Vector18 ShellTriangleElement3d::calcular_vector_cargas_
                 }
                 if (hits_in > 0) {
                     const double frac = static_cast<double>(hits_in) / 3.0;
-                    total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area * frac);
+                    total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area * proj_scale * frac);
                 }
             } else {
-                total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area);
+                total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area * proj_scale);
             }
         } else if (c.tipo == model::TipoCargaLamina::LinealEnArista) {
             if (c.subpoligono.size() >= 2) {

@@ -2791,6 +2791,10 @@ bool Obra::read_binary(io::BinaryReader &reader) {
     }
   }
 
+  if (!estructura_.laminas.empty()) {
+    discretizar_todas_las_laminas();
+  }
+
   abierta_ = true;
   undo_redo_.clear();
   return true;
