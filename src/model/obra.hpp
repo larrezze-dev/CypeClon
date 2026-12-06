@@ -101,9 +101,12 @@ struct Panyo3d {
     core::Vec3d direccion_reparto{1.0, 0.0, 0.0};
     std::uint32_t capa_id{1};
 
-    // Fase 6 (P-07.2): Referencia y lista opcional de barras portantes asociadas al paño (`panyos3d.dll`)
+    // Fase 6 (P-07.2) y Fase 23 (P-24.1 / A-064): Referencia, tipo/ángulo de reparto y barras portantes activas/excluidas (`panyos3d.dll`)
     std::string referencia{"Paño 1"};
     std::vector<std::uint32_t> barras_activas_reparto;
+    std::vector<std::uint32_t> barras_excluidas_reparto; ///< `activar_desactivar_cargas_superf_barra`
+    TipoRepartoPanyo tipo_reparto{TipoRepartoPanyo::Unidireccional};
+    double angulo_reparto_rad{0.0};
 };
 
 /**
@@ -128,17 +131,42 @@ struct CargaSuperficialPanyo {
     std::uint32_t id{0};
     std::uint32_t panyo_id{0};
     std::uint32_t hipotesis_id{1};
-    double valor_kn_m2{0.0};           ///< Magnitud de la carga superficial (kN/m^2)
+    double valor_kn_m2{0.0};           ///< Magnitud base q0 / q1 de la carga superficial (kN/m^2)
     core::Vec3d direccion{0.0, 0.0, -1.0}; ///< Vector director (p.ej. {0,0,-1} gravitatoria o normal al paño para viento)
     bool en_ejes_locales_panyo{false};
     std::string descripcion_zona;      ///< p.ej. "Cubierta Zona F", "Fachada Barlovento D"
 
-    // Fase 6 / Fase 7 (P-07.2 / P-08.1): Ámbitos parciales y distribución variable (`p3dcarsup_*`)
+    // Fase 6 / Fase 7 / Fase 23 (P-07.2, P-08.1, P-24.1 / A-064): Ámbitos parciales, bandas oblicuas y leyes variables (`p3dcarsup_*`)
     AmbitoCargaSuperficial ambito{AmbitoCargaSuperficial::TodoElPanyo};
+    SistemaEjesCarga sistema_ejes{SistemaEjesCarga::Generales};
     bool es_variable{false};
+    ModoLeyVariableCargaSuperficial modo_ley_variable{ModoLeyVariableCargaSuperficial::Uniforme};
     double valor_q2_kn_m2{0.0};
     double valor_q3_kn_m2{0.0};
     std::vector<core::Vec3d> poligono_zona;
+
+    // Coeficientes para ley lineal q = q0 + a*x + b*y (+ c*z) en globales o locales (u, v) del paño
+    double coef_lineal_a{0.0};
+    double coef_lineal_b{0.0};
+    double coef_lineal_c{0.0};
+    bool ley_en_coordenadas_globales_xy{true};
+
+    // Tres puntos de referencia opcionales para ModoLeyVariableCargaSuperficial::TresPuntos
+    bool tiene_tres_puntos_referencia{false};
+    std::array<core::Vec3d, 3> puntos_referencia_q{};
+
+    // Definición geométrica de banda oblicua (`p3dcalc_crea_puntos_banda_oblicua`) y franjas locales X/Y
+    core::Vec3d punto_banda_a{0.0, 0.0, 0.0};
+    core::Vec3d punto_banda_b{1.0, 0.0, 0.0};
+    double ancho_banda_izq_m{0.50};
+    double ancho_banda_der_m{0.50};
+    bool variar_transversal_banda{false};
+
+    bool tiene_limites_zona_locales{false};
+    double u_min_zona_m{0.0};
+    double u_max_zona_m{0.0};
+    double v_min_zona_m{0.0};
+    double v_max_zona_m{0.0};
 };
 
 /**
@@ -514,12 +542,34 @@ public:
         std::size_t idx_vertice_b);
     std::size_t discretizar_todas_las_laminas(double tamano_defecto_m = 1.00);
 
-    // Fase 6 (P-07.2): Operaciones sobre Paños / Superficies de Carga y Reparto a Barras
+    // Fase 6 (P-07.2) y Fase 23 (P-24.1 / A-064): Operaciones sobre Paños / Superficies de Carga y Reparto a Barras
     const Panyo3d* find_panyo(std::uint32_t id) const noexcept;
     Panyo3d* find_panyo_mut(std::uint32_t id) noexcept;
     bool delete_panyo(std::uint32_t panyo_id);
     bool move_panyo(std::uint32_t panyo_id, const core::Vec3d& delta);
     bool set_direccion_reparto_panyo(std::uint32_t panyo_id, const core::Vec3d& direccion);
+    bool set_tipo_reparto_panyo(std::uint32_t panyo_id, TipoRepartoPanyo tipo);
+    bool set_angulo_reparto_panyo(std::uint32_t panyo_id, double angulo_rad);
+    bool set_direccion_reparto_por_arista_panyo(std::uint32_t panyo_id, std::size_t arista_index);
+    bool activar_desactivar_carga_superficial_barra(
+        std::uint32_t panyo_id,
+        std::uint32_t barra_id,
+        std::optional<bool> forzar_activa = std::nullopt);
+    bool es_barra_activa_en_reparto_panyo(std::uint32_t panyo_id, std::uint32_t barra_id) const noexcept;
+    bool es_barra_excluida_en_algun_panyo(std::uint32_t barra_id) const noexcept;
+    std::optional<std::vector<core::Vec3d>> detectar_contorno_cerrado_barras_en_punto(
+        const core::Vec3d& punto_interior_3d,
+        const core::Plane3d& plano_trabajo = {{0.0, 0.0, 1.0}, 0.0},
+        double tolerancia_plano_m = 0.25) const;
+    std::optional<std::vector<core::Vec3d>> detectar_contorno_cerrado_desde_barras(
+        const std::vector<std::uint32_t>& barra_ids,
+        double tolerancia_coplanar_m = 0.05) const;
+    std::uint32_t add_carga_superficial_panyo_completa(const CargaSuperficialPanyo& carga);
+    std::uint32_t copiar_carga_superficial_panyo(
+        std::uint32_t carga_id,
+        std::uint32_t panyo_destino_id = 0,
+        const core::Vec3d& delta = {0.0, 0.0, 0.0});
+    bool mover_carga_superficial_panyo(std::uint32_t carga_id, const core::Vec3d& delta);
     std::pair<std::uint32_t, std::uint32_t> dividir_panyo(
         std::uint32_t panyo_id,
         std::size_t idx_vertice_a,

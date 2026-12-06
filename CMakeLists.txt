@@ -167,6 +167,7 @@ add_executable(cypeclon_core_tests
     tests/test_diaphragms_checks_bim_phase20.cpp
     tests/test_loadcases_dxf_modal_buckling_phase21.cpp
     tests/test_nonlinear_incidents_pilecaps_phase22.cpp
+    tests/test_panels_surface_loads_phase23.cpp
 )
 target_link_libraries(cypeclon_core_tests PRIVATE
     cypeclon_gui

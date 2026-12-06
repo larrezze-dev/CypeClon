@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <numbers>
+#include <sstream>
 
 namespace cypeclon::cad {
 
@@ -1988,6 +1990,20 @@ TessellatedScene SceneTessellator::build_scene(
 
         scene.wireframe_segments.push_back(Segment3d{ni->pos, nf->pos, color, false, b.id});
 
+        // Fase 23 (A-064): Si la barra ha sido excluida explícitamente del reparto tributario de algún paño
+        // (`activar_desactivar_cargas_superf_barra`), añadir marcas cruzadas en su tercio central
+        if (obra.es_barra_excluida_en_algun_panyo(b.id)) {
+            const core::LocalAxes3d ax = core::LocalAxes3d::from_bar_endpoints(ni->pos, nf->pos, b.angulo_giro_rad).value_or(core::LocalAxes3d{});
+            const double tick_r = 0.14;
+            for (double t_pos : {0.35, 0.50, 0.65}) {
+                const core::Vec3d c = ni->pos + (nf->pos - ni->pos) * t_pos;
+                const core::Vec3d d1 = (ax.v + ax.w).normalized() * tick_r;
+                const core::Vec3d d2 = (ax.v - ax.w).normalized() * tick_r;
+                scene.excluded_tributary_bar_segments.push_back(Segment3d{c - d1, c + d1, 0xEA580C, false, b.id});
+                scene.excluded_tributary_bar_segments.push_back(Segment3d{c - d2, c + d2, 0xEA580C, false, b.id});
+            }
+        }
+
         if (draw_local_axes) {
             const core::Vec3d mid = 0.5 * (ni->pos + nf->pos);
             const core::LocalAxes3d ax = core::LocalAxes3d::from_bar_endpoints(ni->pos, nf->pos, b.angulo_giro_rad).value_or(core::LocalAxes3d{});
@@ -2016,25 +2032,99 @@ TessellatedScene SceneTessellator::build_scene(
             const auto& p1 = lam.vertices[(i + 1) % lam.vertices.size()];
             scene.wireframe_segments.push_back({p0, p1, col_lam_edge, false, lam.id});
         }
-        const core::Vec3d nrm = (lam.vertices[1] - lam.vertices[0]).cross(lam.vertices[2] - lam.vertices[0]).normalized();
-        for (std::size_t i = 1; i + 1 < lam.vertices.size(); ++i) {
-            scene.surface_triangles.push_back(Triangle3d{
-                lam.vertices[0], lam.vertices[i], lam.vertices[i + 1], nrm, col_lam_surf, lam.id
-            });
+        const auto axes_lam = model::ShellElementEngine::calcular_ejes_locales_lamina(
+            lam.vertices, lam.arista_eje_x_index, lam.angulo_giro_ejes_rad, lam.invertir_eje_z);
+        const auto lam_tris = model::ShellElementEngine::triangular_poligono_3d(lam.vertices);
+        if (!lam_tris.empty()) {
+            for (const auto& tri : lam_tris) {
+                scene.surface_triangles.push_back(Triangle3d{
+                    tri[0], tri[1], tri[2], axes_lam.w, col_lam_surf, lam.id
+                });
+            }
+        } else {
+            const core::Vec3d nrm = (lam.vertices[1] - lam.vertices[0]).cross(lam.vertices[2] - lam.vertices[0]).normalized();
+            for (std::size_t i = 1; i + 1 < lam.vertices.size(); ++i) {
+                scene.surface_triangles.push_back(Triangle3d{
+                    lam.vertices[0], lam.vertices[i], lam.vertices[i + 1], nrm, col_lam_surf, lam.id
+                });
+            }
         }
     }
 
-    // 4. Paños de reparto de cargas (`Panyo3d`)
+    // 4. Paños de reparto de cargas (`Panyo3d` — Fase 23 / A-064: sombreado translúcido diferenciable + flechas de reparto)
     for (const auto& pan : obra.estructura().panyos) {
         if (!CadPicker::is_panyo_visible(obra, pan, cat_filter)) continue;
         if (pan.vertices.size() < 3) continue;
         ++scene.visible_panyo_count;
         const auto* capa_pan = obra.find_capa(pan.capa_id);
         const std::uint32_t col_pan = (use_layer_colors && capa_pan) ? capa_pan->color_rgb : 0x80A040;
+        const std::uint32_t col_pan_surf = (use_layer_colors && capa_pan) ? capa_pan->color_rgb : 0x9AB846;
         for (std::size_t i = 0; i < pan.vertices.size(); ++i) {
             const auto& p0 = pan.vertices[i];
             const auto& p1 = pan.vertices[(i + 1) % pan.vertices.size()];
             scene.wireframe_segments.push_back({p0, p1, col_pan, true, pan.id});
+        }
+
+        const auto axes_pan = model::ShellElementEngine::calcular_ejes_locales_lamina(pan.vertices);
+        const core::Vec3d z_lift = axes_pan.w * 0.003;
+        const auto pan_tris = model::ShellElementEngine::triangular_poligono_3d(pan.vertices);
+        for (const auto& tri : pan_tris) {
+            scene.panyo_surface_triangles.push_back(Triangle3d{
+                tri[0] + z_lift, tri[1] + z_lift, tri[2] + z_lift, axes_pan.w, col_pan_surf, pan.id
+            });
+        }
+
+        // Calcular baricentro y dimensión característica del paño para el símbolo interior de dirección de reparto
+        core::Vec3d centroid{0.0, 0.0, 0.0};
+        core::BBox3d pbox{};
+        for (const auto& v : pan.vertices) {
+            centroid = centroid + v;
+            pbox.expand(v);
+        }
+        centroid = centroid * (1.0 / static_cast<double>(pan.vertices.size())) + axes_pan.w * 0.012;
+        const double diag = (pbox.max_pt - pbox.min_pt).norm();
+        const double sym_half = std::clamp(diag * 0.14, 0.28, 1.35);
+        const double head_len = sym_half * 0.28;
+        const double head_wid = sym_half * 0.16;
+
+        core::Vec3d dir_rep = pan.direccion_reparto - axes_pan.w * pan.direccion_reparto.dot(axes_pan.w);
+        if (dir_rep.norm_sq() < 1e-12) {
+            dir_rep = axes_pan.u;
+        } else {
+            dir_rep = dir_rep.normalized();
+        }
+        core::Vec3d dir_perp = axes_pan.w.cross(dir_rep).normalized();
+        if (dir_perp.norm_sq() < 1e-12) {
+            dir_perp = axes_pan.v;
+        }
+
+        const std::uint32_t col_sym = 0x5B7A18;
+        auto push_double_headed_axis = [&](const core::Vec3d& ctr, const core::Vec3d& d_ax, const core::Vec3d& d_lat) {
+            const core::Vec3d a0 = ctr - d_ax * sym_half;
+            const core::Vec3d a1 = ctr + d_ax * sym_half;
+            scene.panyo_direction_segments.push_back({a0, a1, col_sym, false, pan.id});
+            // Punta en extremo +d_ax
+            scene.panyo_direction_segments.push_back({a1, a1 - d_ax * head_len + d_lat * head_wid, col_sym, false, pan.id});
+            scene.panyo_direction_segments.push_back({a1, a1 - d_ax * head_len - d_lat * head_wid, col_sym, false, pan.id});
+            // Punta en extremo -d_ax
+            scene.panyo_direction_segments.push_back({a0, a0 + d_ax * head_len + d_lat * head_wid, col_sym, false, pan.id});
+            scene.panyo_direction_segments.push_back({a0, a0 + d_ax * head_len - d_lat * head_wid, col_sym, false, pan.id});
+        };
+
+        if (pan.tipo_reparto == model::TipoRepartoPanyo::Unidireccional) {
+            // Símbolo clásico CYPE 3D de reparto unidireccional: dos flechas dobles paralelas + travesaño central
+            const double sep = sym_half * 0.24;
+            push_double_headed_axis(centroid + dir_perp * sep, dir_rep, dir_perp);
+            push_double_headed_axis(centroid - dir_perp * sep, dir_rep, dir_perp);
+            scene.panyo_direction_segments.push_back({
+                centroid - dir_perp * (sep * 1.45),
+                centroid + dir_perp * (sep * 1.45),
+                col_sym, false, pan.id
+            });
+        } else {
+            // Símbolo de reparto bidireccional / isótropo: cruz ortogonal con flechas en ambas direcciones
+            push_double_headed_axis(centroid, dir_rep, dir_perp);
+            push_double_headed_axis(centroid, dir_perp, dir_rep);
         }
     }
 
@@ -2054,6 +2144,495 @@ TessellatedScene SceneTessellator::build_scene(
     }
 
     return scene;
+}
+
+namespace {
+std::string format_load_val(double v, int decimals = 2) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(decimals) << v;
+    return oss.str();
+}
+
+core::Vec3d make_ortho_perp(const core::Vec3d& unit_dir) noexcept {
+    const core::Vec3d ref = (std::abs(unit_dir.z) < 0.85) ? core::Vec3d{0.0, 0.0, 1.0} : core::Vec3d{1.0, 0.0, 0.0};
+    core::Vec3d p = ref - unit_dir * ref.dot(unit_dir);
+    if (p.norm_sq() < 1e-12) {
+        return {0.0, 1.0, 0.0};
+    }
+    return p.normalized();
+}
+
+void append_arrow_3d(
+    std::vector<Segment3d>& out,
+    const core::Vec3d& tail,
+    const core::Vec3d& tip,
+    std::uint32_t color_rgb,
+    std::uint32_t entity_id,
+    bool double_head = false
+) {
+    const core::Vec3d vec = tip - tail;
+    const double len = vec.norm();
+    if (len < 1e-5) return;
+    const core::Vec3d dir = vec * (1.0 / len);
+    const core::Vec3d perp1 = make_ortho_perp(dir);
+    const core::Vec3d perp2 = dir.cross(perp1).normalized();
+    const double h_len = std::clamp(len * 0.22, 0.06, 0.26);
+    const double h_wid = h_len * 0.48;
+
+    out.push_back({tail, tip, color_rgb, false, entity_id});
+    out.push_back({tip, tip - dir * h_len + perp1 * h_wid, color_rgb, false, entity_id});
+    out.push_back({tip, tip - dir * h_len - perp1 * h_wid, color_rgb, false, entity_id});
+    out.push_back({tip, tip - dir * h_len + perp2 * h_wid, color_rgb, false, entity_id});
+    out.push_back({tip, tip - dir * h_len - perp2 * h_wid, color_rgb, false, entity_id});
+
+    if (double_head && len > 2.2 * h_len) {
+        const core::Vec3d tip2 = tip - dir * (h_len * 0.72);
+        out.push_back({tip2, tip2 - dir * h_len + perp1 * h_wid, color_rgb, false, entity_id});
+        out.push_back({tip2, tip2 - dir * h_len - perp1 * h_wid, color_rgb, false, entity_id});
+    }
+}
+
+void append_quad_triangles(
+    std::vector<Triangle3d>& tris,
+    const core::Vec3d& a,
+    const core::Vec3d& b,
+    const core::Vec3d& c,
+    const core::Vec3d& d,
+    std::uint32_t color_rgb,
+    std::uint32_t entity_id
+) {
+    core::Vec3d n1 = (b - a).cross(c - a);
+    if (n1.norm_sq() > 1e-14) {
+        tris.push_back({a, b, c, n1.normalized(), color_rgb, entity_id});
+    }
+    core::Vec3d n2 = (c - a).cross(d - a);
+    if (n2.norm_sq() > 1e-14) {
+        tris.push_back({a, c, d, n2.normalized(), color_rgb, entity_id});
+    }
+}
+} // namespace
+
+LoadVisualScene3d SceneTessellator::build_loads_3d(
+    const model::Obra& obra,
+    std::uint32_t override_hipotesis_id,
+    bool filter_by_active_hipotesis,
+    bool show_nodal_loads,
+    bool show_bar_loads,
+    bool show_panel_surface_loads,
+    bool show_shell_loads,
+    bool show_thermal_loads
+) {
+    LoadVisualScene3d out{};
+    const auto& est = obra.estructura();
+    const auto& vis = est.config_vis_cargas;
+    const std::uint32_t active_hip = (override_hipotesis_id != 0) ? override_hipotesis_id : vis.hipotesis_activa_vista_id;
+    out.hipotesis_id = active_hip;
+
+    if (!vis.mostrar_cargas_visibles) {
+        return out;
+    }
+
+    auto matches_hip = [&](std::uint32_t hid) noexcept -> bool {
+        if (!filter_by_active_hipotesis || active_hip == 0) return true;
+        return hid == active_hip;
+    };
+
+    const double esc_punt = std::clamp(vis.escala_cargas_puntuales, 0.1, 10.0);
+    const double esc_lin  = std::clamp(vis.escala_cargas_lineales, 0.1, 10.0);
+    const double esc_sup  = std::clamp(vis.escala_cargas_superficiales, 0.1, 10.0);
+    const double esc_term = std::clamp(vis.escala_cargas_termicas, 0.1, 10.0);
+
+    // 1. Cargas puntuales y momentos en Nudos (`CargaPuntualNudo`)
+    if (show_nodal_loads) {
+        constexpr std::uint32_t kColNodalF = 0xD91B60;
+        constexpr std::uint32_t kColNodalM = 0x9333EA;
+        for (const auto& cn : est.cargas_nudos) {
+            if (!matches_hip(cn.hipotesis_id)) continue;
+            const auto* n = obra.find_nudo(cn.nudo_id);
+            if (!n) continue;
+
+            const double f_mag = cn.fuerzas_kn.norm();
+            const double m_mag = cn.momentos_knm.norm();
+            if (f_mag <= 1e-4 && m_mag <= 1e-4) continue;
+            ++out.nodal_load_count;
+
+            if (f_mag > 1e-4) {
+                const core::Vec3d dir = cn.fuerzas_kn * (1.0 / f_mag);
+                const double len = std::clamp((0.45 + 0.03 * f_mag) * esc_punt, 0.35, 3.20);
+                const core::Vec3d tail = n->pos - dir * len;
+                append_arrow_3d(out.arrow_segments, tail, n->pos, kColNodalF, cn.id, false);
+                if (vis.mostrar_valores_numericos) {
+                    out.labels_3d.push_back({tail, format_load_val(f_mag) + " kN", kColNodalF, EntityKind::Nudo, cn.nudo_id});
+                }
+            }
+            if (m_mag > 1e-4) {
+                const core::Vec3d dir_m = cn.momentos_knm * (1.0 / m_mag);
+                const double len_m = std::clamp((0.45 + 0.03 * m_mag) * esc_punt, 0.35, 2.80);
+                const core::Vec3d tip_m = n->pos + dir_m * len_m;
+                append_arrow_3d(out.arrow_segments, n->pos, tip_m, kColNodalM, cn.id, true);
+                if (vis.mostrar_valores_numericos) {
+                    out.labels_3d.push_back({tip_m, "M=" + format_load_val(m_mag) + " kN·m", kColNodalM, EntityKind::Nudo, cn.nudo_id});
+                }
+            }
+        }
+    }
+
+    // 2. Cargas sobre Barras (`CargaLinealBarra`: uniforme, trapezoidal, puntual, momento, térmica, pretensado)
+    if (show_bar_loads) {
+        for (const auto& cb : est.cargas_lineales) {
+            if (!matches_hip(cb.hipotesis_id)) continue;
+            const auto* b = obra.find_barra(cb.barra_id);
+            if (!b) continue;
+            const auto* ni = obra.find_nudo(b->nudo_inicial_id);
+            const auto* nf = obra.find_nudo(b->nudo_final_id);
+            if (!ni || !nf) continue;
+
+            const bool is_thermal = (cb.tipo == model::TipoCargaBarra::IncrementoTemperatura ||
+                                     cb.tipo == model::TipoCargaBarra::Pretensado);
+            if (is_thermal && !show_thermal_loads) continue;
+
+            const core::LocalAxes3d ax = core::LocalAxes3d::from_bar_endpoints(ni->pos, nf->pos, b->angulo_giro_rad).value_or(core::LocalAxes3d{});
+            core::Vec3d u_dir = cb.direccion;
+            if (cb.en_ejes_locales || cb.sistema_ejes == model::SistemaEjesCarga::LocalesElemento) {
+                u_dir = ax.u * cb.direccion.x + ax.v * cb.direccion.y + ax.w * cb.direccion.z;
+            }
+            if (u_dir.norm_sq() < 1e-12) {
+                u_dir = {0.0, 0.0, -1.0};
+            } else {
+                u_dir = u_dir.normalized();
+            }
+
+            const std::uint32_t col_bar = cb.generada_por_panyo ? 0x0EA5E9 : 0xDB2777;
+            ++out.bar_load_count;
+
+            if (cb.tipo == model::TipoCargaBarra::IncrementoTemperatura ||
+                cb.tipo == model::TipoCargaBarra::Pretensado) {
+                const std::uint32_t col_t = 0xF97316;
+                const core::Vec3d mid = 0.5 * (ni->pos + nf->pos) + ax.w * (0.28 * esc_term);
+                out.prism_wire_segments.push_back({ni->pos + ax.w * (0.22 * esc_term), nf->pos + ax.w * (0.22 * esc_term), col_t, true, cb.id});
+                if (vis.mostrar_valores_numericos) {
+                    const std::string lbl = (cb.tipo == model::TipoCargaBarra::IncrementoTemperatura)
+                        ? ("ΔT=" + format_load_val(cb.delta_temp_uniforme_c, 1) + "°C")
+                        : ("Np=" + format_load_val(cb.axil_pretensado_kn, 1) + " kN");
+                    out.labels_3d.push_back({mid, lbl, col_t, EntityKind::Barra, cb.barra_id});
+                }
+                continue;
+            }
+
+            if (cb.tipo == model::TipoCargaBarra::Puntual || cb.tipo == model::TipoCargaBarra::MomentoPuntual) {
+                const double xr = std::clamp(cb.x_ini_rel, 0.0, 1.0);
+                const core::Vec3d p_app = ni->pos + (nf->pos - ni->pos) * xr;
+                const double mag = std::abs(cb.q_ini_kn_m);
+                if (mag <= 1e-5) continue;
+                const core::Vec3d eff_dir = (cb.q_ini_kn_m >= 0.0) ? u_dir : (u_dir * -1.0);
+                const double len = std::clamp((0.40 + 0.03 * mag) * esc_lin, 0.30, 2.80);
+                if (cb.tipo == model::TipoCargaBarra::Puntual) {
+                    const core::Vec3d tail = p_app - eff_dir * len;
+                    append_arrow_3d(out.arrow_segments, tail, p_app, col_bar, cb.id, false);
+                    if (vis.mostrar_valores_numericos) {
+                        out.labels_3d.push_back({tail, format_load_val(mag) + " kN", col_bar, EntityKind::Barra, cb.barra_id});
+                    }
+                } else {
+                    const core::Vec3d tip = p_app + eff_dir * len;
+                    append_arrow_3d(out.arrow_segments, p_app, tip, 0x9333EA, cb.id, true);
+                    if (vis.mostrar_valores_numericos) {
+                        out.labels_3d.push_back({tip, format_load_val(mag) + " kN·m", 0x9333EA, EntityKind::Barra, cb.barra_id});
+                    }
+                }
+                continue;
+            }
+
+            // Carga lineal uniforme / trapezoidal / triangular en tramo [x_ini_rel, x_fin_rel]
+            const double x0 = std::clamp(cb.x_ini_rel, 0.0, 1.0);
+            const double x1 = std::clamp(std::max(cb.x_ini_rel, cb.x_fin_rel), 0.0, 1.0);
+            if (x1 <= x0 + 1e-6) continue;
+
+            const double q0 = (cb.tipo == model::TipoCargaBarra::Triangular) ? 0.0 : cb.q_ini_kn_m;
+            const double q1 = (cb.tipo == model::TipoCargaBarra::Uniforme) ? cb.q_ini_kn_m : cb.q_fin_kn_m;
+            if (std::abs(q0) <= 1e-6 && std::abs(q1) <= 1e-6) continue;
+
+            auto height_for_q = [&](double q_val) noexcept -> double {
+                if (std::abs(q_val) <= 1e-6) return 0.0;
+                const double sgn = (q_val >= 0.0) ? 1.0 : -1.0;
+                return sgn * std::clamp((0.26 + 0.045 * std::abs(q_val)) * esc_lin, 0.18, 2.40);
+            };
+
+            const core::Vec3d b0 = ni->pos + (nf->pos - ni->pos) * x0;
+            const core::Vec3d b1 = ni->pos + (nf->pos - ni->pos) * x1;
+            const core::Vec3d t0 = b0 - u_dir * height_for_q(q0);
+            const core::Vec3d t1 = b1 - u_dir * height_for_q(q1);
+
+            out.prism_wire_segments.push_back({t0, t1, col_bar, false, cb.id});
+            out.prism_wire_segments.push_back({t0, b0, col_bar, false, cb.id});
+            out.prism_wire_segments.push_back({t1, b1, col_bar, false, cb.id});
+            append_quad_triangles(out.prism_triangles, b0, b1, t1, t0, col_bar, cb.id);
+
+            const double seg_len = (b1 - b0).norm();
+            const int n_arr = std::clamp(static_cast<int>(std::ceil(seg_len / 1.10)), 2, 7);
+            for (int k = 0; k <= n_arr; ++k) {
+                const double tau = static_cast<double>(k) / static_cast<double>(n_arr);
+                const double qk = q0 + (q1 - q0) * tau;
+                const double hk = height_for_q(qk);
+                if (std::abs(hk) <= 1e-4) continue;
+                const core::Vec3d pk = b0 + (b1 - b0) * tau;
+                const core::Vec3d tk = pk - u_dir * hk;
+                append_arrow_3d(out.arrow_segments, tk, pk, col_bar, cb.id, false);
+            }
+
+            if (vis.mostrar_valores_numericos && !cb.generada_por_panyo) {
+                const core::Vec3d mid_top = 0.5 * (t0 + t1);
+                const std::string txt = (std::abs(q0 - q1) <= 1e-3)
+                    ? (format_load_val(q0) + " kN/m")
+                    : (format_load_val(q0) + ".." + format_load_val(q1) + " kN/m");
+                out.labels_3d.push_back({mid_top, txt, col_bar, EntityKind::Barra, cb.barra_id});
+            }
+        }
+    }
+
+    // 3. Cargas Superficiales sobre Paños (`CargaSuperficialPanyo` — Fase 23 / A-064: prismas 3D + malla de flechas)
+    if (show_panel_surface_loads) {
+        for (const auto& cs : est.cargas_superficiales) {
+            if (!matches_hip(cs.hipotesis_id)) continue;
+            const auto* pan = obra.find_panyo(cs.panyo_id);
+            if (!pan || pan->vertices.size() < 3) continue;
+
+            const auto eff_poly = model::PanelLoadDistributionEngine::obtener_poligono_efectivo_carga_en_panyo(*pan, cs);
+            const auto eff_tris = model::PanelLoadDistributionEngine::obtener_triangulos_efectivos_carga_en_panyo(*pan, cs);
+            if (eff_tris.empty()) continue;
+
+            const core::Vec3d u_dir = model::PanelLoadDistributionEngine::resolver_vector_unitario_global_carga(*pan, cs);
+            auto height_at_pt = [&](const core::Vec3d& pt, double& out_q) noexcept -> double {
+                out_q = model::PanelLoadDistributionEngine::evaluar_intensidad_carga_en_punto(*pan, cs, pt);
+                if (std::abs(out_q) <= 1e-6) return 0.0;
+                const double sgn = (out_q >= 0.0) ? 1.0 : -1.0;
+                return sgn * std::clamp((0.32 + 0.16 * std::abs(out_q)) * esc_sup, 0.22, 2.80);
+            };
+
+            double q_min = 1e18;
+            double q_max = -1e18;
+            core::Vec3d sum_top{0.0, 0.0, 0.0};
+            std::size_t cnt_top = 0;
+
+            // Determinar color según presión/gravedad vs succión (p.ej. viento negativo)
+            double q_probe = 0.0;
+            height_at_pt(eff_tris.front()[0], q_probe);
+            const std::uint32_t col_prism = (q_probe >= 0.0) ? 0xD946EF : 0x0284C7;
+            const std::uint32_t col_arrow = (q_probe >= 0.0) ? 0xA21CAF : 0x0369A1;
+
+            // Tapa superior del prisma 3D sobre cada triángulo efectivo recortado + flechas interiores
+            for (const auto& tri : eff_tris) {
+                double q0 = 0.0, q1 = 0.0, q2 = 0.0;
+                const double h0 = height_at_pt(tri[0], q0);
+                const double h1 = height_at_pt(tri[1], q1);
+                const double h2 = height_at_pt(tri[2], q2);
+                q_min = std::min({q_min, q0, q1, q2});
+                q_max = std::max({q_max, q0, q1, q2});
+
+                const core::Vec3d top0 = tri[0] - u_dir * h0;
+                const core::Vec3d top1 = tri[1] - u_dir * h1;
+                const core::Vec3d top2 = tri[2] - u_dir * h2;
+                sum_top = sum_top + top0 + top1 + top2;
+                cnt_top += 3;
+
+                const core::Vec3d n_top = (top1 - top0).cross(top2 - top0);
+                if (n_top.norm_sq() > 1e-14) {
+                    out.prism_triangles.push_back({top0, top1, top2, n_top.normalized(), col_prism, cs.id});
+                }
+
+                // Flecha en el baricentro del triángulo (y puntos intermedios si el triángulo es grande)
+                const core::Vec3d g_base = (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0);
+                double q_g = 0.0;
+                const double h_g = height_at_pt(g_base, q_g);
+                if (std::abs(h_g) > 1e-4) {
+                    const core::Vec3d g_tail = g_base - u_dir * h_g;
+                    append_arrow_3d(out.arrow_segments, g_tail, g_base, col_arrow, cs.id, false);
+                }
+
+                const double max_e = std::max({
+                    tri[0].distance_to(tri[1]),
+                    tri[1].distance_to(tri[2]),
+                    tri[2].distance_to(tri[0])
+                });
+                if (max_e > 3.2) {
+                    for (int sub = 0; sub < 3; ++sub) {
+                        const core::Vec3d p_sub = (tri[sub] * 2.0 + g_base) * (1.0 / 3.0);
+                        double q_s = 0.0;
+                        const double h_s = height_at_pt(p_sub, q_s);
+                        if (std::abs(h_s) > 1e-4) {
+                            append_arrow_3d(out.arrow_segments, p_sub - u_dir * h_s, p_sub, col_arrow, cs.id, false);
+                        }
+                    }
+                }
+            }
+
+            // Paredes laterales y contorno superior/inferior del prisma a partir de eff_poly
+            if (eff_poly.size() >= 3) {
+                for (std::size_t i = 0; i < eff_poly.size(); ++i) {
+                    const core::Vec3d& b_a = eff_poly[i];
+                    const core::Vec3d& b_b = eff_poly[(i + 1) % eff_poly.size()];
+                    double qa = 0.0, qb = 0.0;
+                    const double ha = height_at_pt(b_a, qa);
+                    const double hb = height_at_pt(b_b, qb);
+                    const core::Vec3d t_a = b_a - u_dir * ha;
+                    const core::Vec3d t_b = b_b - u_dir * hb;
+
+                    out.prism_wire_segments.push_back({t_a, t_b, col_arrow, false, cs.id});
+                    out.prism_wire_segments.push_back({b_a, b_b, col_arrow, true, cs.id});
+                    out.prism_wire_segments.push_back({t_a, b_a, col_arrow, false, cs.id});
+                    append_quad_triangles(out.prism_triangles, b_a, b_b, t_b, t_a, col_prism, cs.id);
+
+                    if (std::abs(ha) > 1e-4) {
+                        append_arrow_3d(out.arrow_segments, t_a, b_a, col_arrow, cs.id, false);
+                    }
+                }
+            }
+
+            ++out.panel_surface_load_count;
+            if (vis.mostrar_valores_numericos && cnt_top > 0) {
+                const core::Vec3d lbl_pos = sum_top * (1.0 / static_cast<double>(cnt_top));
+                std::string txt = (std::abs(q_max - q_min) <= 1e-3)
+                    ? (format_load_val(q_max) + " kN/m²")
+                    : (format_load_val(q_min) + ".." + format_load_val(q_max) + " kN/m²");
+                if (!cs.descripcion_zona.empty()) {
+                    txt = cs.descripcion_zona + ": " + txt;
+                }
+                out.labels_3d.push_back({lbl_pos, txt, col_arrow, EntityKind::Panyo, cs.panyo_id});
+            }
+        }
+    }
+
+    // 4. Cargas sobre Láminas MEF (`CargaLamina3d` — Fase 23 / A-064: prismas superficiales, puntuales, arista y térmicas)
+    if (show_shell_loads) {
+        constexpr std::uint32_t kColShellPrism = 0x2563EB;
+        constexpr std::uint32_t kColShellArrow = 0x1D4ED8;
+        for (const auto& cl : est.cargas_laminas) {
+            if (!matches_hip(cl.hipotesis_id)) continue;
+            const auto* lam = obra.find_lamina(cl.lamina_id);
+            if (!lam || lam->vertices.size() < 3) continue;
+
+            if (cl.tipo == model::TipoCargaLamina::TermicaLamina && !show_thermal_loads) {
+                continue;
+            }
+
+            const auto axes_lam = model::ShellElementEngine::calcular_ejes_locales_lamina(
+                lam->vertices, lam->arista_eje_x_index, lam->angulo_giro_ejes_rad, lam->invertir_eje_z);
+            core::Vec3d u_dir = cl.direccion;
+            if (cl.sistema_ejes == model::SistemaEjesCarga::LocalesElemento) {
+                u_dir = axes_lam.u * cl.direccion.x + axes_lam.v * cl.direccion.y + axes_lam.w * cl.direccion.z;
+            }
+            if (u_dir.norm_sq() < 1e-12) {
+                u_dir = {0.0, 0.0, -1.0};
+            } else {
+                u_dir = u_dir.normalized();
+            }
+
+            ++out.shell_load_count;
+
+            if (cl.tipo == model::TipoCargaLamina::TermicaLamina) {
+                core::Vec3d ctr{0.0, 0.0, 0.0};
+                for (const auto& v : lam->vertices) ctr = ctr + v;
+                ctr = ctr * (1.0 / static_cast<double>(lam->vertices.size())) + axes_lam.w * (0.28 * esc_term);
+                for (std::size_t i = 0; i < lam->vertices.size(); ++i) {
+                    out.prism_wire_segments.push_back({
+                        lam->vertices[i] + axes_lam.w * (0.18 * esc_term),
+                        lam->vertices[(i + 1) % lam->vertices.size()] + axes_lam.w * (0.18 * esc_term),
+                        0xF97316, true, cl.id
+                    });
+                }
+                if (vis.mostrar_valores_numericos) {
+                    out.labels_3d.push_back({
+                        ctr,
+                        "ΔT=" + format_load_val(cl.delta_temp_uniforme_c, 1) + "°C",
+                        0xF97316, EntityKind::Lamina, cl.lamina_id
+                    });
+                }
+                continue;
+            }
+
+            if (cl.tipo == model::TipoCargaLamina::PuntualEnLamina) {
+                const double mag = std::abs(cl.valor_kn_m2_o_kn);
+                if (mag <= 1e-5) continue;
+                core::Vec3d p_app = cl.punto_aplicacion;
+                if (p_app.norm_sq() < 1e-12) {
+                    for (const auto& v : lam->vertices) p_app = p_app + v;
+                    p_app = p_app * (1.0 / static_cast<double>(lam->vertices.size()));
+                }
+                const core::Vec3d eff_d = (cl.valor_kn_m2_o_kn >= 0.0) ? u_dir : (u_dir * -1.0);
+                const double len = std::clamp((0.45 + 0.03 * mag) * esc_punt, 0.35, 2.80);
+                const core::Vec3d tail = p_app - eff_d * len;
+                append_arrow_3d(out.arrow_segments, tail, p_app, kColShellArrow, cl.id, false);
+                if (vis.mostrar_valores_numericos) {
+                    out.labels_3d.push_back({tail, format_load_val(mag) + " kN", kColShellArrow, EntityKind::Lamina, cl.lamina_id});
+                }
+                continue;
+            }
+
+            if (cl.tipo == model::TipoCargaLamina::LinealEnArista) {
+                const double q = cl.valor_kn_m2_o_kn;
+                if (std::abs(q) <= 1e-5) continue;
+                const core::Vec3d b0 = (cl.subpoligono.size() >= 2) ? cl.subpoligono[0] : lam->vertices[0];
+                const core::Vec3d b1 = (cl.subpoligono.size() >= 2) ? cl.subpoligono[1] : lam->vertices[1];
+                const double sgn = (q >= 0.0) ? 1.0 : -1.0;
+                const double h = sgn * std::clamp((0.30 + 0.05 * std::abs(q)) * esc_lin, 0.20, 2.40);
+                const core::Vec3d t0 = b0 - u_dir * h;
+                const core::Vec3d t1 = b1 - u_dir * h;
+                out.prism_wire_segments.push_back({t0, t1, kColShellArrow, false, cl.id});
+                append_quad_triangles(out.prism_triangles, b0, b1, t1, t0, kColShellPrism, cl.id);
+                for (int k = 0; k <= 4; ++k) {
+                    const double tau = static_cast<double>(k) / 4.0;
+                    const core::Vec3d pk = b0 + (b1 - b0) * tau;
+                    append_arrow_3d(out.arrow_segments, pk - u_dir * h, pk, kColShellArrow, cl.id, false);
+                }
+                if (vis.mostrar_valores_numericos) {
+                    out.labels_3d.push_back({0.5 * (t0 + t1), format_load_val(q) + " kN/m", kColShellArrow, EntityKind::Lamina, cl.lamina_id});
+                }
+                continue;
+            }
+
+            // SuperficialUniforme o SuperficialSubpoligono en Lámina MEF
+            const double q = cl.valor_kn_m2_o_kn;
+            if (std::abs(q) <= 1e-6) continue;
+            const std::vector<core::Vec3d>& poly =
+                (cl.tipo == model::TipoCargaLamina::SuperficialSubpoligono && cl.subpoligono.size() >= 3)
+                    ? cl.subpoligono
+                    : lam->vertices;
+            const auto tris = model::ShellElementEngine::triangular_poligono_3d(poly);
+            const double sgn = (q >= 0.0) ? 1.0 : -1.0;
+            const double h = sgn * std::clamp((0.32 + 0.16 * std::abs(q)) * esc_sup, 0.22, 2.80);
+
+            core::Vec3d sum_top{0.0, 0.0, 0.0};
+            for (const auto& v : poly) {
+                sum_top = sum_top + (v - u_dir * h);
+            }
+            for (const auto& tri : tris) {
+                const core::Vec3d t0 = tri[0] - u_dir * h;
+                const core::Vec3d t1 = tri[1] - u_dir * h;
+                const core::Vec3d t2 = tri[2] - u_dir * h;
+                const core::Vec3d n_top = (t1 - t0).cross(t2 - t0);
+                if (n_top.norm_sq() > 1e-14) {
+                    out.prism_triangles.push_back({t0, t1, t2, n_top.normalized(), kColShellPrism, cl.id});
+                }
+                const core::Vec3d g = (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0);
+                append_arrow_3d(out.arrow_segments, g - u_dir * h, g, kColShellArrow, cl.id, false);
+            }
+            for (std::size_t i = 0; i < poly.size(); ++i) {
+                const core::Vec3d& ba = poly[i];
+                const core::Vec3d& bb = poly[(i + 1) % poly.size()];
+                const core::Vec3d ta = ba - u_dir * h;
+                const core::Vec3d tb = bb - u_dir * h;
+                out.prism_wire_segments.push_back({ta, tb, kColShellArrow, false, cl.id});
+                out.prism_wire_segments.push_back({ta, ba, kColShellArrow, false, cl.id});
+                append_quad_triangles(out.prism_triangles, ba, bb, tb, ta, kColShellPrism, cl.id);
+                append_arrow_3d(out.arrow_segments, ta, ba, kColShellArrow, cl.id, false);
+            }
+            if (vis.mostrar_valores_numericos && !poly.empty()) {
+                const core::Vec3d lbl_p = sum_top * (1.0 / static_cast<double>(poly.size()));
+                out.labels_3d.push_back({lbl_p, format_load_val(q) + " kN/m²", kColShellArrow, EntityKind::Lamina, cl.lamina_id});
+            }
+        }
+    }
+
+    return out;
 }
 
 } // namespace cypeclon::cad

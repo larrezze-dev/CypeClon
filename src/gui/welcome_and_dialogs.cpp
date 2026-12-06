@@ -1819,11 +1819,96 @@ void DialogoCargaSuperficialPanyo::set_direccion(const core::Vec3d& dir) noexcep
     }
 }
 
+void DialogoCargaSuperficialPanyo::set_banda_oblicua(
+    const core::Vec3d& punto_a,
+    const core::Vec3d& punto_b,
+    double ancho_izq_m,
+    double ancho_der_m,
+    bool variar_transversal
+) noexcept {
+    carga_.ambito = model::AmbitoCargaSuperficial::BandaOblicua;
+    carga_.punto_banda_a = punto_a;
+    carga_.punto_banda_b = punto_b;
+    carga_.ancho_banda_izq_m = std::max(0.05, ancho_izq_m);
+    carga_.ancho_banda_der_m = std::max(0.05, ancho_der_m);
+    carga_.variar_transversal_banda = variar_transversal;
+    aplicar_carga_al_aceptar_ = true;
+}
+
+void DialogoCargaSuperficialPanyo::set_limites_zona_locales(
+    double u_min_m,
+    double u_max_m,
+    double v_min_m,
+    double v_max_m
+) noexcept {
+    carga_.tiene_limites_zona_locales = true;
+    carga_.u_min_zona_m = std::min(u_min_m, u_max_m);
+    carga_.u_max_zona_m = std::max(u_min_m, u_max_m);
+    carga_.v_min_zona_m = std::min(v_min_m, v_max_m);
+    carga_.v_max_zona_m = std::max(v_min_m, v_max_m);
+    aplicar_carga_al_aceptar_ = true;
+}
+
+void DialogoCargaSuperficialPanyo::set_coeficientes_lineales(
+    double a,
+    double b,
+    double c,
+    bool globales_xy
+) noexcept {
+    carga_.es_variable = true;
+    carga_.modo_ley_variable = model::ModoLeyVariableCargaSuperficial::LinealCoeficientes;
+    carga_.coef_lineal_a = a;
+    carga_.coef_lineal_b = b;
+    carga_.coef_lineal_c = c;
+    carga_.ley_en_coordenadas_globales_xy = globales_xy;
+    aplicar_carga_al_aceptar_ = true;
+}
+
+void DialogoCargaSuperficialPanyo::set_direccion_reparto_panyo(const core::Vec3d& d) noexcept {
+    if (d.norm_sq() > 1e-12) {
+        direccion_reparto_panyo_ = d.normalized();
+        modificar_propiedades_panyo_ = true;
+    }
+}
+
+void DialogoCargaSuperficialPanyo::seleccionar_direccion_reparto_por_arista(
+    const model::Obra& obra,
+    std::size_t arista_idx
+) {
+    if (target_panyo_ids_.empty()) return;
+    const auto* pan = obra.find_panyo(target_panyo_ids_.front());
+    if (!pan || pan->vertices.size() < 3) return;
+    const std::size_t n = pan->vertices.size();
+    const std::size_t i0 = arista_idx % n;
+    const std::size_t i1 = (i0 + 1) % n;
+    const core::Vec3d edge = pan->vertices[i1] - pan->vertices[i0];
+    if (edge.norm_sq() > 1e-12) {
+        direccion_reparto_panyo_ = edge.normalized();
+        modificar_propiedades_panyo_ = true;
+    }
+}
+
+bool DialogoCargaSuperficialPanyo::es_barra_excluida(std::uint32_t barra_id) const noexcept {
+    return std::find(barras_excluidas_panyo_.begin(), barras_excluidas_panyo_.end(), barra_id) !=
+           barras_excluidas_panyo_.end();
+}
+
+void DialogoCargaSuperficialPanyo::toggle_barra_excluida(std::uint32_t barra_id) {
+    auto it = std::find(barras_excluidas_panyo_.begin(), barras_excluidas_panyo_.end(), barra_id);
+    if (it != barras_excluidas_panyo_.end()) {
+        barras_excluidas_panyo_.erase(it);
+    } else {
+        barras_excluidas_panyo_.push_back(barra_id);
+    }
+    modificar_propiedades_panyo_ = true;
+}
+
 void DialogoCargaSuperficialPanyo::load_for_panyo(
     const model::Obra& obra,
     std::uint32_t panyo_id,
     ModoDialogoCarga modo,
-    std::vector<std::uint32_t> target_ids
+    std::vector<std::uint32_t> target_ids,
+    bool editar_propiedades_panyo
 ) {
     if (target_ids.empty()) {
         target_panyo_ids_ = {panyo_id};
@@ -1832,6 +1917,28 @@ void DialogoCargaSuperficialPanyo::load_for_panyo(
     }
     modo_ = modo;
     editing_carga_id_ = 0;
+    modificar_propiedades_panyo_ = editar_propiedades_panyo;
+    aplicar_carga_al_aceptar_ = !editar_propiedades_panyo;
+
+    barras_candidatas_panyo_.clear();
+    barras_excluidas_panyo_.clear();
+    if (const auto* pan = obra.find_panyo(panyo_id)) {
+        referencia_panyo_ = pan->referencia;
+        tipo_reparto_panyo_ = pan->tipo_reparto;
+        direccion_reparto_panyo_ = pan->direccion_reparto;
+        barras_excluidas_panyo_ = pan->barras_excluidas_reparto;
+
+        model::Panyo3d probe = *pan;
+        probe.barras_excluidas_reparto.clear();
+        probe.barras_activas_reparto.clear();
+        probe.tipo_reparto = model::TipoRepartoPanyo::BidireccionalIsotropo;
+        for (const auto& b : obra.estructura().barras) {
+            if (model::PanelLoadDistributionEngine::es_barra_candidata_portante_en_panyo(
+                    probe, b, obra.estructura().nudos)) {
+                barras_candidatas_panyo_.push_back(b.id);
+            }
+        }
+    }
 
     const model::CargaSuperficialPanyo* found = nullptr;
     for (auto it = obra.estructura().cargas_superficiales.rbegin();
@@ -1843,9 +1950,12 @@ void DialogoCargaSuperficialPanyo::load_for_panyo(
         }
     }
 
-    if (found && (modo != ModoDialogoCarga::NuevaCarga)) {
+    if (found && (modo != ModoDialogoCarga::NuevaCarga || editar_propiedades_panyo)) {
         editing_carga_id_ = found->id;
         carga_ = *found;
+        if (editar_propiedades_panyo) {
+            modo_ = ModoDialogoCarga::EditarCarga;
+        }
     } else {
         carga_ = model::CargaSuperficialPanyo{};
         carga_.panyo_id = panyo_id;
@@ -1853,23 +1963,51 @@ void DialogoCargaSuperficialPanyo::load_for_panyo(
         carga_.valor_kn_m2 = 2.0;
         carga_.direccion = {0.0, 0.0, -1.0};
         carga_.en_ejes_locales_panyo = false;
+        carga_.sistema_ejes = model::SistemaEjesCarga::Generales;
         carga_.ambito = model::AmbitoCargaSuperficial::TodoElPanyo;
         carga_.es_variable = false;
+        carga_.modo_ley_variable = model::ModoLeyVariableCargaSuperficial::Uniforme;
         carga_.valor_q2_kn_m2 = 2.0;
         carga_.valor_q3_kn_m2 = 2.0;
+        if (const auto* pan = obra.find_panyo(panyo_id); pan && pan->vertices.size() >= 2) {
+            carga_.punto_banda_a = pan->vertices[0];
+            carga_.punto_banda_b = pan->vertices[1];
+        }
+    }
+
+    if (const auto* pan = obra.find_panyo(panyo_id)) {
+        ultimo_equilibrio_ = model::PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *pan, obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+            obra.estructura().barras, obra.estructura().nudos, 0, 1.0e-3);
     }
 }
 
-bool DialogoCargaSuperficialPanyo::apply_to_obra(model::Obra& obra) const {
+bool DialogoCargaSuperficialPanyo::apply_to_obra(model::Obra& obra) {
     if (target_panyo_ids_.empty()) {
         return false;
     }
     bool any_ok = false;
 
     for (std::uint32_t pid : target_panyo_ids_) {
-        if (!obra.find_panyo(pid)) {
+        auto* p_mut = obra.find_panyo_mut(pid);
+        if (!p_mut) {
             continue;
         }
+
+        if (modificar_propiedades_panyo_) {
+            if (!referencia_panyo_.empty() && target_panyo_ids_.size() == 1) {
+                p_mut->referencia = referencia_panyo_;
+            }
+            obra.set_tipo_reparto_panyo(pid, tipo_reparto_panyo_);
+            obra.set_direccion_reparto_panyo(pid, direccion_reparto_panyo_);
+            p_mut->barras_excluidas_reparto = barras_excluidas_panyo_;
+            any_ok = true;
+        }
+
+        if (!aplicar_carga_al_aceptar_ && editing_carga_id_ == 0) {
+            continue;
+        }
+
         if (modo_ == ModoDialogoCarga::CambiarHipotesis) {
             bool updated_existing = false;
             if (editing_carga_id_ != 0 &&
@@ -1890,13 +2028,22 @@ bool DialogoCargaSuperficialPanyo::apply_to_obra(model::Obra& obra) const {
             continue;
         }
 
+        model::CargaSuperficialPanyo copy = carga_;
+        copy.panyo_id = pid;
+        if (copy.en_ejes_locales_panyo && copy.sistema_ejes == model::SistemaEjesCarga::Generales) {
+            copy.sistema_ejes = model::SistemaEjesCarga::LocalesElemento;
+        } else if (copy.sistema_ejes == model::SistemaEjesCarga::LocalesElemento) {
+            copy.en_ejes_locales_panyo = true;
+        }
+        if (copy.es_variable && copy.modo_ley_variable == model::ModoLeyVariableCargaSuperficial::Uniforme) {
+            copy.modo_ley_variable = model::ModoLeyVariableCargaSuperficial::DosBordesBanda;
+        }
+
         if (modo_ == ModoDialogoCarga::EditarCarga && editing_carga_id_ != 0) {
             bool found_existing = false;
             for (auto& cs : obra.estructura_mut().cargas_superficiales) {
                 if (cs.id == editing_carga_id_) {
-                    model::CargaSuperficialPanyo copy = carga_;
                     copy.id = editing_carga_id_;
-                    copy.panyo_id = pid;
                     cs = copy;
                     found_existing = true;
                     break;
@@ -1908,42 +2055,44 @@ bool DialogoCargaSuperficialPanyo::apply_to_obra(model::Obra& obra) const {
             }
         }
 
-        const std::uint32_t new_id = obra.add_carga_superficial_panyo(
-            pid,
-            carga_.hipotesis_id,
-            carga_.valor_kn_m2,
-            carga_.direccion,
-            carga_.en_ejes_locales_panyo,
-            carga_.descripcion_zona);
-        if (new_id != 0) {
-            for (auto& cs : obra.estructura_mut().cargas_superficiales) {
-                if (cs.id == new_id) {
-                    cs.ambito = carga_.ambito;
-                    cs.es_variable = carga_.es_variable;
-                    cs.valor_q2_kn_m2 = carga_.valor_q2_kn_m2;
-                    cs.valor_q3_kn_m2 = carga_.valor_q3_kn_m2;
-                    cs.poligono_zona = carga_.poligono_zona;
-                    break;
-                }
-            }
+        if (obra.add_carga_superficial_panyo_completa(copy) != 0) {
             any_ok = true;
         }
     }
 
     if (any_ok) {
         obra.actualizar_reparto_cargas_panyos_a_barras();
+        if (const auto* pan = obra.find_panyo(target_panyo_ids_.front())) {
+            ultimo_equilibrio_ = model::PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+                *pan, obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+                obra.estructura().barras, obra.estructura().nudos, 0, 1.0e-3);
+        }
     }
     return any_ok;
 }
 
 std::string_view DialogoCargaSuperficialPanyo::nombre_ambito(model::AmbitoCargaSuperficial amb) noexcept {
     switch (amb) {
-        case model::AmbitoCargaSuperficial::TodoElPanyo:     return "Todo el paño";
-        case model::AmbitoCargaSuperficial::FranjaTodoX:     return "Banda rectangular (Franja X)";
-        case model::AmbitoCargaSuperficial::FranjaTodoY:     return "Banda rectangular (Franja Y)";
-        case model::AmbitoCargaSuperficial::PoligonalEnZona: return "Sub-polígono interior";
+        case model::AmbitoCargaSuperficial::TodoElPanyo:          return "Todo el paño";
+        case model::AmbitoCargaSuperficial::FranjaTodoX:          return "Banda rectangular (Franja X)";
+        case model::AmbitoCargaSuperficial::FranjaTodoY:          return "Banda rectangular (Franja Y)";
+        case model::AmbitoCargaSuperficial::PoligonalEnZona:      return "Sub-polígono interior";
+        case model::AmbitoCargaSuperficial::BandaOblicua:         return "Banda oblicua (2 puntos + anchos)";
+        case model::AmbitoCargaSuperficial::ZonaRectangularLocal: return "Zona rectangular local [u, v]";
     }
     return "Todo el paño";
+}
+
+std::string_view DialogoCargaSuperficialPanyo::nombre_modo_ley_variable(
+    model::ModoLeyVariableCargaSuperficial m
+) noexcept {
+    switch (m) {
+        case model::ModoLeyVariableCargaSuperficial::Uniforme:           return "Uniforme (q0 constante)";
+        case model::ModoLeyVariableCargaSuperficial::LinealCoeficientes: return "Lineal afín q0 + a·x + b·y";
+        case model::ModoLeyVariableCargaSuperficial::TresPuntos:         return "Plano por 3 puntos (q1, q2, q3)";
+        case model::ModoLeyVariableCargaSuperficial::DosBordesBanda:     return "Variación entre bordes (q1 -> q2)";
+    }
+    return "Uniforme (q0 constante)";
 }
 
 std::string DialogoCargaLamina::current_hipotesis_label(const model::Obra& obra) const {

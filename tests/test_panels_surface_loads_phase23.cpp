@@ -1,0 +1,529 @@
+#include "cad/cad_engine.hpp"
+#include "gui/app_window.hpp"
+#include "io/cypesave.hpp"
+#include "model/obra.hpp"
+#include "model/shells_panels_loads.hpp"
+#include "solver/solver_engine.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+void check_p23(bool cond, const char* expr, const char* file, int line) {
+    if (!cond) {
+        std::cerr << "[FAIL Phase 23] " << file << ":" << line << " -> " << expr << "\n";
+        std::exit(1);
+    }
+}
+
+#define P23_ASSERT(expr) check_p23((expr), #expr, __FILE__, __LINE__)
+
+void init_empty_app(cypeclon::gui::AppWindow& app, const std::string& clave) {
+    P23_ASSERT(app.execute_command("Archivo_Nuevo"));
+    app.dlg_nueva_obra().set_nombre_fichero(clave);
+    P23_ASSERT(app.confirm_dialogo_nueva_obra());
+    app.wizard_nueva_obra().set_modo_seleccionado(cypeclon::gui::ModoCreacionNuevaObra::ObraVacia);
+    P23_ASSERT(app.confirm_asistente_nueva_obra());
+    P23_ASSERT(app.confirm_dialogo_datos_generales());
+    P23_ASSERT(app.obra().abierta());
+}
+
+// Construye un marco cerrado de barras sobre un contorno 3D arbitrario y devuelve el ID del paño creado
+std::uint32_t build_framed_panel_obra(
+    cypeclon::model::Obra& obra,
+    const std::vector<cypeclon::core::Vec3d>& poly,
+    cypeclon::model::TipoRepartoPanyo tipo_rep,
+    const cypeclon::core::Vec3d& dir_rep
+) {
+    using namespace cypeclon::model;
+    std::vector<std::uint32_t> nids;
+    nids.reserve(poly.size());
+    for (const auto& p : poly) {
+        const auto nid = obra.add_nudo(p, VinculacionExterior::Empotrado);
+        nids.push_back(nid);
+    }
+    for (std::size_t i = 0; i < nids.size(); ++i) {
+        obra.add_barra(nids[i], nids[(i + 1) % nids.size()], "IPE 240", "S275");
+    }
+    const auto pid = obra.add_panyo(poly, dir_rep);
+    if (auto* pan = obra.find_panyo_mut(pid)) {
+        pan->tipo_reparto = tipo_rep;
+    }
+    return pid;
+}
+
+// -----------------------------------------------------------------------------
+// 1. Flujo CAD Poligonal 100% fiel (`nuevo_panyo`, `Lamina_Nueva`, snap en píxeles,
+//    doble clic, clic derecho, Enter global, orientación post-cierre y detección de lazo cerrado)
+// -----------------------------------------------------------------------------
+void test_cad_polygon_closure_direction_and_closed_loop() {
+    using namespace cypeclon;
+
+    gui::AppWindow app;
+    init_empty_app(app, "Obra_Fase23_CAD");
+    app.set_cota_trabajo_actual_m(0.0);
+
+    const int vw = 1280;
+    const int vh = 800;
+    auto* av = app.mdi_manager().active_view_mut();
+    P23_ASSERT(av != nullptr);
+    av->camera.set_preset_view("XY");
+    // Alejar la cámara para que 11 píxeles equivalgan a > 0.60 m en mundo (> umbral antiguo 0.35 m)
+    av->camera.zoom_extents(core::BBox3d{{-60.0, -60.0, -5.0}, {60.0, 60.0, 5.0}}, vw, vh);
+
+    // 1A. Snap exacto en píxeles (<= 14 px) al primer vértice del polígono temporal
+    app.execute_command("nuevo_panyo");
+    P23_ASSERT(app.active_receptor_id() == "nuevo_panyo");
+
+    app.apply_exact_coordinate_expression("0, 0, 0");
+    app.apply_exact_coordinate_expression("12, 0, 0");
+    app.apply_exact_coordinate_expression("12, 8, 0");
+    app.apply_exact_coordinate_expression("0, 8, 0");
+    P23_ASSERT(app.drawing_state().polygon_vertices.size() == 4);
+
+    const core::Vec3d scr_v0 = av->camera.project_to_screen({0.0, 0.0, 0.0}, vw, vh);
+    // Desplazar 9 píxeles en X y 6 en Y (hypot = 10.8 px <= 14 px) respecto al primer vértice (0,0,0)
+    const int sx_snap = static_cast<int>(std::round(scr_v0.x + 9.0));
+    const int sy_snap = static_cast<int>(std::round(scr_v0.y + 6.0));
+    app.update_viewport_cursor(sx_snap, sy_snap, vw, vh);
+    P23_ASSERT(app.drawing_state().snapped_to_first_polygon_vertex);
+    P23_ASSERT((app.drawing_state().current_cursor_world - core::Vec3d{0.0, 0.0, 0.0}).norm() < 1e-6);
+
+    // Clic izquierdo dentro del radio de 14 px debe cerrar el paño inmediatamente y pasar a selección de dirección
+    app.handle_viewport_left_click(sx_snap, sy_snap, vw, vh);
+    P23_ASSERT(app.obra().estructura().panyos.size() == 1);
+    P23_ASSERT(app.drawing_state().awaiting_panyo_dir_reparto);
+    const std::uint32_t p1_id = app.drawing_state().pending_panyo_id;
+    P23_ASSERT(p1_id == app.obra().estructura().panyos.front().id);
+
+    // Orientar dirección de reparto haciendo clic cerca de la arista vertical derecha (x=12, y=4 -> paralela a Y)
+    const core::Vec3d scr_right_edge = av->camera.project_to_screen({12.0, 4.0, 0.0}, vw, vh);
+    app.handle_viewport_left_click(
+        static_cast<int>(std::round(scr_right_edge.x)),
+        static_cast<int>(std::round(scr_right_edge.y)), vw, vh);
+    P23_ASSERT(!app.drawing_state().awaiting_panyo_dir_reparto);
+    const auto* p1 = app.obra().find_panyo(p1_id);
+    P23_ASSERT(p1 != nullptr);
+    P23_ASSERT(std::abs(p1->direccion_reparto.x) < 1e-4);
+    P23_ASSERT(std::abs(std::abs(p1->direccion_reparto.y) - 1.0) < 1e-4);
+
+    // 1B. Cierre inmediato mediante Doble Clic (`WM_LBUTTONDBLCLK` -> `handle_viewport_double_click`)
+    app.apply_exact_coordinate_expression("15, 0, 0");
+    app.apply_exact_coordinate_expression("21, 0, 0");
+    app.apply_exact_coordinate_expression("18, 6, 0");
+    P23_ASSERT(app.drawing_state().polygon_vertices.size() == 3);
+    const core::Vec3d scr_tri = av->camera.project_to_screen({18.0, 6.0, 0.0}, vw, vh);
+    P23_ASSERT(app.handle_viewport_double_click(
+        static_cast<int>(std::round(scr_tri.x)),
+        static_cast<int>(std::round(scr_tri.y)), vw, vh));
+    P23_ASSERT(app.obra().estructura().panyos.size() == 2);
+    // Confirmar dirección por defecto con Enter global (`handle_global_enter_key`)
+    P23_ASSERT(app.drawing_state().awaiting_panyo_dir_reparto);
+    P23_ASSERT(app.handle_global_enter_key());
+    P23_ASSERT(!app.drawing_state().awaiting_panyo_dir_reparto);
+
+    // 1C. Cierre inmediato mediante Enter global (`handle_global_enter_key`) en `Lamina_Nueva`
+    app.execute_command("Lamina_Nueva");
+    app.apply_exact_coordinate_expression("0, 12, 0");
+    app.apply_exact_coordinate_expression("6, 12, 0");
+    app.apply_exact_coordinate_expression("6, 17, 0");
+    app.apply_exact_coordinate_expression("0, 17, 0");
+    P23_ASSERT(app.drawing_state().polygon_vertices.size() == 4);
+    P23_ASSERT(app.handle_global_enter_key());
+    P23_ASSERT(app.obra().estructura().laminas.size() == 1);
+    P23_ASSERT(app.drawing_state().polygon_vertices.empty());
+
+    // 1D. Generación automática de paño detectando contorno cerrado de barras (`create_panyo_from_closed_bar_contour`)
+    const auto n1 = app.obra_mut().add_nudo({-10.0, 0.0, 0.0});
+    const auto n2 = app.obra_mut().add_nudo({-4.0,  0.0, 0.0});
+    const auto n3 = app.obra_mut().add_nudo({-4.0,  5.0, 0.0});
+    const auto n4 = app.obra_mut().add_nudo({-10.0, 5.0, 0.0});
+    app.obra_mut().add_barra(n1, n2, "IPE 200", "S275");
+    app.obra_mut().add_barra(n2, n3, "IPE 200", "S275");
+    app.obra_mut().add_barra(n3, n4, "IPE 200", "S275");
+    app.obra_mut().add_barra(n4, n1, "IPE 200", "S275");
+
+    const std::uint32_t auto_pid = app.create_panyo_from_closed_bar_contour({-7.0, 2.5, 0.0});
+    P23_ASSERT(auto_pid != 0);
+    P23_ASSERT(app.obra().estructura().panyos.size() == 3);
+    P23_ASSERT(app.obra().find_panyo(auto_pid)->vertices.size() == 4);
+}
+
+// -----------------------------------------------------------------------------
+// 2. Equilibrio Estático Exacto (`verificar_equilibrio_estatico_reparto`) en Paños
+//    Rectangulares, Triangulares, Trapezoidales, en L e Inclinados con los 6 Ámbitos y 4 Leyes Variables
+// -----------------------------------------------------------------------------
+void test_exact_panel_load_distribution_equilibrium() {
+    using namespace cypeclon;
+    using namespace cypeclon::model;
+
+    // 2A. Paño rectangular 6x4 m — Banda Oblicua con variación transversal (`DosBordesBanda`)
+    {
+        Obra obra;
+        const auto pid = build_framed_panel_obra(
+            obra,
+            {{0.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0, 4.0, 0.0}, {0.0, 4.0, 0.0}},
+            TipoRepartoPanyo::Unidireccional,
+            {0.0, 1.0, 0.0});
+
+        CargaSuperficialPanyo cs{};
+        cs.panyo_id = pid;
+        cs.hipotesis_id = 1;
+        cs.ambito = AmbitoCargaSuperficial::BandaOblicua;
+        cs.modo_ley_variable = ModoLeyVariableCargaSuperficial::DosBordesBanda;
+        cs.es_variable = true;
+        cs.valor_kn_m2 = 2.0;
+        cs.valor_q2_kn_m2 = 6.0;
+        cs.punto_banda_a = {0.5, 0.5, 0.0};
+        cs.punto_banda_b = {5.5, 3.5, 0.0};
+        cs.ancho_banda_izq_m = 0.80;
+        cs.ancho_banda_der_m = 0.60;
+        cs.variar_transversal_banda = true;
+        cs.direccion = {0.0, 0.0, -1.0};
+        obra.add_carga_superficial_panyo_completa(cs);
+
+        const auto* pan = obra.find_panyo(pid);
+        const auto eq = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *pan, obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+            obra.estructura().barras, obra.estructura().nudos);
+        P23_ASSERT(eq.en_equilibrio);
+        P23_ASSERT(std::abs(eq.resultante_superficial_kn.z) > 5.0);
+        P23_ASSERT(eq.error_fuerza_kn < 1e-3);
+        P23_ASSERT(eq.error_momento_knm < 1e-2);
+    }
+
+    // 2B. Paño Triangular + Trapezoidal con ley lineal `LinealCoeficientes` y `TresPuntos`
+    {
+        Obra obra;
+        const auto pid_tri = build_framed_panel_obra(
+            obra,
+            {{0.0, 0.0, 0.0}, {5.0, 0.0, 0.0}, {2.0, 4.0, 0.0}},
+            TipoRepartoPanyo::Unidireccional,
+            {1.0, 0.0, 0.0});
+
+        CargaSuperficialPanyo cs_tri{};
+        cs_tri.panyo_id = pid_tri;
+        cs_tri.hipotesis_id = 1;
+        cs_tri.ambito = AmbitoCargaSuperficial::TodoElPanyo;
+        cs_tri.modo_ley_variable = ModoLeyVariableCargaSuperficial::TresPuntos;
+        cs_tri.es_variable = true;
+        cs_tri.valor_kn_m2 = 1.5;
+        cs_tri.valor_q2_kn_m2 = 4.5;
+        cs_tri.valor_q3_kn_m2 = 3.0;
+        cs_tri.direccion = {0.0, 0.0, -1.0};
+        obra.add_carga_superficial_panyo_completa(cs_tri);
+
+        const auto eq_tri = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *obra.find_panyo(pid_tri), obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+            obra.estructura().barras, obra.estructura().nudos);
+        P23_ASSERT(eq_tri.en_equilibrio);
+
+        const auto pid_trap = build_framed_panel_obra(
+            obra,
+            {{8.0, 0.0, 0.0}, {15.0, 0.0, 0.0}, {13.5, 4.5, 0.0}, {9.0, 4.5, 0.0}},
+            TipoRepartoPanyo::BidireccionalIsotropo,
+            {0.0, 1.0, 0.0});
+
+        CargaSuperficialPanyo cs_trap{};
+        cs_trap.panyo_id = pid_trap;
+        cs_trap.hipotesis_id = 1;
+        cs_trap.ambito = AmbitoCargaSuperficial::PoligonalEnZona;
+        cs_trap.poligono_zona = {{9.0, 0.5, 0.0}, {14.0, 0.5, 0.0}, {13.0, 3.8, 0.0}, {9.5, 3.8, 0.0}};
+        cs_trap.modo_ley_variable = ModoLeyVariableCargaSuperficial::LinealCoeficientes;
+        cs_trap.es_variable = true;
+        cs_trap.valor_kn_m2 = 2.0;
+        cs_trap.coef_lineal_a = 0.25;
+        cs_trap.coef_lineal_b = 0.40;
+        cs_trap.ley_en_coordenadas_globales_xy = true;
+        cs_trap.direccion = {0.0, 0.0, -1.0};
+        obra.add_carga_superficial_panyo_completa(cs_trap);
+
+        const auto eq_trap = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *obra.find_panyo(pid_trap), obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+            obra.estructura().barras, obra.estructura().nudos);
+        P23_ASSERT(eq_trap.en_equilibrio);
+    }
+
+    // 2C. Paño no convexo en L (6 vértices) + Faldón de cubierta inclinado en 3D con carga local normal
+    {
+        Obra obra;
+        const auto pid_l = build_framed_panel_obra(
+            obra,
+            {{0.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0, 3.0, 0.0},
+             {3.0, 3.0, 0.0}, {3.0, 6.0, 0.0}, {0.0, 6.0, 0.0}},
+            TipoRepartoPanyo::Unidireccional,
+            {0.0, 1.0, 0.0});
+        // Barra interior divisoria para recoger el escalón entrante de la L
+        const auto n_int_a = obra.add_nudo({0.0, 3.0, 0.0}, VinculacionExterior::Empotrado);
+        obra.add_barra(n_int_a, 4, "IPE 240", "S275");
+
+        obra.add_carga_superficial_panyo(pid_l, 1, 4.0, {0.0, 0.0, -1.0}, false, "SC Uso L");
+        obra.actualizar_reparto_cargas_panyos_a_barras();
+        const auto eq_l = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *obra.find_panyo(pid_l), obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+            obra.estructura().barras, obra.estructura().nudos);
+        P23_ASSERT(eq_l.en_equilibrio);
+        // Área de la L = 6*3 + 3*3 = 27 m2 -> Fz = -108 kN
+        P23_ASSERT(std::abs(eq_l.resultante_superficial_kn.z - (-108.0)) < 1e-3);
+
+        // Faldón inclinado 3D (z sube de 4.0 m a 6.5 m) con presión en ejes locales del paño
+        const auto pid_roof = build_framed_panel_obra(
+            obra,
+            {{10.0, 0.0, 4.0}, {16.0, 0.0, 6.5}, {16.0, 5.0, 6.5}, {10.0, 5.0, 4.0}},
+            TipoRepartoPanyo::Unidireccional,
+            {1.0, 0.0, 2.5 / 6.0});
+        CargaSuperficialPanyo cs_roof{};
+        cs_roof.panyo_id = pid_roof;
+        cs_roof.hipotesis_id = 1;
+        cs_roof.ambito = AmbitoCargaSuperficial::ZonaRectangularLocal;
+        cs_roof.tiene_limites_zona_locales = true;
+        cs_roof.u_min_zona_m = 0.5;
+        cs_roof.u_max_zona_m = 5.5;
+        cs_roof.v_min_zona_m = 0.5;
+        cs_roof.v_max_zona_m = 4.5;
+        cs_roof.valor_kn_m2 = 1.20;
+        cs_roof.en_ejes_locales_panyo = true;
+        cs_roof.sistema_ejes = SistemaEjesCarga::LocalesElemento;
+        cs_roof.direccion = {0.0, 0.0, -1.0};
+        obra.add_carga_superficial_panyo_completa(cs_roof);
+
+        const auto eq_roof = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+            *obra.find_panyo(pid_roof), obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+            obra.estructura().barras, obra.estructura().nudos);
+        P23_ASSERT(eq_roof.en_equilibrio);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 3. Exclusión Selectiva de Barras Interiores (`activar_desactivar_cargas_superf_barra`)
+// -----------------------------------------------------------------------------
+void test_selective_bar_exclusion_and_visual_markers() {
+    using namespace cypeclon;
+    using namespace cypeclon::model;
+
+    gui::AppWindow app;
+    init_empty_app(app, "Obra_Excl_Barras");
+    auto& obra = app.obra_mut();
+
+    const auto pid = build_framed_panel_obra(
+        obra,
+        {{0.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0, 4.0, 0.0}, {0.0, 4.0, 0.0}},
+        TipoRepartoPanyo::Unidireccional,
+        {0.0, 1.0, 0.0});
+    // Añadir diagonal interior de arriostramiento entre nudos 1 (0,0,0) y 3 (6,4,0)
+    const auto diag_bar_id = obra.add_barra(1, 3, "R 16", "S275");
+    obra.add_carga_superficial_panyo(pid, 1, 3.0, {0.0, 0.0, -1.0}, false, "Sobrecarga Cubierta");
+    obra.actualizar_reparto_cargas_panyos_a_barras();
+
+    // Antes de excluir la diagonal, la diagonal recibe carga por estar coplanar dentro del paño
+    bool diag_had_load = false;
+    for (const auto& cl : obra.estructura().cargas_lineales) {
+        if (cl.barra_id == diag_bar_id && cl.generada_por_panyo) {
+            diag_had_load = true;
+        }
+    }
+    P23_ASSERT(diag_had_load);
+
+    // Excluir la barra diagonal mediante el comando interactivo `activar_desactivar_cargas_superf_barra`
+    app.execute_command("activar_desactivar_cargas_superf_barra");
+    app.apply_exact_coordinate_expression("3.0, 2.0, 0.0"); // Punto medio de la diagonal
+
+    const auto* pan = obra.find_panyo(pid);
+    P23_ASSERT(pan != nullptr);
+    P23_ASSERT(!pan->barras_excluidas_reparto.empty());
+    P23_ASSERT(pan->barras_excluidas_reparto.front() == diag_bar_id);
+
+    // Verificar que la diagonal ya NO recibe ninguna carga generada por paño y que el 100% de los 72 kN va a las vigas activas
+    for (const auto& cl : obra.estructura().cargas_lineales) {
+        if (cl.generada_por_panyo) {
+            P23_ASSERT(cl.barra_id != diag_bar_id);
+        }
+    }
+    const auto eq = PanelLoadDistributionEngine::verificar_equilibrio_estatico_reparto(
+        *pan, obra.estructura().cargas_superficiales, obra.estructura().cargas_lineales,
+        obra.estructura().barras, obra.estructura().nudos);
+    P23_ASSERT(eq.en_equilibrio);
+    P23_ASSERT(std::abs(eq.resultante_barras_kn.z - (-72.0)) < 1e-3);
+
+    // Verificar marcadores visuales 3D en `SceneTessellator` para barras excluidas
+    const auto* av = app.mdi_manager().active_view();
+    const auto tess = app.scene_tessellator().build_scene(
+        obra, av->camera, 1280, 800, cad::RenderRepresentationMode::AlambricoUnifilar,
+        app.build_category_filter(), false, true, nullptr, false);
+    P23_ASSERT(!tess.excluded_tributary_bar_segments.empty());
+    P23_ASSERT(!tess.panyo_surface_triangles.empty());
+    P23_ASSERT(!tess.panyo_direction_segments.empty());
+}
+
+// -----------------------------------------------------------------------------
+// 4. Edición Interactiva de Paños (`mover_panyo`, `dividir_panyo`, `copiar_superficies_carga`,
+//    `mover_superficie_carga`, `editar_panyo`) y Persistencia Binaria `.ed3` + JSON
+// -----------------------------------------------------------------------------
+void test_panel_editing_commands_and_serialization() {
+    using namespace cypeclon;
+    using namespace cypeclon::model;
+
+    gui::AppWindow app;
+    init_empty_app(app, "Obra_Edit_Panyo");
+    auto& obra = app.obra_mut();
+
+    const auto pid1 = build_framed_panel_obra(
+        obra,
+        {{0.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {6.0, 4.0, 0.0}, {0.0, 4.0, 0.0}},
+        TipoRepartoPanyo::Unidireccional,
+        {0.0, 1.0, 0.0});
+    const auto pid2 = build_framed_panel_obra(
+        obra,
+        {{8.0, 0.0, 0.0}, {14.0, 0.0, 0.0}, {14.0, 4.0, 0.0}, {8.0, 4.0, 0.0}},
+        TipoRepartoPanyo::BidireccionalIsotropo,
+        {1.0, 0.0, 0.0});
+
+    CargaSuperficialPanyo cs{};
+    cs.panyo_id = pid1;
+    cs.hipotesis_id = 1;
+    cs.ambito = AmbitoCargaSuperficial::BandaOblicua;
+    cs.punto_banda_a = {1.0, 1.0, 0.0};
+    cs.punto_banda_b = {5.0, 3.0, 0.0};
+    cs.ancho_banda_izq_m = 0.75;
+    cs.ancho_banda_der_m = 0.55;
+    cs.valor_kn_m2 = 3.5;
+    cs.direccion = {0.0, 0.0, -1.0};
+    obra.add_carga_superficial_panyo_completa(cs);
+
+    // Copiar superficies de carga de pid1 a pid2 mediante receptor `copiar_superficies_carga`
+    app.execute_command("copiar_superficies_carga");
+    app.apply_exact_coordinate_expression("3.0, 2.0, 0.0");  // Origen: pid1
+    app.apply_exact_coordinate_expression("11.0, 2.0, 0.0"); // Destino: pid2
+    std::size_t count_pid2_loads = 0;
+    for (const auto& c : obra.estructura().cargas_superficiales) {
+        if (c.panyo_id == pid2) ++count_pid2_loads;
+    }
+    P23_ASSERT(count_pid2_loads == 1);
+
+    // Mover superficie de carga en pid2 mediante receptor `mover_superficie_carga`
+    app.execute_command("mover_superficie_carga");
+    app.apply_exact_coordinate_expression("11.0, 2.0, 0.0");
+    app.apply_exact_coordinate_expression("11.5, 2.25, 0.0");
+
+    // Editar propiedades del paño con `DialogoCargaSuperficialPanyo` (`editar_panyo`)
+    app.execute_command("editar_panyo");
+    app.open_panyo_dialog_for_active_receptor(pid1);
+    P23_ASSERT(app.active_modal_dialog() == gui::ActiveModalDialog::CargaSuperficialPanyo);
+    app.dlg_carga_superficial_panyo().set_referencia_panyo("Forjado Cubierta P1");
+    app.dlg_carga_superficial_panyo().seleccionar_direccion_reparto_por_arista(obra, 0);
+    P23_ASSERT(app.confirm_carga_superficial_panyo_dialog());
+    P23_ASSERT(obra.find_panyo(pid1)->referencia == "Forjado Cubierta P1");
+
+    // Dividir paño pid1 en dos subpaños triangulares entre vértices 0 y 2 (`dividir_panyo`) + viga diagonal
+    obra.add_barra(1, 3, "IPE 240", "S275");
+    const auto split_ids = obra.dividir_panyo(pid1, 0, 2);
+    P23_ASSERT(split_ids.first != 0 && split_ids.second != 0);
+    P23_ASSERT(obra.estructura().panyos.size() == 3);
+
+    // Persistencia completa Binaria `.ed3` y JSON sin pérdida
+    io::BinaryWriter writer({2027, 1, 0});
+    obra.write_binary(writer);
+    io::BinaryReader reader(writer.take_buffer());
+    Obra obra_from_bin;
+    P23_ASSERT(obra_from_bin.read_binary(reader));
+    P23_ASSERT(obra_from_bin.estructura().panyos.size() == obra.estructura().panyos.size());
+    P23_ASSERT(obra_from_bin.estructura().cargas_superficiales.size() == obra.estructura().cargas_superficiales.size());
+    P23_ASSERT(obra_from_bin.estructura().cargas_superficiales.front().ambito == AmbitoCargaSuperficial::BandaOblicua);
+    P23_ASSERT(std::abs(obra_from_bin.estructura().cargas_superficiales.front().ancho_banda_izq_m - 0.75) < 1e-6);
+
+    const io::JsonValue jdoc = obra.to_json();
+    const auto jparsed = io::JsonValue::parse(jdoc.dump(2));
+    P23_ASSERT(jparsed.has_value());
+    Obra obra_from_json;
+    P23_ASSERT(obra_from_json.from_json(*jparsed));
+    P23_ASSERT(obra_from_json.estructura().panyos.size() == obra.estructura().panyos.size());
+    P23_ASSERT(obra_from_json.estructura().cargas_superficiales.size() == obra.estructura().cargas_superficiales.size());
+    P23_ASSERT(obra_from_json.estructura().cargas_superficiales.front().ambito == AmbitoCargaSuperficial::BandaOblicua);
+}
+
+// -----------------------------------------------------------------------------
+// 5. Visualización 3D de Prismas Extruidos de Cargas + Solver MEF de Subpolígonos y Aristas en `Lamina3d`
+// -----------------------------------------------------------------------------
+void test_3d_load_prisms_and_shell_subpolygon_edge_solver() {
+    using namespace cypeclon;
+    using namespace cypeclon::model;
+
+    gui::AppWindow app;
+    init_empty_app(app, "Obra_Vis3D_ShellLoads");
+    auto& obra = app.obra_mut();
+
+    // Crear lámina MEF de hormigón 4x4 m apoyada en sus 4 esquinas
+    obra.add_nudo({0.0, 0.0, 0.0}, VinculacionExterior::Empotrado);
+    obra.add_nudo({4.0, 0.0, 0.0}, VinculacionExterior::Empotrado);
+    obra.add_nudo({4.0, 4.0, 0.0}, VinculacionExterior::Empotrado);
+    obra.add_nudo({0.0, 4.0, 0.0}, VinculacionExterior::Empotrado);
+
+    const auto lid = obra.add_lamina(
+        {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {0.0, 4.0, 0.0}},
+        0.20, "C25/30");
+    if (auto* lam = obra.find_lamina_mut(lid)) {
+        lam->tamano_discretizacion_m = 1.0; // Malla 4x4 para coincidir exactamente con el subpolígono [1..3]x[1..3]
+    }
+    obra.discretizar_todas_las_laminas(1.0);
+
+    // Crear hipótesis dedicada Q_SUB para aislar las cargas parciales de lámina sin peso propio
+    const auto hip_q = obra.add_hipotesis_carga("QSUB", "Sobrecarga parcial en lámina", 2);
+
+    // 5A. Carga superficial en subpolígono interior 2x2 m (Área = 4 m², q = 5 kN/m² -> Fz = -20 kN)
+    CargaLamina3d cl_sub{};
+    cl_sub.lamina_id = lid;
+    cl_sub.hipotesis_id = hip_q;
+    cl_sub.tipo = TipoCargaLamina::SuperficialSubpoligono;
+    cl_sub.valor_kn_m2_o_kn = 5.0;
+    cl_sub.direccion = {0.0, 0.0, -1.0};
+    cl_sub.subpoligono = {{1.0, 1.0, 0.0}, {3.0, 1.0, 0.0}, {3.0, 3.0, 0.0}, {1.0, 3.0, 0.0}};
+    obra.add_carga_lamina(cl_sub);
+
+    // 5B. Carga lineal en la arista inferior y=0 (longitud = 4 m, q = 2.5 kN/m -> Fz = -10 kN)
+    CargaLamina3d cl_edge{};
+    cl_edge.lamina_id = lid;
+    cl_edge.hipotesis_id = hip_q;
+    cl_edge.tipo = TipoCargaLamina::LinealEnArista;
+    cl_edge.subpoligono = {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}};
+    cl_edge.valor_kn_m2_o_kn = 2.5;
+    cl_edge.direccion = {0.0, 0.0, -1.0};
+    obra.add_carga_lamina(cl_edge);
+
+    // Verificar escena 3D de prismas, flechas y etiquetas proyectadas por hipótesis activa
+    obra.estructura_mut().config_vis_cargas.hipotesis_activa_vista_id = hip_q;
+    obra.estructura_mut().config_vis_cargas.mostrar_cargas_visibles = true;
+    obra.estructura_mut().config_vis_cargas.mostrar_valores_numericos = true;
+
+    const auto loads_3d = app.build_active_loads_3d_scene();
+    P23_ASSERT(!loads_3d.prism_triangles.empty());
+    P23_ASSERT(!loads_3d.prism_wire_segments.empty());
+    P23_ASSERT(!loads_3d.arrow_segments.empty());
+    P23_ASSERT(loads_3d.labels_3d.size() >= 2);
+
+    const auto proj_labels = app.build_projected_viewport_labels(1280, 800);
+    P23_ASSERT(!proj_labels.empty());
+
+    // Resolver caso de carga QSUB y comprobar equilibrio global de reacciones Rz = +30 kN (20 kN subpolígono + 10 kN arista)
+    const auto res_q = solver::SolverEngine::resolver_caso_carga(obra, {{hip_q, 1.0}}, hip_q, "QSUB", "Sobrecarga parcial");
+    P23_ASSERT(!res_q.reacciones_apoyos.empty());
+
+    double sum_rz_kn = 0.0;
+    for (const auto& rx : res_q.reacciones_apoyos) {
+        sum_rz_kn += rx.fz_kn;
+    }
+    P23_ASSERT(std::abs(sum_rz_kn - 30.0) < 0.25);
+}
+
+} // namespace
+
+void run_panels_surface_loads_phase23_tests() {
+    test_cad_polygon_closure_direction_and_closed_loop();
+    test_exact_panel_load_distribution_equilibrium();
+    test_selective_bar_exclusion_and_visual_markers();
+    test_panel_editing_commands_and_serialization();
+    test_3d_load_prisms_and_shell_subpolygon_edge_solver();
+}

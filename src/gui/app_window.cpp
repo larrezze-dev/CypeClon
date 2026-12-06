@@ -741,6 +741,9 @@ bool AppWindow::execute_command(std::string_view command_id) {
 
     // Comandos de Fase 8 y Fase 21 (Cálculo Matricial 3D, MEF, Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral — P-09.1 / P-09.2 / P-22.3)
     if (command_id == "Calculo_calcular" || command_id == "Calculo_Calcular") {
+        if (!obra_.estructura().cargas_superficiales.empty()) {
+            obra_.actualizar_reparto_cargas_panyos_a_barras();
+        }
         last_solver_summary_ = solver::SolverEngine::analyze_linear_static(obra_);
         if (obra_.datos_generales().con_sismo_dinamico) {
             last_solver_summary_.analisis_modal = solver::SolverEngine::analyze_modal_spectral(
@@ -1242,6 +1245,10 @@ void AppWindow::cancel_interactive_tool_step() noexcept {
     drawing_state_.step1_nudo_id = 0;
     drawing_state_.rubber_band_length_m = 0.0;
     drawing_state_.polygon_vertices.clear();
+    drawing_state_.snapped_to_first_polygon_vertex = false;
+    drawing_state_.awaiting_panyo_dir_reparto = false;
+    drawing_state_.pending_panyo_id = 0;
+    drawing_state_.pending_panyo_vertex_idx = 0;
 }
 
 std::uint32_t AppWindow::find_or_create_nudo_at(const core::Vec3d& pos, double tol_m) {
@@ -1281,7 +1288,29 @@ cad::SnapResult AppWindow::update_viewport_cursor(int screen_x, int screen_y, in
         &dxf_template_,
         cat_filter);
 
+    drawing_state_.snapped_to_first_polygon_vertex = false;
     drawing_state_.current_cursor_world = drawing_state_.current_snap.world_pos;
+
+    // Fase 23 (A-064): Captura exacta en píxeles de pantalla al primer vértice del polígono temporal (`polygon_vertices.front()`)
+    if (drawing_state_.polygon_vertices.size() >= 3) {
+        const core::Vec3d& v0 = drawing_state_.polygon_vertices.front();
+        const core::Vec3d scr_v0 = av->camera.world_to_screen(v0, viewport_w, viewport_h);
+        if (scr_v0.z >= -1.0 && scr_v0.z <= 1.0) {
+            const double d_px_v0 = std::hypot(static_cast<double>(screen_x) - scr_v0.x,
+                                              static_cast<double>(screen_y) - scr_v0.y);
+            const double close_tol_px = std::max(14.0, snap_engine_.config().snap_tolerance_px);
+            if (d_px_v0 <= close_tol_px) {
+                drawing_state_.snapped_to_first_polygon_vertex = true;
+                drawing_state_.current_snap.hit = true;
+                drawing_state_.current_snap.type = cad::SnapType::Extremo;
+                drawing_state_.current_snap.world_pos = v0;
+                drawing_state_.current_snap.screen_distance_px = d_px_v0;
+                drawing_state_.current_snap.tooltip = "Cerrar polígono (1.er vértice)";
+                drawing_state_.current_cursor_world = v0;
+            }
+        }
+    }
+
     if (ref_pt.has_value()) {
         drawing_state_.rubber_band_length_m = (drawing_state_.current_cursor_world - *ref_pt).norm();
     } else {
@@ -1336,15 +1365,23 @@ bool AppWindow::close_active_polygon_receptor() {
     }
     if (active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo") {
         push_obra_undo_snapshot("Crear Paño 3D");
+        core::Vec3d dir_init = drawing_state_.active_panyo_dir_reparto;
+        if (dir_init.norm_sq() < 1e-12 && drawing_state_.polygon_vertices.size() >= 2) {
+            dir_init = (drawing_state_.polygon_vertices[1] - drawing_state_.polygon_vertices[0]).normalized();
+        }
         const auto pan_id = obra_.add_panyo(
             drawing_state_.polygon_vertices,
-            drawing_state_.active_panyo_dir_reparto,
+            dir_init,
             docking_.panel_capas().capa_activa_id);
         const std::size_t n_verts = drawing_state_.polygon_vertices.size();
         drawing_state_.polygon_vertices.clear();
+        drawing_state_.snapped_to_first_polygon_vertex = false;
         drawing_state_.rubber_band_length_m = 0.0;
-        status_bar_text_ = "Paño de reparto de cargas creado: P" + std::to_string(pan_id) +
-                           " (" + std::to_string(n_verts) + " vértices).";
+        drawing_state_.awaiting_panyo_dir_reparto = true;
+        drawing_state_.pending_panyo_id = pan_id;
+        status_bar_text_ = "Paño P" + std::to_string(pan_id) +
+                           " (" + std::to_string(n_verts) +
+                           " vértices) creado. Haga clic sobre una arista/barra para orientar la dirección de reparto (Enter/Clic derecho para aceptar).";
         return true;
     }
     if (active_receptor_id_ == "crear_limite_por_puntos") {
@@ -1698,14 +1735,103 @@ bool AppWindow::apply_world_point_to_active_receptor(
     }
 
     // -------------------------------------------------------------------------
-    // 3. LÁMINAS, PAÑOS Y LÍMITES DE CIMENTACIÓN: introducción poligonal multiclic y borrado
+    // 3. LÁMINAS, PAÑOS Y LÍMITES DE CIMENTACIÓN: introducción poligonal multiclic, dirección de reparto y borrado
     // -------------------------------------------------------------------------
+    if (drawing_state_.awaiting_panyo_dir_reparto &&
+        (tool == "nuevo_panyo" || tool == "Panyo_Nuevo" || tool == "seleccionar_direcc_panyo")) {
+        if (const auto* pan = obra_.find_panyo(drawing_state_.pending_panyo_id);
+            pan && pan->vertices.size() >= 3) {
+            const std::uint32_t pid = pan->id;
+
+            // 3.a) Si el usuario ha hecho clic directamente sobre una barra de referencia, orientar paralelo a dicha barra
+            if (picked_entity && picked_entity->kind == cad::EntityKind::Barra) {
+                if (const auto* b = obra_.find_barra(picked_entity->entity_id)) {
+                    const auto* ni = obra_.find_nudo(b->nudo_inicial_id);
+                    const auto* nf = obra_.find_nudo(b->nudo_final_id);
+                    if (ni && nf && (nf->pos - ni->pos).norm_sq() > 1e-9) {
+                        const core::Vec3d dir_b = (nf->pos - ni->pos).normalized();
+                        obra_.set_direccion_reparto_panyo(pid, dir_b);
+                        obra_.actualizar_reparto_cargas_panyos_a_barras();
+                        if (const auto* p_upd = obra_.find_panyo(pid)) {
+                            drawing_state_.active_panyo_dir_reparto = p_upd->direccion_reparto;
+                        }
+                        drawing_state_.awaiting_panyo_dir_reparto = false;
+                        drawing_state_.pending_panyo_id = 0;
+                        status_bar_text_ = "Paño P" + std::to_string(pid) +
+                                           ": dirección de reparto alineada paralela a la Barra B" +
+                                           std::to_string(b->id) + ".";
+                        return true;
+                    }
+                }
+            }
+
+            // 3.b) Buscar si el punto clicado está próximo a una arista del paño o en su interior
+            std::size_t best_edge = 0;
+            double best_edge_dist = 1e18;
+            for (std::size_t e = 0; e < pan->vertices.size(); ++e) {
+                const auto& a = pan->vertices[e];
+                const auto& b = pan->vertices[(e + 1) % pan->vertices.size()];
+                const core::Vec3d ab = b - a;
+                const double lsq = ab.norm_sq();
+                const double t = (lsq > 1e-12) ? std::clamp((world_pt - a).dot(ab) / lsq, 0.0, 1.0) : 0.0;
+                const double d = (world_pt - (a + ab * t)).norm();
+                if (d < best_edge_dist) {
+                    best_edge_dist = d;
+                    best_edge = e;
+                }
+            }
+
+            model::Lamina3d dummy_lam{};
+            dummy_lam.vertices = pan->vertices;
+            const bool inside_pan = model::ShellElementEngine::es_punto_interior_lamina(dummy_lam, world_pt, 0.35);
+
+            if (best_edge_dist <= 0.45) {
+                obra_.set_direccion_reparto_por_arista_panyo(pid, best_edge);
+                obra_.actualizar_reparto_cargas_panyos_a_barras();
+                if (const auto* p_upd = obra_.find_panyo(pid)) {
+                    drawing_state_.active_panyo_dir_reparto = p_upd->direccion_reparto;
+                }
+                drawing_state_.awaiting_panyo_dir_reparto = false;
+                drawing_state_.pending_panyo_id = 0;
+                status_bar_text_ = "Paño P" + std::to_string(pid) +
+                                   ": dirección de reparto alineada con la arista #" +
+                                   std::to_string(best_edge + 1) + ".";
+                return true;
+            }
+
+            if (inside_pan || tool == "seleccionar_direcc_panyo") {
+                core::Vec3d ctr{0.0, 0.0, 0.0};
+                for (const auto& v : pan->vertices) ctr = ctr + v;
+                ctr = ctr * (1.0 / static_cast<double>(pan->vertices.size()));
+                core::Vec3d v_dir = world_pt - ctr;
+                if (v_dir.norm_sq() < 1e-6) {
+                    obra_.set_direccion_reparto_por_arista_panyo(pid, best_edge);
+                } else {
+                    obra_.set_direccion_reparto_panyo(pid, v_dir.normalized());
+                }
+                obra_.actualizar_reparto_cargas_panyos_a_barras();
+                if (const auto* p_upd = obra_.find_panyo(pid)) {
+                    drawing_state_.active_panyo_dir_reparto = p_upd->direccion_reparto;
+                }
+                drawing_state_.awaiting_panyo_dir_reparto = false;
+                drawing_state_.pending_panyo_id = 0;
+                status_bar_text_ = "Paño P" + std::to_string(pid) + ": dirección de reparto actualizada.";
+                return true;
+            }
+        }
+        // Si el usuario está en `nuevo_panyo` y hace clic fuera del paño recién creado,
+        // se da por confirmada la dirección actual y ese clic pasa a ser el vértice #1 del siguiente paño.
+        drawing_state_.awaiting_panyo_dir_reparto = false;
+        drawing_state_.pending_panyo_id = 0;
+    }
+
     if (tool == "lamef_nueva_lamina" || tool == "Lamina_Nueva" ||
         tool == "nuevo_panyo" || tool == "Panyo_Nuevo" ||
         tool == "crear_limite_por_puntos") {
-        // Si ya hay >= 3 vértices y el usuario hace clic sobre el primer vértice, cerrar el polígono
+        // Si ya hay >= 3 vértices y el usuario captura el primer vértice (en píxeles o distancia 3D), cerrar el polígono
         if (drawing_state_.polygon_vertices.size() >= 3 &&
-            (world_pt - drawing_state_.polygon_vertices.front()).norm() <= 0.25) {
+            (drawing_state_.snapped_to_first_polygon_vertex ||
+             (world_pt - drawing_state_.polygon_vertices.front()).norm() <= 0.25)) {
             return close_active_polygon_receptor();
         }
         // Evitar duplicar el último vértice consecutivo
@@ -2504,6 +2630,53 @@ bool AppWindow::apply_world_point_to_active_receptor(
         return false;
     }
 
+    if (tool == "lamef_mover_nudos") {
+        if (!drawing_state_.has_step1_point) {
+            const std::uint32_t lid = find_lamina_near(3.0);
+            if (lid == 0) {
+                status_bar_text_ = "Mover lámina: haga clic sobre una lámina MEF.";
+                return false;
+            }
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = lid;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Mover Lámina L" + std::to_string(lid) + ": punto base fijado. Indique posición destino.";
+            return true;
+        } else {
+            const std::uint32_t lid = drawing_state_.step1_nudo_id;
+            const core::Vec3d delta = world_pt - drawing_state_.step1_world_pos;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+            if (delta.norm_sq() < 1e-10) return false;
+            push_obra_undo_snapshot("Mover lámina MEF");
+            const bool ok = obra_.move_lamina(lid, delta);
+            status_bar_text_ = "Lámina L" + std::to_string(lid) + " desplazada.";
+            return ok;
+        }
+    }
+
+    if (tool == "lamef_unir") {
+        const std::uint32_t lid = find_lamina_near(3.0);
+        if (lid == 0) return false;
+        if (!drawing_state_.has_step1_point) {
+            drawing_state_.has_step1_point = true;
+            drawing_state_.step1_nudo_id = lid;
+            status_bar_text_ = "Unir láminas: primera lámina L" + std::to_string(lid) + " seleccionada. Seleccione segunda lámina coplanar.";
+            return true;
+        } else {
+            const std::uint32_t l1 = drawing_state_.step1_nudo_id;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.step1_nudo_id = 0;
+            if (l1 == lid) return false;
+            push_obra_undo_snapshot("Unir láminas MEF");
+            const auto merged_id = obra_.unir_laminas(l1, lid);
+            status_bar_text_ = "Láminas L" + std::to_string(l1) + " y L" + std::to_string(lid) +
+                               " unidas en L" + std::to_string(merged_id) + ".";
+            return merged_id != 0;
+        }
+    }
+
     if (tool == "lamef_dividir" || tool == "lamef_invertir_eje_z" || tool == "lamef_discretizacion" ||
         tool == "lamef_desc_seccion" || tool == "lamef_material" || tool == "lamef_enrase" ||
         tool == "lamef_vinc_int_aristas" || tool == "lamef_vinc_ext_aristas" ||
@@ -2533,28 +2706,226 @@ bool AppWindow::apply_world_point_to_active_receptor(
         return open_propiedades_lamina_mef_dialog(lid);
     }
 
+    if (tool == "mover_panyo") {
+        if (!drawing_state_.has_step1_point) {
+            const std::uint32_t pid = find_panyo_near(3.0);
+            if (pid == 0) {
+                status_bar_text_ = "mover_panyo: haga clic sobre un paño existente.";
+                return false;
+            }
+            drawing_state_.has_step1_point = true;
+            drawing_state_.pending_panyo_id = pid;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Mover Paño P" + std::to_string(pid) + ": punto base fijado. Indique posición destino.";
+            return true;
+        } else {
+            const std::uint32_t pid = drawing_state_.pending_panyo_id;
+            const core::Vec3d delta = world_pt - drawing_state_.step1_world_pos;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.pending_panyo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+            if (delta.norm_sq() < 1e-10) return false;
+            push_obra_undo_snapshot("Mover paño 3D");
+            const bool ok = obra_.move_panyo(pid, delta);
+            if (ok) {
+                obra_.actualizar_reparto_cargas_panyos_a_barras();
+                status_bar_text_ = "Paño P" + std::to_string(pid) + " movido Δ = (" +
+                                   FormatDoubleCompact(delta.x) + ", " + FormatDoubleCompact(delta.y) + ", " +
+                                   FormatDoubleCompact(delta.z) + ") m y reparto actualizado.";
+            }
+            return ok;
+        }
+    }
+
+    if (tool == "copiar_superficies_carga") {
+        if (!drawing_state_.has_step1_point) {
+            const std::uint32_t src_pid = find_panyo_near(3.0);
+            if (src_pid == 0) {
+                status_bar_text_ = "copiar_superficies_carga: haga clic sobre el paño origen con cargas superficiales.";
+                return false;
+            }
+            bool has_loads = false;
+            for (const auto& cs : obra_.estructura().cargas_superficiales) {
+                if (cs.panyo_id == src_pid) { has_loads = true; break; }
+            }
+            if (!has_loads) {
+                status_bar_text_ = "El Paño P" + std::to_string(src_pid) + " no contiene cargas superficiales para copiar.";
+                return false;
+            }
+            drawing_state_.has_step1_point = true;
+            drawing_state_.pending_panyo_id = src_pid;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Copiar cargas superficiales desde Paño P" + std::to_string(src_pid) +
+                               ": haga clic en el paño destino o posición desplazada.";
+            return true;
+        } else {
+            const std::uint32_t src_pid = drawing_state_.pending_panyo_id;
+            const core::Vec3d base_pt = drawing_state_.step1_world_pos;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.pending_panyo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+
+            std::uint32_t dst_pid = find_panyo_near(3.0);
+            if (dst_pid == 0) dst_pid = src_pid;
+            const core::Vec3d delta = (dst_pid == src_pid) ? (world_pt - base_pt) : core::Vec3d{0.0, 0.0, 0.0};
+
+            std::vector<std::uint32_t> src_load_ids;
+            for (const auto& cs : obra_.estructura().cargas_superficiales) {
+                if (cs.panyo_id == src_pid) {
+                    src_load_ids.push_back(cs.id);
+                }
+            }
+            if (src_load_ids.empty()) return false;
+
+            push_obra_undo_snapshot("Copiar superficies de carga");
+            std::size_t copied = 0;
+            for (std::uint32_t cid : src_load_ids) {
+                if (obra_.copiar_carga_superficial_panyo(cid, dst_pid, delta) != 0) {
+                    ++copied;
+                }
+            }
+            obra_.actualizar_reparto_cargas_panyos_a_barras();
+            status_bar_text_ = "Copiadas " + std::to_string(copied) + " carga(s) superficial(es) desde P" +
+                               std::to_string(src_pid) + " a P" + std::to_string(dst_pid) + " y reparto actualizado.";
+            return copied > 0;
+        }
+    }
+
+    if (tool == "mover_superficie_carga") {
+        if (!drawing_state_.has_step1_point) {
+            const std::uint32_t src_pid = find_panyo_near(3.0);
+            if (src_pid == 0) {
+                status_bar_text_ = "mover_superficie_carga: haga clic sobre un paño con cargas superficiales.";
+                return false;
+            }
+            bool has_loads = false;
+            for (const auto& cs : obra_.estructura().cargas_superficiales) {
+                if (cs.panyo_id == src_pid) { has_loads = true; break; }
+            }
+            if (!has_loads) {
+                status_bar_text_ = "El Paño P" + std::to_string(src_pid) + " no contiene cargas superficiales para mover.";
+                return false;
+            }
+            drawing_state_.has_step1_point = true;
+            drawing_state_.pending_panyo_id = src_pid;
+            drawing_state_.step1_world_pos = world_pt;
+            status_bar_text_ = "Mover superficie de carga de Paño P" + std::to_string(src_pid) +
+                               ": indique nuevo punto o paño destino.";
+            return true;
+        } else {
+            const std::uint32_t src_pid = drawing_state_.pending_panyo_id;
+            const core::Vec3d delta = world_pt - drawing_state_.step1_world_pos;
+            drawing_state_.has_step1_point = false;
+            drawing_state_.pending_panyo_id = 0;
+            drawing_state_.rubber_band_length_m = 0.0;
+
+            const std::uint32_t dst_pid = find_panyo_near(3.0);
+            push_obra_undo_snapshot("Mover superficie de carga");
+            std::size_t moved = 0;
+            for (auto& cs : obra_.estructura_mut().cargas_superficiales) {
+                if (cs.panyo_id == src_pid) {
+                    if (dst_pid != 0 && dst_pid != src_pid) {
+                        cs.panyo_id = dst_pid;
+                    }
+                    obra_.mover_carga_superficial_panyo(cs.id, delta);
+                    ++moved;
+                }
+            }
+            if (moved > 0) {
+                obra_.actualizar_reparto_cargas_panyos_a_barras();
+                status_bar_text_ = "Movidas " + std::to_string(moved) + " superficie(s) de carga (Δ = " +
+                                   FormatDoubleCompact(delta.x) + ", " + FormatDoubleCompact(delta.y) + ", " +
+                                   FormatDoubleCompact(delta.z) + " m) y reparto actualizado.";
+                return true;
+            }
+            return false;
+        }
+    }
+
+    if (tool == "activar_desactivar_cargas_superf_barra") {
+        const std::uint32_t bid = find_barra_near(0.95);
+        if (bid == 0) {
+            status_bar_text_ = "activar_desactivar_cargas_superf_barra: haga clic sobre una barra interior o de borde de un paño.";
+            return false;
+        }
+        const auto* b_ptr = obra_.find_barra(bid);
+        if (!b_ptr) return false;
+
+        push_obra_undo_snapshot("Activar/desactivar reparto superficial en barra");
+        std::size_t toggled_panels = 0;
+        bool now_active = false;
+        for (const auto& pan : obra_.estructura().panyos) {
+            model::Panyo3d probe = pan;
+            probe.barras_excluidas_reparto.clear();
+            probe.barras_activas_reparto.clear();
+            probe.tipo_reparto = model::TipoRepartoPanyo::BidireccionalIsotropo;
+            if (model::PanelLoadDistributionEngine::es_barra_candidata_portante_en_panyo(
+                    probe, *b_ptr, obra_.estructura().nudos, 0.25)) {
+                obra_.activar_desactivar_carga_superficial_barra(pan.id, bid);
+                now_active = !obra_.es_barra_excluida_en_algun_panyo(bid);
+                ++toggled_panels;
+            }
+        }
+        if (toggled_panels == 0 && !obra_.estructura().panyos.empty()) {
+            const std::uint32_t pid = obra_.estructura().panyos.front().id;
+            obra_.activar_desactivar_carga_superficial_barra(pid, bid);
+            now_active = !obra_.es_barra_excluida_en_algun_panyo(bid);
+            toggled_panels = 1;
+        }
+        if (toggled_panels > 0) {
+            obra_.actualizar_reparto_cargas_panyos_a_barras();
+            status_bar_text_ = "Barra B" + std::to_string(bid) + ": reparto tributario de cargas superficiales " +
+                               (now_active ? "ACTIVADO" : "EXCLUIDO") + " en " +
+                               std::to_string(toggled_panels) + " paño(s).";
+            return true;
+        }
+        return false;
+    }
+
     if (tool == "dividir_panyo" || tool == "seleccionar_direcc_panyo" || tool == "editar_panyo") {
         const std::uint32_t pid = find_panyo_near(3.0);
         if (pid == 0) return false;
-        push_obra_undo_snapshot(tool);
         if (tool == "dividir_panyo") {
             const auto* p = obra_.find_panyo(pid);
             if (p && p->vertices.size() >= 4) {
-                const auto pair_ids = obra_.dividir_panyo(pid, 0, 2);
+                push_obra_undo_snapshot(tool);
+                const auto pair_ids = obra_.dividir_panyo(pid, 0, p->vertices.size() / 2);
                 status_bar_text_ = "Paño P" + std::to_string(pid) + " dividido en P" +
                                    std::to_string(pair_ids.first) + " y P" + std::to_string(pair_ids.second) + ".";
                 return pair_ids.first != 0;
             }
+            return false;
         }
         if (tool == "seleccionar_direcc_panyo") {
-            if (auto* pm = obra_.find_panyo_mut(pid)) {
-                const core::Vec3d cur = pm->direccion_reparto;
-                const core::Vec3d next_dir = (std::abs(cur.x) >= std::abs(cur.y))
-                                                 ? core::Vec3d{0.0, 1.0, 0.0}
-                                                 : core::Vec3d{1.0, 0.0, 0.0};
-                obra_.set_direccion_reparto_panyo(pid, next_dir);
+            if (const auto* pm = obra_.find_panyo(pid); pm && pm->vertices.size() >= 3) {
+                push_obra_undo_snapshot(tool);
+                // Encontrar si el clic fue próximo a una arista concreta; si es cerca del centro, rotar 90° en el plano
+                std::size_t best_e = 0;
+                double best_d = 1e18;
+                for (std::size_t e = 0; e < pm->vertices.size(); ++e) {
+                    const auto& va = pm->vertices[e];
+                    const auto& vb = pm->vertices[(e + 1) % pm->vertices.size()];
+                    const core::Vec3d ab = vb - va;
+                    const double lsq = ab.norm_sq();
+                    const double t = (lsq > 1e-12) ? std::clamp((world_pt - va).dot(ab) / lsq, 0.0, 1.0) : 0.0;
+                    const double d = (world_pt - (va + ab * t)).norm();
+                    if (d < best_d) {
+                        best_d = d;
+                        best_e = e;
+                    }
+                }
+                if (best_d <= 0.45) {
+                    obra_.set_direccion_reparto_por_arista_panyo(pid, best_e);
+                } else {
+                    const auto axes = model::ShellElementEngine::calcular_ejes_locales_lamina(pm->vertices);
+                    const core::Vec3d next_dir = axes.w.cross(pm->direccion_reparto).normalized();
+                    obra_.set_direccion_reparto_panyo(pid, next_dir);
+                }
                 obra_.actualizar_reparto_cargas_panyos_a_barras();
-                status_bar_text_ = "Paño P" + std::to_string(pid) + ": dirección de reparto conmutada y cargas repartidas.";
+                drawing_state_.awaiting_panyo_dir_reparto = true;
+                drawing_state_.pending_panyo_id = pid;
+                status_bar_text_ = "Paño P" + std::to_string(pid) +
+                                   ": dirección de reparto actualizada (haga clic en una arista/barra para alinear exactamente o Enter para confirmar).";
                 return true;
             }
         }
@@ -2674,19 +3045,103 @@ bool AppWindow::handle_viewport_left_click(int screen_x, int screen_y, int viewp
         const auto cat_filter = build_category_filter();
         picker_.rebuild_index(obra_, cat_filter);
         if (active_receptor_id_ == "lamef_borrar" || active_receptor_id_ == "Lamina_Borrar" ||
+            active_receptor_id_ == "lamef_mover_nudos" || active_receptor_id_ == "lamef_unir" ||
             active_receptor_id_ == "nueva_carga_lamina" || active_receptor_id_ == "editar_carga_lamina" ||
             active_receptor_id_ == "borrar_cargas_laminas" || active_receptor_id_ == "editar_hipotesis_cargas_laminas" ||
             active_receptor_id_ == "activar_desactiva_pp_lamina") {
             picked = picker_.pick_lamina(obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 16.0, cat_filter);
-        } else if (active_receptor_id_ == "borrar_panyo" || active_receptor_id_ == "Panyo_Borrar" ||
-                   active_receptor_id_ == "nueva_superficie_carga" || active_receptor_id_ == "editar_superficie_carga" ||
-                   active_receptor_id_ == "borrar_superficie_carga" || active_receptor_id_ == "Editar_hipotesis_superficie_carga") {
+        } else if (!drawing_state_.awaiting_panyo_dir_reparto &&
+                   (active_receptor_id_ == "borrar_panyo" || active_receptor_id_ == "Panyo_Borrar" ||
+                    active_receptor_id_ == "editar_panyo" || active_receptor_id_ == "mover_panyo" ||
+                    active_receptor_id_ == "dividir_panyo" || active_receptor_id_ == "seleccionar_direcc_panyo" ||
+                    active_receptor_id_ == "nueva_superficie_carga" || active_receptor_id_ == "editar_superficie_carga" ||
+                    active_receptor_id_ == "borrar_superficie_carga" || active_receptor_id_ == "Editar_hipotesis_superficie_carga" ||
+                    active_receptor_id_ == "copiar_superficies_carga" || active_receptor_id_ == "mover_superficie_carga")) {
             picked = picker_.pick_panyo(obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 16.0, cat_filter);
         } else {
             picked = picker_.pick_entity(obra_, screen_x, screen_y, av->camera, viewport_w, viewport_h, 14.0, cat_filter);
         }
     }
     return apply_world_point_to_active_receptor(snap.world_pos, picked);
+}
+
+bool AppWindow::create_panyo_from_closed_bar_contour(const core::Vec3d& interior_pt) {
+    if (!obra_.abierta()) {
+        return false;
+    }
+    core::Plane3d wp{{0.0, 0.0, 1.0}, -drawing_state_.cota_trabajo_actual_m};
+    if (const auto* av = mdi_manager_.active_view()) {
+        wp = av->work_plane;
+    }
+    const auto contour = obra_.detectar_contorno_cerrado_barras_en_punto(interior_pt, wp, 0.35);
+    if (!contour.has_value() || contour->size() < 3) {
+        return false;
+    }
+    push_obra_undo_snapshot("Crear Paño 3D desde recinto cerrado de barras");
+    const auto pan_id = obra_.add_panyo(
+        *contour,
+        drawing_state_.active_panyo_dir_reparto,
+        docking_.panel_capas().capa_activa_id);
+    drawing_state_.polygon_vertices.clear();
+    drawing_state_.snapped_to_first_polygon_vertex = false;
+    drawing_state_.awaiting_panyo_dir_reparto = true;
+    drawing_state_.pending_panyo_id = pan_id;
+    status_bar_text_ = "Paño P" + std::to_string(pan_id) + " detectado automáticamente desde contorno cerrado de barras (" +
+                       std::to_string(contour->size()) + " vértices). Indique dirección de reparto o Enter.";
+    return pan_id != 0;
+}
+
+bool AppWindow::handle_viewport_double_click(int screen_x, int screen_y, int viewport_w, int viewport_h) {
+    if (!obra_.abierta()) {
+        return false;
+    }
+    if ((active_receptor_id_ == "lamef_nueva_lamina" || active_receptor_id_ == "Lamina_Nueva" ||
+         active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo" ||
+         active_receptor_id_ == "crear_limite_por_puntos") &&
+        drawing_state_.polygon_vertices.size() >= 3) {
+        return close_active_polygon_receptor();
+    }
+    if ((active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo") &&
+        drawing_state_.polygon_vertices.empty() && viewport_w > 0 && viewport_h > 0) {
+        const auto snap = update_viewport_cursor(screen_x, screen_y, viewport_w, viewport_h);
+        if (create_panyo_from_closed_bar_contour(snap.world_pos)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AppWindow::handle_global_enter_key() {
+    if (!obra_.abierta()) {
+        return false;
+    }
+    if ((active_receptor_id_ == "lamef_nueva_lamina" || active_receptor_id_ == "Lamina_Nueva" ||
+         active_receptor_id_ == "nuevo_panyo" || active_receptor_id_ == "Panyo_Nuevo" ||
+         active_receptor_id_ == "crear_limite_por_puntos") &&
+        drawing_state_.polygon_vertices.size() >= 3) {
+        return close_active_polygon_receptor();
+    }
+    if (drawing_state_.awaiting_panyo_dir_reparto) {
+        const std::uint32_t pid = drawing_state_.pending_panyo_id;
+        drawing_state_.awaiting_panyo_dir_reparto = false;
+        drawing_state_.pending_panyo_id = 0;
+        status_bar_text_ = "Paño P" + std::to_string(pid) + ": dirección de reparto confirmada.";
+        return true;
+    }
+    return false;
+}
+
+cad::LoadVisualScene3d AppWindow::build_active_loads_3d_scene() const {
+    const auto& flt = dlg_plantillas_dxf_y_escalas_cargas_.filtro_tipos_carga();
+    return cad::SceneTessellator::build_loads_3d(
+        obra_,
+        0,
+        true,
+        flt.mostrar_cargas_puntuales_nudos,
+        flt.mostrar_cargas_lineales_barras,
+        flt.mostrar_cargas_superficiales_panyos,
+        flt.mostrar_cargas_laminas,
+        flt.mostrar_cargas_termicas);
 }
 
 bool AppWindow::handle_viewport_right_click() {
@@ -2698,6 +3153,13 @@ bool AppWindow::handle_viewport_right_click() {
          active_receptor_id_ == "crear_limite_por_puntos") &&
         drawing_state_.polygon_vertices.size() >= 3) {
         return close_active_polygon_receptor();
+    }
+    if (drawing_state_.awaiting_panyo_dir_reparto) {
+        const std::uint32_t pid = drawing_state_.pending_panyo_id;
+        drawing_state_.awaiting_panyo_dir_reparto = false;
+        drawing_state_.pending_panyo_id = 0;
+        status_bar_text_ = "Paño P" + std::to_string(pid) + ": dirección de reparto confirmada.";
+        return true;
     }
     if (drawing_state_.has_step1_point || !drawing_state_.polygon_vertices.empty()) {
         cancel_interactive_tool_step();
@@ -2899,18 +3361,22 @@ bool AppWindow::open_panyo_dialog_for_active_receptor(std::uint32_t panyo_id) {
     if (std::find(target_ids.begin(), target_ids.end(), panyo_id) == target_ids.end()) {
         target_ids.insert(target_ids.begin(), panyo_id);
     }
-    if (active_receptor_id_ == "nueva_superficie_carga" ||
+    if (active_receptor_id_ == "editar_panyo" ||
+        active_receptor_id_ == "nueva_superficie_carga" ||
         active_receptor_id_ == "editar_superficie_carga" ||
         active_receptor_id_ == "Editar_hipotesis_superficie_carga") {
         auto modo = ModoDialogoCarga::NuevaCarga;
-        if (active_receptor_id_ == "editar_superficie_carga") {
+        if (active_receptor_id_ == "editar_superficie_carga" || active_receptor_id_ == "editar_panyo") {
             modo = ModoDialogoCarga::EditarCarga;
         } else if (active_receptor_id_ == "Editar_hipotesis_superficie_carga") {
             modo = ModoDialogoCarga::CambiarHipotesis;
         }
-        dlg_carga_panyo_.load_for_panyo(obra_, panyo_id, modo, target_ids);
+        dlg_carga_panyo_.load_for_panyo(
+            obra_, panyo_id, modo, target_ids, active_receptor_id_ == "editar_panyo");
         active_modal_ = ActiveModalDialog::CargaSuperficialPanyo;
-        status_bar_text_ = "Carga superficial sobre paño — Paño P" + std::to_string(panyo_id);
+        status_bar_text_ = (active_receptor_id_ == "editar_panyo")
+                               ? ("Edición de propiedades y reparto del paño — Paño P" + std::to_string(panyo_id))
+                               : ("Carga superficial sobre paño — Paño P" + std::to_string(panyo_id));
         return true;
     }
     return false;
@@ -3559,7 +4025,11 @@ bool AppWindow::open_viewport_context_menu(int screen_x, int screen_y, int viewp
         } else if (hit.kind == cad::EntityKind::Panyo) {
             const std::string pid_s = std::to_string(hit.entity_id);
             context_menu_3d_.items = {
+                {"editar_panyo", "Editar propiedades y reparto del paño P" + pid_s, true},
+                {"seleccionar_direcc_panyo", "Cambiar dirección de reparto (P" + pid_s + ")", true},
                 {"nueva_superficie_carga", "Introducir carga superficial en paño P" + pid_s, true},
+                {"editar_superficie_carga", "Editar cargas superficiales (P" + pid_s + ")", true},
+                {"copiar_superficies_carga", "Copiar superficies de carga (P" + pid_s + ")", true},
                 {"Panyo_Borrar", "Borrar paño P" + pid_s, true}
             };
         }
@@ -4315,8 +4785,32 @@ bool AppWindow::apply_active_tool_to_current_selection() {
          tool == "editar_carga_lamina" || tool == "editar_hipotesis_cargas_laminas")) {
         return open_lamina_dialog_for_active_receptor(lam_ids.front());
     }
+    if (!bar_ids.empty() && tool == "activar_desactivar_cargas_superf_barra") {
+        push_obra_undo_snapshot("Activar/desactivar reparto superficial en barras seleccionadas");
+        std::size_t toggled = 0;
+        for (std::uint32_t bid : bar_ids) {
+            const auto* bp = obra_.find_barra(bid);
+            if (!bp) continue;
+            for (const auto& pan : obra_.estructura().panyos) {
+                model::Panyo3d probe = pan;
+                probe.barras_excluidas_reparto.clear();
+                probe.barras_activas_reparto.clear();
+                probe.tipo_reparto = model::TipoRepartoPanyo::BidireccionalIsotropo;
+                if (model::PanelLoadDistributionEngine::es_barra_candidata_portante_en_panyo(
+                        probe, *bp, obra_.estructura().nudos, 0.25)) {
+                    obra_.activar_desactivar_carga_superficial_barra(pan.id, bid);
+                    ++toggled;
+                }
+            }
+        }
+        if (toggled > 0) {
+            obra_.actualizar_reparto_cargas_panyos_a_barras();
+            status_bar_text_ = "Reparto superficial conmutado en " + std::to_string(bar_ids.size()) + " barra(s) seleccionada(s).";
+            return true;
+        }
+    }
     if (!pan_ids.empty() &&
-        (tool == "nueva_superficie_carga" || tool == "editar_superficie_carga" ||
+        (tool == "editar_panyo" || tool == "nueva_superficie_carga" || tool == "editar_superficie_carga" ||
          tool == "Editar_hipotesis_superficie_carga")) {
         return open_panyo_dialog_for_active_receptor(pan_ids.front());
     }
@@ -4630,6 +5124,26 @@ std::vector<ProjectedViewportLabel2d> AppWindow::build_projected_viewport_labels
             lbl.ndc_depth_z = scr.z;
             lbl.text = pan.referencia.empty() ? ("Paño " + std::to_string(pan.id)) : pan.referencia;
             lbl.color_rgb = resolve_layer_rgb(pan.capa_id, 0x4D7C0F);
+            labels.push_back(std::move(lbl));
+        }
+    }
+
+    // 4. Fase 23 (A-064): Etiquetas numéricas proyectadas de Cargas 3D (`CargaPuntualNudo`, `CargaLinealBarra`, `CargaSuperficialPanyo`, `CargaLamina3d`)
+    if (obra_.estructura().config_vis_cargas.mostrar_cargas_visibles &&
+        obra_.estructura().config_vis_cargas.mostrar_valores_numericos) {
+        const auto loads_3d = build_active_loads_3d_scene();
+        for (const auto& ll : loads_3d.labels_3d) {
+            const core::Vec3d scr = cam.project_to_screen(ll.world_pos, viewport_w, viewport_h);
+            if (scr.z < -1.0 || scr.z > 1.0) continue;
+            ProjectedViewportLabel2d lbl{};
+            lbl.kind = ll.kind;
+            lbl.entity_id = ll.entity_id;
+            lbl.world_pos = ll.world_pos;
+            lbl.screen_x = static_cast<int>(std::round(scr.x)) + 4;
+            lbl.screen_y = static_cast<int>(std::round(scr.y)) - 10;
+            lbl.ndc_depth_z = scr.z;
+            lbl.text = ll.text;
+            lbl.color_rgb = ll.color_rgb;
             labels.push_back(std::move(lbl));
         }
     }
@@ -5524,7 +6038,13 @@ enum class GuiEditField {
     CapasNombreActiva,
     CapasColorRgbHex,
     CapasPrefijoPilares,
-    CapasPrefijoVigas
+    CapasPrefijoVigas,
+    // Fase 23 (A-064): Campos adicionales de Paño y Carga Superficial
+    CargaPanyoReferencia,
+    CargaPanyoAnchoBandaIzq,
+    CargaPanyoAnchoBandaDer,
+    CargaPanyoCoefLinealA,
+    CargaPanyoCoefLinealB
 };
 
 enum class GuiDropdownId {
@@ -5581,7 +6101,9 @@ enum class GuiDropdownId {
     // Fase 17 (A-047): Desplegables de Láminas MEF y Biblioteca de Perfiles
     LaminaMefMaterial,
     BibPerfSerieCombo,
-    BibPerfPerfilCombo
+    BibPerfPerfilCombo,
+    // Fase 23 (A-064): Desplegable de Modo de Ley Variable en Carga Superficial
+    CargaPanyoModoLey
 };
 
 struct ClickableRegion {
@@ -5827,7 +6349,7 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         &ctx->app->dimensions(),
         use_layer_cols);
 
-    // Láminas y Paños (superficies)
+    // Láminas MEF (superficies con relleno sólido translúcido)
     if (pref.dibujar_laminas_con_relleno && !tess.surface_triangles.empty()) {
         glBegin(GL_TRIANGLES);
         for (const auto& tri : tess.surface_triangles) {
@@ -5843,6 +6365,49 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
             glVertex3d(tri.v2.x, tri.v2.y, tri.v2.z);
         }
         glEnd();
+    }
+
+    // Fase 23 (A-064): Paños de reparto de cargas (`Panyo3d`) con sombreado translúcido diferenciado,
+    // flechas interiores de dirección de reparto y marcas de exclusión tributaria en barras interiores
+    if (!tess.panyo_surface_triangles.empty()) {
+        glBegin(GL_TRIANGLES);
+        for (const auto& tri : tess.panyo_surface_triangles) {
+            std::uint32_t tri_col = tri.color_rgb;
+            float alpha_pan = pref.dibujar_laminas_con_relleno ? 0.22f : 0.12f;
+            if ((ctx->selected_entity && ctx->selected_entity->kind == cad::EntityKind::Panyo &&
+                 ctx->selected_entity->entity_id == tri.entity_id) ||
+                ctx->app->is_entity_selected(cad::EntityKind::Panyo, tri.entity_id)) {
+                tri_col = 0x00E5FF;
+                alpha_pan = 0.36f;
+            }
+            GlColorFromRgbHex(tri_col, alpha_pan);
+            glVertex3d(tri.v0.x, tri.v0.y, tri.v0.z);
+            glVertex3d(tri.v1.x, tri.v1.y, tri.v1.z);
+            glVertex3d(tri.v2.x, tri.v2.y, tri.v2.z);
+        }
+        glEnd();
+    }
+    if (!tess.panyo_direction_segments.empty()) {
+        glLineWidth(2.0f);
+        glBegin(GL_LINES);
+        for (const auto& seg : tess.panyo_direction_segments) {
+            GlColorFromRgbHex(seg.color_rgb, 0.92f);
+            glVertex3d(seg.p0.x, seg.p0.y, seg.p0.z);
+            glVertex3d(seg.p1.x, seg.p1.y, seg.p1.z);
+        }
+        glEnd();
+        glLineWidth(1.0f);
+    }
+    if (!tess.excluded_tributary_bar_segments.empty()) {
+        glLineWidth(2.2f);
+        glBegin(GL_LINES);
+        for (const auto& seg : tess.excluded_tributary_bar_segments) {
+            GlColorFromRgbHex(seg.color_rgb, 0.95f);
+            glVertex3d(seg.p0.x, seg.p0.y, seg.p0.z);
+            glVertex3d(seg.p1.x, seg.p1.y, seg.p1.z);
+        }
+        glEnd();
+        glLineWidth(1.0f);
     }
 
     // Perfiles reales extruidos en 3D con sombreado direccional por normales
@@ -5986,40 +6551,40 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         }
     }
 
-    // 6. Dibujar vectores de Cargas 3D (CargaPuntualNudo y CargaLinealBarra)
-    if (ctx->show_loads_3d) {
-        glLineWidth(2.0f);
-        glColor4f(0.86f, 0.20f, 0.52f, 0.90f);
-        glBegin(GL_LINES);
-        for (const auto& cn : obra.estructura().cargas_nudos) {
-            if (const auto* n = obra.find_nudo(cn.nudo_id)) {
-                const core::Vec3d f_vec = cn.fuerzas_kn;
-                const double mag = f_vec.norm();
-                if (mag > 1e-3) {
-                    const core::Vec3d dir = f_vec / mag;
-                    const double arrow_len = std::clamp(mag * 0.025, 0.6, 2.0);
-                    const core::Vec3d tail = n->pos - dir * arrow_len;
-                    glVertex3d(tail.x, tail.y, tail.z);
-                    glVertex3d(n->pos.x, n->pos.y, n->pos.z);
-                }
+    // 6. Fase 23 (A-064): Visualización 3D completa de Cargas por Hipótesis Activa
+    //    (Prismas extruidos, cortinas lineales, flechas direccionales para Nudos, Barras, Paños y Láminas MEF)
+    if (ctx->show_loads_3d && obra.estructura().config_vis_cargas.mostrar_cargas_visibles) {
+        const auto loads_3d = ctx->app->build_active_loads_3d_scene();
+        if (pref.dibujar_cargas_con_relleno && !loads_3d.prism_triangles.empty()) {
+            glBegin(GL_TRIANGLES);
+            for (const auto& tri : loads_3d.prism_triangles) {
+                GlColorFromRgbHex(tri.color_rgb, 0.26f);
+                glVertex3d(tri.v0.x, tri.v0.y, tri.v0.z);
+                glVertex3d(tri.v1.x, tri.v1.y, tri.v1.z);
+                glVertex3d(tri.v2.x, tri.v2.y, tri.v2.z);
             }
+            glEnd();
         }
-        for (const auto& cb : obra.estructura().cargas_lineales) {
-            if (const auto* b = obra.find_barra(cb.barra_id)) {
-                const auto* ni = obra.find_nudo(b->nudo_inicial_id);
-                const auto* nf = obra.find_nudo(b->nudo_final_id);
-                if (ni && nf) {
-                    for (int k = 1; k <= 5; ++k) {
-                        const double t = static_cast<double>(k) / 6.0;
-                        const core::Vec3d p = ni->pos + (nf->pos - ni->pos) * t;
-                        const core::Vec3d tail = p + core::Vec3d{0.0, 0.0, 0.9};
-                        glVertex3d(tail.x, tail.y, tail.z);
-                        glVertex3d(p.x, p.y, p.z);
-                    }
-                }
+        if (!loads_3d.prism_wire_segments.empty()) {
+            glLineWidth(1.5f);
+            glBegin(GL_LINES);
+            for (const auto& seg : loads_3d.prism_wire_segments) {
+                GlColorFromRgbHex(seg.color_rgb, 0.88f);
+                glVertex3d(seg.p0.x, seg.p0.y, seg.p0.z);
+                glVertex3d(seg.p1.x, seg.p1.y, seg.p1.z);
             }
+            glEnd();
         }
-        glEnd();
+        if (!loads_3d.arrow_segments.empty()) {
+            glLineWidth(2.1f);
+            glBegin(GL_LINES);
+            for (const auto& seg : loads_3d.arrow_segments) {
+                GlColorFromRgbHex(seg.color_rgb, 0.96f);
+                glVertex3d(seg.p0.x, seg.p0.y, seg.p0.z);
+                glVertex3d(seg.p1.x, seg.p1.y, seg.p1.z);
+            }
+            glEnd();
+        }
         glLineWidth(1.0f);
     }
 
@@ -6175,11 +6740,15 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         }
         glEnd();
 
-        glPointSize(7.5f);
+        glPointSize(dstate.snapped_to_first_polygon_vertex ? 11.0f : 7.5f);
         glBegin(GL_POINTS);
         for (std::size_t i = 0; i < verts.size(); ++i) {
             if (i == 0) {
-                glColor3f(0.10f, 0.90f, 0.35f); // Primer vértice de cierre en verde
+                if (dstate.snapped_to_first_polygon_vertex) {
+                    glColor3f(0.15f, 1.0f, 0.40f);
+                } else {
+                    glColor3f(0.10f, 0.90f, 0.35f); // Primer vértice de cierre en verde
+                }
             } else {
                 glColor3f(0.05f, 0.78f, 1.0f);
             }
@@ -6188,6 +6757,31 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
         glEnd();
         glPointSize(1.0f);
         glLineWidth(1.0f);
+    }
+
+    // 9.2b Fase 23 (A-064): Línea guía interactiva de orientación de `direccion_reparto` tras cerrar un `Panyo3d`
+    if (dstate.awaiting_panyo_dir_reparto && dstate.pending_panyo_id != 0) {
+        if (const auto* pan = obra.find_panyo(dstate.pending_panyo_id)) {
+            if (!pan->vertices.empty()) {
+                core::Vec3d centroid{0.0, 0.0, 0.0};
+                for (const auto& v : pan->vertices) {
+                    centroid = centroid + v;
+                }
+                centroid = centroid * (1.0 / static_cast<double>(pan->vertices.size()));
+                glLineWidth(2.6f);
+                glColor4f(0.20f, 0.95f, 0.35f, 0.96f);
+                glBegin(GL_LINES);
+                glVertex3d(centroid.x, centroid.y, centroid.z + 0.02);
+                glVertex3d(dstate.current_cursor_world.x, dstate.current_cursor_world.y, dstate.current_cursor_world.z + 0.02);
+                glEnd();
+                glPointSize(8.5f);
+                glBegin(GL_POINTS);
+                glVertex3d(centroid.x, centroid.y, centroid.z + 0.02);
+                glEnd();
+                glPointSize(1.0f);
+                glLineWidth(1.0f);
+            }
+        }
     }
 
     // 9.3 Marcador visual de Snap 3D (Cuadrado = Extremo, Triángulo = Punto Medio, Cruz = Intersección/Rejilla, Rombo = Perpendicular)
@@ -6388,8 +6982,10 @@ void RenderOpenGLViewport(Win32GuiContext* ctx, int width, int height) {
 
     SwapBuffers(ctx->gl_hdc);
 
-    // 10. Fase 18 (A-049): Superposición en vivo de Etiquetas, Numeración y Referencias 3D proyectadas a coordenadas 2D de pantalla
-    if (pref.mostrar_textos_elementos || pref.mostrar_informacion_elementos) {
+    // 10. Fase 18 (A-049) + Fase 23 (A-064): Superposición en vivo de Etiquetas, Numeración, Referencias y Valores de Cargas 3D
+    if (pref.mostrar_textos_elementos || pref.mostrar_informacion_elementos ||
+        (ctx->show_loads_3d && obra.estructura().config_vis_cargas.mostrar_cargas_visibles &&
+         obra.estructura().config_vis_cargas.mostrar_valores_numericos)) {
         const auto proj_labels = ctx->app->build_projected_viewport_labels(width, height);
         if (!proj_labels.empty()) {
             HGDIOBJ old_f = SelectObject(ctx->gl_hdc, ctx->font_small ? ctx->font_small : ctx->font_ui);
@@ -6619,6 +7215,12 @@ LRESULT CALLBACK CypeAreaDibujoWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             if (ctx && ctx->app) {
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
+                const int mx = static_cast<short>(LOWORD(lparam));
+                const int my = static_cast<short>(HIWORD(lparam));
+                if (ctx->app->handle_viewport_double_click(mx, my, rc.right - rc.left, rc.bottom - rc.top)) {
+                    RefreshAllWindows(ctx);
+                    return 0;
+                }
                 if (auto* av = ctx->app->mdi_manager().active_view_mut()) {
                     av->camera.zoom_extents(ctx->app->obra().bounding_box(), rc.right - rc.left, rc.bottom - rc.top);
                 }
@@ -6685,8 +7287,7 @@ LRESULT CALLBACK CypeAreaDibujoWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                     return 0;
                 }
                 if (wparam == VK_RETURN) {
-                    if (ctx->app->drawing_state().polygon_vertices.size() >= 3) {
-                        ctx->app->handle_viewport_right_click();
+                    if (ctx->app->handle_global_enter_key()) {
                         RefreshAllWindows(ctx);
                         return 0;
                     }
@@ -8631,52 +9232,100 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::CargaSuperficialPanyo) {
-        // DIÁLOGO 16 (Fase 14 / A-037): Carga superficial sobre Paño (`DialogoCargaSuperficialPanyo`) — 580 x 430
-        const int mw = 580;
-        const int mh = 430;
+        // DIÁLOGO 16 (Fase 14 / A-037 + Fase 23 / A-064): Carga superficial y Propiedades de Paño (`DialogoCargaSuperficialPanyo`) — 680 x 560
+        const int mw = 680;
+        const int mh = 560;
         const int mx = std::max(40, (win_w - mw) / 2);
-        const int my = std::max(50, (win_h - mh) / 2);
+        const int my = std::max(36, (win_h - mh) / 2);
         RectPx mrc{mx, my, mw, mh};
         FillRectColor(hdc, mrc, {240, 240, 240});
         auto& dlg_cp = ctx->app->dlg_carga_superficial_panyo();
         auto& cs = dlg_cp.carga_mut();
         const std::uint32_t pid = dlg_cp.target_panyo_ids().empty() ? 0 : dlg_cp.target_panyo_ids().front();
-        draw_cype_title_bar(mrc, "Carga superficial en paño — Paño P" + std::to_string(pid));
+        draw_cype_title_bar(mrc, "Paño y Carga Superficial — Paño P" + std::to_string(pid) + " (" + dlg_cp.referencia_panyo() + ")");
         DrawBorderRect(hdc, mrc, {110, 20, 20});
 
-        RectPx grp_hip{mx + 12, my + 36, mw - 24, 92};
-        draw_cype_group_box(grp_hip, "Hipótesis de carga y ámbito de aplicación en el paño");
-        DrawTextUtf8(hdc, {grp_hip.x + 14, grp_hip.y + 22, 130, 22}, "Hipótesis de carga:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
-        draw_cype_combo({grp_hip.x + 150, grp_hip.y + 22, 390, 22}, GuiDropdownId::CargaPanyoHipotesis,
+        RectPx grp_hip{mx + 12, my + 34, mw - 24, 118};
+        draw_cype_group_box(grp_hip, "Hipótesis, ámbito superficial y ley de variación en el paño");
+        DrawTextUtf8(hdc, {grp_hip.x + 14, grp_hip.y + 20, 140, 22}, "Hipótesis de carga:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({grp_hip.x + 160, grp_hip.y + 20, 480, 22}, GuiDropdownId::CargaPanyoHipotesis,
                         dlg_cp.current_hipotesis_label(ctx->app->obra()), "DD_OPEN_CP_HIP");
 
-        DrawTextUtf8(hdc, {grp_hip.x + 14, grp_hip.y + 54, 130, 22}, "Ámbito superficial:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
-        draw_cype_combo({grp_hip.x + 150, grp_hip.y + 54, 390, 22}, GuiDropdownId::CargaPanyoAmbito,
+        DrawTextUtf8(hdc, {grp_hip.x + 14, grp_hip.y + 50, 140, 22}, "Ámbito superficial:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({grp_hip.x + 160, grp_hip.y + 50, 480, 22}, GuiDropdownId::CargaPanyoAmbito,
                         DialogoCargaSuperficialPanyo::nombre_ambito(dlg_cp.ambito()), "DD_OPEN_CP_AMB");
 
-        RectPx grp_q{mx + 12, my + 136, mw - 24, 128};
-        draw_cype_group_box(grp_q, "Magnitud de la carga superficial (kN/m²) y distribución variable");
-        DrawTextUtf8(hdc, {grp_q.x + 14, grp_q.y + 24, 180, 22}, "Valor principal q / q1 (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
-        draw_cype_edit_box({grp_q.x + 200, grp_q.y + 24, 100, 22}, GuiEditField::CargaPanyoValorQ, FormatDoubleCompact(cs.valor_kn_m2, 2), "EDIT_CP_Q1");
+        DrawTextUtf8(hdc, {grp_hip.x + 14, grp_hip.y + 82, 140, 22}, "Modo de ley q(x,y):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+        draw_cype_combo({grp_hip.x + 160, grp_hip.y + 82, 270, 22}, GuiDropdownId::CargaPanyoModoLey,
+                        DialogoCargaSuperficialPanyo::nombre_modo_ley_variable(dlg_cp.modo_ley_variable()), "DD_OPEN_CP_MODO_LEY");
+        draw_cype_checkbox({grp_hip.x + 444, grp_hip.y + 82, 198, 22}, dlg_cp.aplicar_carga_al_aceptar(),
+                           "Aplicar carga al aceptar", "CP_TOGGLE_APPLY_LOAD");
 
-        draw_cype_checkbox({grp_q.x + 14, grp_q.y + 56, 360, 22}, cs.es_variable,
-                           "Distribución linealmente variable por vértices (q1, q2, q3)", "CP_TOGGLE_VAR");
+        RectPx grp_q{mx + 12, my + 158, mw - 24, 118};
+        draw_cype_group_box(grp_q, "Magnitud superficial (kN/m²), coeficientes lineales y anchos de banda oblicua");
+        DrawTextUtf8(hdc, {grp_q.x + 14, grp_q.y + 22, 108, 22}, "q1 / C (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_q.x + 124, grp_q.y + 22, 86, 22}, GuiEditField::CargaPanyoValorQ, FormatDoubleCompact(cs.valor_kn_m2, 2), "EDIT_CP_Q1");
+        DrawTextUtf8(hdc, {grp_q.x + 224, grp_q.y + 22, 92, 22}, "q2 (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_q.x + 318, grp_q.y + 22, 86, 22}, GuiEditField::CargaPanyoValorQ2, FormatDoubleCompact(cs.valor_q2_kn_m2, 2), "EDIT_CP_Q2");
+        DrawTextUtf8(hdc, {grp_q.x + 418, grp_q.y + 22, 92, 22}, "q3 (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_q.x + 512, grp_q.y + 22, 86, 22}, GuiEditField::CargaPanyoValorQ3, FormatDoubleCompact(cs.valor_q3_kn_m2, 2), "EDIT_CP_Q3");
 
-        DrawTextUtf8(hdc, {grp_q.x + 14, grp_q.y + 88, 120, 22}, "Valor q2 (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
-        draw_cype_edit_box({grp_q.x + 138, grp_q.y + 88, 100, 22}, GuiEditField::CargaPanyoValorQ2, FormatDoubleCompact(cs.valor_q2_kn_m2, 2), "EDIT_CP_Q2");
-        DrawTextUtf8(hdc, {grp_q.x + 266, grp_q.y + 88, 120, 22}, "Valor q3 (kN/m²):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
-        draw_cype_edit_box({grp_q.x + 390, grp_q.y + 88, 100, 22}, GuiEditField::CargaPanyoValorQ3, FormatDoubleCompact(cs.valor_q3_kn_m2, 2), "EDIT_CP_Q3");
+        DrawTextUtf8(hdc, {grp_q.x + 14, grp_q.y + 54, 108, 22}, "Coef. A (kN/m³):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_q.x + 124, grp_q.y + 54, 86, 22}, GuiEditField::CargaPanyoCoefLinealA, FormatDoubleCompact(cs.coef_lineal_a, 3), "EDIT_CP_COEF_A");
+        DrawTextUtf8(hdc, {grp_q.x + 224, grp_q.y + 54, 108, 22}, "Coef. B (kN/m³):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_q.x + 334, grp_q.y + 54, 86, 22}, GuiEditField::CargaPanyoCoefLinealB, FormatDoubleCompact(cs.coef_lineal_b, 3), "EDIT_CP_COEF_B");
+        draw_cype_checkbox({grp_q.x + 432, grp_q.y + 54, 210, 22}, cs.es_variable,
+                           "Ley variable activa", "CP_TOGGLE_VAR");
 
-        RectPx grp_ej{mx + 12, my + 272, mw - 24, 108};
-        draw_cype_group_box(grp_ej, "Sistema de ejes y dirección (ux, uy, uz)");
-        draw_cype_radio({grp_ej.x + 14,  grp_ej.y + 22, 230, 22}, !cs.en_ejes_locales_panyo, "Ejes generales (X, Y, Z)", "CP_EJES_GEN");
-        draw_cype_radio({grp_ej.x + 260, grp_ej.y + 22, 260, 22}, cs.en_ejes_locales_panyo,  "Ejes locales del paño",   "CP_EJES_LOC");
+        DrawTextUtf8(hdc, {grp_q.x + 14, grp_q.y + 86, 128, 22}, "Banda b_izq / b_der (m):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_q.x + 148, grp_q.y + 86, 80, 22}, GuiEditField::CargaPanyoAnchoBandaIzq, FormatDoubleCompact(cs.ancho_banda_izq_m, 2), "EDIT_CP_BAND_IZQ");
+        draw_cype_edit_box({grp_q.x + 236, grp_q.y + 86, 80, 22}, GuiEditField::CargaPanyoAnchoBandaDer, FormatDoubleCompact(cs.ancho_banda_der_m, 2), "EDIT_CP_BAND_DER");
 
-        DrawTextUtf8(hdc, {grp_ej.x + 14, grp_ej.y + 58, 130, 22}, "Dirección (ux,uy,uz):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
-        draw_cype_edit_box({grp_ej.x + 148, grp_ej.y + 58, 76, 22}, GuiEditField::CargaPanyoDirX, FormatDoubleCompact(cs.direccion.x, 2), "EDIT_CP_UX");
-        draw_cype_edit_box({grp_ej.x + 232, grp_ej.y + 58, 76, 22}, GuiEditField::CargaPanyoDirY, FormatDoubleCompact(cs.direccion.y, 2), "EDIT_CP_UY");
-        draw_cype_edit_box({grp_ej.x + 316, grp_ej.y + 58, 76, 22}, GuiEditField::CargaPanyoDirZ, FormatDoubleCompact(cs.direccion.z, 2), "EDIT_CP_UZ");
-        draw_cype_button({grp_ej.x + 404, grp_ej.y + 57, 130, 24}, "Gravitatoria (-Z)", "CP_DIR_NEG_Z");
+        RectPx grp_ej{mx + 12, my + 282, mw - 24, 86};
+        draw_cype_group_box(grp_ej, "Sistema de ejes y dirección de carga (ux, uy, uz)");
+        draw_cype_radio({grp_ej.x + 14,  grp_ej.y + 20, 220, 20}, !cs.en_ejes_locales_panyo, "Ejes generales (X, Y, Z)", "CP_EJES_GEN");
+        draw_cype_radio({grp_ej.x + 250, grp_ej.y + 20, 240, 20}, cs.en_ejes_locales_panyo,  "Ejes locales del paño",   "CP_EJES_LOC");
+
+        DrawTextUtf8(hdc, {grp_ej.x + 14, grp_ej.y + 50, 130, 22}, "Dirección (ux,uy,uz):", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_ej.x + 148, grp_ej.y + 50, 76, 22}, GuiEditField::CargaPanyoDirX, FormatDoubleCompact(cs.direccion.x, 2), "EDIT_CP_UX");
+        draw_cype_edit_box({grp_ej.x + 232, grp_ej.y + 50, 76, 22}, GuiEditField::CargaPanyoDirY, FormatDoubleCompact(cs.direccion.y, 2), "EDIT_CP_UY");
+        draw_cype_edit_box({grp_ej.x + 316, grp_ej.y + 50, 76, 22}, GuiEditField::CargaPanyoDirZ, FormatDoubleCompact(cs.direccion.z, 2), "EDIT_CP_UZ");
+        draw_cype_button({grp_ej.x + 404, grp_ej.y + 49, 130, 24}, "Gravitatoria (-Z)", "CP_DIR_NEG_Z");
+
+        RectPx grp_pan{mx + 12, my + 374, mw - 24, 136};
+        draw_cype_group_box(grp_pan, "Propiedades del Paño: Referencia, Dirección de Reparto y Barras Tributarias Activas");
+        DrawTextUtf8(hdc, {grp_pan.x + 14, grp_pan.y + 22, 84, 22}, "Referencia:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_edit_box({grp_pan.x + 100, grp_pan.y + 22, 136, 22}, GuiEditField::CargaPanyoReferencia, dlg_cp.referencia_panyo(), "EDIT_CP_REF");
+        draw_cype_radio({grp_pan.x + 250, grp_pan.y + 22, 175, 22},
+                        dlg_cp.tipo_reparto_panyo() == model::TipoRepartoPanyo::Unidireccional,
+                        "Unidireccional (1 dir.)", "CP_REP_UNI");
+        draw_cype_radio({grp_pan.x + 432, grp_pan.y + 22, 210, 22},
+                        dlg_cp.tipo_reparto_panyo() == model::TipoRepartoPanyo::BidireccionalIsotropo,
+                        "Bidireccional isótropo", "CP_REP_BIDIR");
+
+        const auto& drep = dlg_cp.direccion_reparto_panyo();
+        DrawTextUtf8(hdc, {grp_pan.x + 14, grp_pan.y + 54, 290, 22},
+                     "Dir. reparto: (" + FormatDoubleCompact(drep.x, 2) + ", " +
+                     FormatDoubleCompact(drep.y, 2) + ", " + FormatDoubleCompact(drep.z, 2) + ")",
+                     {20, 62, 110}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        draw_cype_button({grp_pan.x + 312, grp_pan.y + 52, 148, 24}, "Paralela a Arista 1", "CP_DIR_ARISTA_0");
+        draw_cype_button({grp_pan.x + 468, grp_pan.y + 52, 148, 24}, "Paralela a Arista 2", "CP_DIR_ARISTA_1");
+
+        DrawTextUtf8(hdc, {grp_pan.x + 14, grp_pan.y + 86, 128, 22}, "Barras tributarias:", {20, 22, 26}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
+        int bx = grp_pan.x + 144;
+        for (std::size_t bi = 0; bi < dlg_cp.barras_candidatas_panyo().size() && bx + 64 < grp_pan.right() - 8; ++bi) {
+            const std::uint32_t bid = dlg_cp.barras_candidatas_panyo()[bi];
+            const bool excl = dlg_cp.es_barra_excluida(bid);
+            const std::string lbl = (excl ? "[X] B" : "[OK] B") + std::to_string(bid);
+            draw_cype_button({bx, grp_pan.y + 84, 62, 22}, lbl, "CP_TOG_BAR_" + std::to_string(bid), !excl);
+            bx += 66;
+        }
+        const auto& eq = dlg_cp.ultimo_equilibrio();
+        DrawTextUtf8(hdc, {grp_pan.x + 14, grp_pan.y + 111, grp_pan.width - 28, 20},
+                     "Equilibrio estático reparto: |ΔF| = " + FormatDoubleCompact(eq.error_fuerza_kn, 5) +
+                     " kN, |ΔM| = " + FormatDoubleCompact(eq.error_momento_knm, 5) + " kN·m",
+                     eq.en_equilibrio ? RgbColor{22, 101, 52} : RgbColor{153, 27, 27},
+                     DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_small);
 
         draw_cype_button({mx + mw - 196, my + mh - 36, 88, 24}, "Aceptar",  "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
@@ -11794,9 +12443,15 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
                 }
                 break;
             case GuiDropdownId::CargaPanyoAmbito:
-                for (int a = 0; a <= 3; ++a) {
+                for (int a = 0; a <= 5; ++a) {
                     items.push_back(std::string(DialogoCargaSuperficialPanyo::nombre_ambito(
                         static_cast<model::AmbitoCargaSuperficial>(a))));
+                }
+                break;
+            case GuiDropdownId::CargaPanyoModoLey:
+                for (int m = 0; m <= 3; ++m) {
+                    items.push_back(std::string(DialogoCargaSuperficialPanyo::nombre_modo_ley_variable(
+                        static_cast<model::ModoLeyVariableCargaSuperficial>(m))));
                 }
                 break;
             case GuiDropdownId::CargaLaminaTipo:
@@ -12278,6 +12933,35 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
             break;
         case GuiEditField::CargaPanyoDirZ:
             try { app.dlg_carga_superficial_panyo().carga_mut().direccion.z = std::stod(val); } catch (...) {}
+            break;
+        case GuiEditField::CargaPanyoReferencia:
+            if (!val.empty()) app.dlg_carga_superficial_panyo().set_referencia_panyo(val);
+            break;
+        case GuiEditField::CargaPanyoAnchoBandaIzq:
+            app.dlg_carga_superficial_panyo().carga_mut().ancho_banda_izq_m =
+                parse_pos_double(val, app.dlg_carga_superficial_panyo().carga().ancho_banda_izq_m);
+            break;
+        case GuiEditField::CargaPanyoAnchoBandaDer:
+            app.dlg_carga_superficial_panyo().carga_mut().ancho_banda_der_m =
+                parse_pos_double(val, app.dlg_carga_superficial_panyo().carga().ancho_banda_der_m);
+            break;
+        case GuiEditField::CargaPanyoCoefLinealA:
+            try {
+                app.dlg_carga_superficial_panyo().set_coeficientes_lineales(
+                    std::stod(val),
+                    app.dlg_carga_superficial_panyo().carga().coef_lineal_b,
+                    app.dlg_carga_superficial_panyo().valor_kn_m2(),
+                    app.dlg_carga_superficial_panyo().carga().ley_en_coordenadas_globales_xy);
+            } catch (...) {}
+            break;
+        case GuiEditField::CargaPanyoCoefLinealB:
+            try {
+                app.dlg_carga_superficial_panyo().set_coeficientes_lineales(
+                    app.dlg_carga_superficial_panyo().carga().coef_lineal_a,
+                    std::stod(val),
+                    app.dlg_carga_superficial_panyo().valor_kn_m2(),
+                    app.dlg_carga_superficial_panyo().carga().ley_en_coordenadas_globales_xy);
+            } catch (...) {}
             break;
         case GuiEditField::CargaLaminaValorQ:
             try { app.dlg_carga_lamina().set_valor_kn_m2_o_kn(std::stod(val)); } catch (...) {}
@@ -13082,9 +13766,16 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
                 break;
             }
             case GuiDropdownId::CargaPanyoAmbito: {
-                if (idx <= 3) {
+                if (idx <= 5) {
                     app.dlg_carga_superficial_panyo().set_ambito(
                         static_cast<model::AmbitoCargaSuperficial>(idx));
+                }
+                break;
+            }
+            case GuiDropdownId::CargaPanyoModoLey: {
+                if (idx <= 3) {
+                    app.dlg_carga_superficial_panyo().set_modo_ley_variable(
+                        static_cast<model::ModoLeyVariableCargaSuperficial>(idx));
                 }
                 break;
             }
@@ -13239,6 +13930,7 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
     if (action == "DD_OPEN_CB_TIPO")       { toggle_dropdown(GuiDropdownId::CargaBarraTipo); return; }
     if (action == "DD_OPEN_CP_HIP")        { toggle_dropdown(GuiDropdownId::CargaPanyoHipotesis); return; }
     if (action == "DD_OPEN_CP_AMB")        { toggle_dropdown(GuiDropdownId::CargaPanyoAmbito); return; }
+    if (action == "DD_OPEN_CP_MODO_LEY")   { toggle_dropdown(GuiDropdownId::CargaPanyoModoLey); return; }
     if (action == "DD_OPEN_CL_HIP")        { toggle_dropdown(GuiDropdownId::CargaLaminaHipotesis); return; }
     if (action == "DD_OPEN_CL_TIPO")       { toggle_dropdown(GuiDropdownId::CargaLaminaTipo); return; }
     if (action == "DD_OPEN_GP_TIP")        { toggle_dropdown(GuiDropdownId::GenPortTipologiaVano); return; }
@@ -13472,14 +14164,30 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
 
     if (action == "EDIT_CP_Q1")   { BeginEditField(ctx, GuiEditField::CargaPanyoValorQ, FormatDoubleCompact(app.dlg_carga_superficial_panyo().valor_kn_m2(), 2)); RefreshAllWindows(ctx); return; }
     if (action == "CP_TOGGLE_VAR"){ app.dlg_carga_superficial_panyo().set_es_variable(!app.dlg_carga_superficial_panyo().es_variable()); RefreshAllWindows(ctx); return; }
+    if (action == "CP_TOGGLE_APPLY_LOAD") { app.dlg_carga_superficial_panyo().set_aplicar_carga_al_aceptar(!app.dlg_carga_superficial_panyo().aplicar_carga_al_aceptar()); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CP_Q2")   { BeginEditField(ctx, GuiEditField::CargaPanyoValorQ2, FormatDoubleCompact(app.dlg_carga_superficial_panyo().valor_q2_kn_m2(), 2)); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CP_Q3")   { BeginEditField(ctx, GuiEditField::CargaPanyoValorQ3, FormatDoubleCompact(app.dlg_carga_superficial_panyo().valor_q3_kn_m2(), 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CP_COEF_A") { BeginEditField(ctx, GuiEditField::CargaPanyoCoefLinealA, FormatDoubleCompact(app.dlg_carga_superficial_panyo().carga().coef_lineal_a, 3)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CP_COEF_B") { BeginEditField(ctx, GuiEditField::CargaPanyoCoefLinealB, FormatDoubleCompact(app.dlg_carga_superficial_panyo().carga().coef_lineal_b, 3)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CP_BAND_IZQ") { BeginEditField(ctx, GuiEditField::CargaPanyoAnchoBandaIzq, FormatDoubleCompact(app.dlg_carga_superficial_panyo().carga().ancho_banda_izq_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CP_BAND_DER") { BeginEditField(ctx, GuiEditField::CargaPanyoAnchoBandaDer, FormatDoubleCompact(app.dlg_carga_superficial_panyo().carga().ancho_banda_der_m, 2)); RefreshAllWindows(ctx); return; }
     if (action == "CP_EJES_GEN")  { app.dlg_carga_superficial_panyo().set_en_ejes_locales_panyo(false); RefreshAllWindows(ctx); return; }
     if (action == "CP_EJES_LOC")  { app.dlg_carga_superficial_panyo().set_en_ejes_locales_panyo(true); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CP_UX")   { BeginEditField(ctx, GuiEditField::CargaPanyoDirX, FormatDoubleCompact(app.dlg_carga_superficial_panyo().direccion().x, 2)); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CP_UY")   { BeginEditField(ctx, GuiEditField::CargaPanyoDirY, FormatDoubleCompact(app.dlg_carga_superficial_panyo().direccion().y, 2)); RefreshAllWindows(ctx); return; }
     if (action == "EDIT_CP_UZ")   { BeginEditField(ctx, GuiEditField::CargaPanyoDirZ, FormatDoubleCompact(app.dlg_carga_superficial_panyo().direccion().z, 2)); RefreshAllWindows(ctx); return; }
     if (action == "CP_DIR_NEG_Z") { app.dlg_carga_superficial_panyo().set_direccion({0.0, 0.0, -1.0}); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_CP_REF")  { BeginEditField(ctx, GuiEditField::CargaPanyoReferencia, app.dlg_carga_superficial_panyo().referencia_panyo()); RefreshAllWindows(ctx); return; }
+    if (action == "CP_REP_UNI")   { app.dlg_carga_superficial_panyo().set_tipo_reparto_panyo(model::TipoRepartoPanyo::Unidireccional); RefreshAllWindows(ctx); return; }
+    if (action == "CP_REP_BIDIR") { app.dlg_carga_superficial_panyo().set_tipo_reparto_panyo(model::TipoRepartoPanyo::BidireccionalIsotropo); RefreshAllWindows(ctx); return; }
+    if (action == "CP_DIR_ARISTA_0") { app.dlg_carga_superficial_panyo().seleccionar_direccion_reparto_por_arista(app.obra(), 0); RefreshAllWindows(ctx); return; }
+    if (action == "CP_DIR_ARISTA_1") { app.dlg_carga_superficial_panyo().seleccionar_direccion_reparto_por_arista(app.obra(), 1); RefreshAllWindows(ctx); return; }
+    if (action.rfind("CP_TOG_BAR_", 0) == 0) {
+        const std::uint32_t bid = static_cast<std::uint32_t>(std::stoul(action.substr(11)));
+        app.dlg_carga_superficial_panyo().toggle_barra_excluida(bid);
+        RefreshAllWindows(ctx);
+        return;
+    }
 
     if (action == "EDIT_CL_Q")    { BeginEditField(ctx, GuiEditField::CargaLaminaValorQ, FormatDoubleCompact(app.dlg_carga_lamina().valor_kn_m2_o_kn(), 2)); RefreshAllWindows(ctx); return; }
     if (action == "CL_EJES_GEN")  { app.dlg_carga_lamina().set_sistema_ejes(model::SistemaEjesCarga::Generales); RefreshAllWindows(ctx); return; }
@@ -14870,7 +15578,7 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             app.open_barra_dialog_for_active_receptor(ctx->selected_entity->entity_id);
         } else if (ctx->selected_entity->kind == cad::EntityKind::Panyo &&
                    (cmd_id == "nueva_superficie_carga" || cmd_id == "editar_superficie_carga" ||
-                    cmd_id == "Editar_hipotesis_superficie_carga")) {
+                    cmd_id == "Editar_hipotesis_superficie_carga" || cmd_id == "editar_panyo")) {
             app.open_panyo_dialog_for_active_receptor(ctx->selected_entity->entity_id);
         } else if (ctx->selected_entity->kind == cad::EntityKind::Lamina &&
                    (cmd_id == "nueva_carga_lamina" || cmd_id == "editar_carga_lamina" ||
@@ -15037,6 +15745,14 @@ LRESULT CALLBACK CypeAplicacionWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
                     ctx->app->confirm_exact_coordinates_dialog();
                     RefreshAllWindows(ctx);
                     return 0;
+                }
+                if (wparam == VK_RETURN &&
+                    ctx->active_edit_field == GuiEditField::None &&
+                    ctx->app->active_modal_dialog() == ActiveModalDialog::None) {
+                    if (ctx->app->handle_global_enter_key()) {
+                        RefreshAllWindows(ctx);
+                        return 0;
+                    }
                 }
                 if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && ctx->active_edit_field == GuiEditField::None) {
                     if (wparam == 'Z') {

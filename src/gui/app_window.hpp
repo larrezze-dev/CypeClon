@@ -175,6 +175,12 @@ struct InteractiveDrawingState {
   // Estado poligonal multiclic para `Lamina_Nueva` (`lamef_nueva_lamina`) y
   // `Panyo_Nuevo` (`nuevo_panyo`)
   std::vector<core::Vec3d> polygon_vertices;
+  bool snapped_to_first_polygon_vertex{false};
+
+  // Fase 23 (A-064): Paso interactivo de dirección de reparto y operaciones de 2 pasos sobre Paños y Cargas Superficiales
+  bool awaiting_panyo_dir_reparto{false};
+  std::uint32_t pending_panyo_id{0};
+  std::size_t pending_panyo_vertex_idx{0};
 
   // Estado del cuadro interactivo / modal de entrada exacta de coordenadas
   // (X,Y,Z) o incrementos (dX,dY,dZ)
@@ -608,7 +614,12 @@ public:
                                          int viewport_w, int viewport_h);
   bool handle_viewport_left_click(int screen_x, int screen_y, int viewport_w,
                                   int viewport_h);
+  bool handle_viewport_double_click(int screen_x = 0, int screen_y = 0,
+                                    int viewport_w = 0, int viewport_h = 0);
   bool handle_viewport_right_click();
+  bool handle_global_enter_key();
+  bool create_panyo_from_closed_bar_contour(const core::Vec3d &interior_pt);
+  cad::LoadVisualScene3d build_active_loads_3d_scene() const;
   bool apply_exact_coordinate_input(const core::Vec3d &coords_or_delta,
                                     bool is_relative = false);
   bool apply_exact_coordinate_expression(std::string_view expr);

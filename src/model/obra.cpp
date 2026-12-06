@@ -178,6 +178,18 @@ std::uint32_t Obra::add_panyo(const std::vector<core::Vec3d> &vertices,
                               std::uint32_t capa_id) {
   const std::uint32_t assigned_id = estructura_.next_panyo_id++;
   Panyo3d pan{assigned_id, vertices, dir_reparto, capa_id};
+  pan.referencia = "Paño " + std::to_string(assigned_id);
+  if (vertices.size() >= 3) {
+    const auto axes = ShellElementEngine::calcular_ejes_locales_lamina(vertices);
+    core::Vec3d d_proj = dir_reparto - axes.w * dir_reparto.dot(axes.w);
+    if (d_proj.norm_sq() < 1e-12) {
+      d_proj = axes.u;
+    } else {
+      d_proj = d_proj.normalized();
+    }
+    pan.direccion_reparto = d_proj;
+    pan.angulo_reparto_rad = std::atan2(d_proj.dot(axes.v), d_proj.dot(axes.u));
+  }
   estructura_.panyos.push_back(std::move(pan));
   return assigned_id;
 }
@@ -229,6 +241,8 @@ std::uint32_t Obra::add_carga_superficial_panyo(
                              direccion,
                              en_ejes_locales_panyo,
                              std::string(descripcion_zona)};
+  csup.sistema_ejes = en_ejes_locales_panyo ? SistemaEjesCarga::LocalesElemento
+                                            : SistemaEjesCarga::Generales;
   estructura_.cargas_superficiales.push_back(std::move(csup));
   return assigned_id;
 }
@@ -1302,6 +1316,18 @@ bool Obra::move_panyo(std::uint32_t panyo_id, const core::Vec3d &delta) {
   for (auto &v : p->vertices) {
     v = v + delta;
   }
+  for (auto &cs : estructura_.cargas_superficiales) {
+    if (cs.panyo_id == panyo_id) {
+      for (auto &pt : cs.poligono_zona) {
+        pt = pt + delta;
+      }
+      cs.punto_banda_a = cs.punto_banda_a + delta;
+      cs.punto_banda_b = cs.punto_banda_b + delta;
+      for (auto &pr : cs.puntos_referencia_q) {
+        pr = pr + delta;
+      }
+    }
+  }
   return true;
 }
 
@@ -1310,8 +1336,426 @@ bool Obra::set_direccion_reparto_panyo(std::uint32_t panyo_id,
   Panyo3d *p = find_panyo_mut(panyo_id);
   if (!p || direccion.norm_sq() < 1e-12)
     return false;
+  if (p->vertices.size() >= 3) {
+    const auto axes =
+        ShellElementEngine::calcular_ejes_locales_lamina(p->vertices);
+    core::Vec3d d_proj = direccion - axes.w * direccion.dot(axes.w);
+    if (d_proj.norm_sq() > 1e-12) {
+      d_proj = d_proj.normalized();
+      p->direccion_reparto = d_proj;
+      p->angulo_reparto_rad =
+          std::atan2(d_proj.dot(axes.v), d_proj.dot(axes.u));
+      return true;
+    }
+  }
   p->direccion_reparto = direccion.normalized();
   return true;
+}
+
+bool Obra::set_tipo_reparto_panyo(std::uint32_t panyo_id,
+                                  TipoRepartoPanyo tipo) {
+  Panyo3d *p = find_panyo_mut(panyo_id);
+  if (!p)
+    return false;
+  p->tipo_reparto = tipo;
+  return true;
+}
+
+bool Obra::set_angulo_reparto_panyo(std::uint32_t panyo_id, double angulo_rad) {
+  Panyo3d *p = find_panyo_mut(panyo_id);
+  if (!p || p->vertices.size() < 3)
+    return false;
+  const auto axes =
+      ShellElementEngine::calcular_ejes_locales_lamina(p->vertices);
+  const double c = std::cos(angulo_rad);
+  const double s = std::sin(angulo_rad);
+  p->angulo_reparto_rad = angulo_rad;
+  p->direccion_reparto = (axes.u * c + axes.v * s).normalized();
+  return true;
+}
+
+bool Obra::set_direccion_reparto_por_arista_panyo(std::uint32_t panyo_id,
+                                                  std::size_t arista_index) {
+  Panyo3d *p = find_panyo_mut(panyo_id);
+  if (!p || p->vertices.size() < 3)
+    return false;
+  const std::size_t n = p->vertices.size();
+  const std::size_t i0 = arista_index % n;
+  const std::size_t i1 = (i0 + 1) % n;
+  const core::Vec3d edge = p->vertices[i1] - p->vertices[i0];
+  if (edge.norm_sq() < 1e-12)
+    return false;
+  return set_direccion_reparto_panyo(panyo_id, edge.normalized());
+}
+
+bool Obra::activar_desactivar_carga_superficial_barra(
+    std::uint32_t panyo_id, std::uint32_t barra_id,
+    std::optional<bool> forzar_activa) {
+  Panyo3d *p = find_panyo_mut(panyo_id);
+  if (!p || !find_barra(barra_id))
+    return false;
+
+  const auto it_exc = std::find(p->barras_excluidas_reparto.begin(),
+                                p->barras_excluidas_reparto.end(), barra_id);
+  const bool estaba_excluida = (it_exc != p->barras_excluidas_reparto.end());
+  bool activar = estaba_excluida;
+  if (forzar_activa.has_value()) {
+    activar = *forzar_activa;
+  }
+
+  if (activar) {
+    if (estaba_excluida) {
+      p->barras_excluidas_reparto.erase(it_exc);
+    }
+    if (!p->barras_activas_reparto.empty() &&
+        std::find(p->barras_activas_reparto.begin(),
+                  p->barras_activas_reparto.end(),
+                  barra_id) == p->barras_activas_reparto.end()) {
+      p->barras_activas_reparto.push_back(barra_id);
+    }
+  } else {
+    if (!estaba_excluida) {
+      p->barras_excluidas_reparto.push_back(barra_id);
+    }
+    if (!p->barras_activas_reparto.empty()) {
+      p->barras_activas_reparto.erase(
+          std::remove(p->barras_activas_reparto.begin(),
+                      p->barras_activas_reparto.end(), barra_id),
+          p->barras_activas_reparto.end());
+    }
+  }
+  if (!estructura_.cargas_superficiales.empty()) {
+    actualizar_reparto_cargas_panyos_a_barras();
+  }
+  return true;
+}
+
+bool Obra::es_barra_activa_en_reparto_panyo(
+    std::uint32_t panyo_id, std::uint32_t barra_id) const noexcept {
+  const Panyo3d *p = find_panyo(panyo_id);
+  const Barra3d *b = find_barra(barra_id);
+  if (!p || !b)
+    return false;
+  return PanelLoadDistributionEngine::es_barra_candidata_portante_en_panyo(
+      *p, *b, estructura_.nudos);
+}
+
+bool Obra::es_barra_excluida_en_algun_panyo(
+    std::uint32_t barra_id) const noexcept {
+  for (const auto &p : estructura_.panyos) {
+    if (std::find(p.barras_excluidas_reparto.begin(),
+                  p.barras_excluidas_reparto.end(),
+                  barra_id) != p.barras_excluidas_reparto.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::optional<std::vector<core::Vec3d>>
+Obra::detectar_contorno_cerrado_barras_en_punto(
+    const core::Vec3d &punto_interior_3d, const core::Plane3d &plano_trabajo,
+    double tolerancia_plano_m) const {
+  if (estructura_.barras.size() < 3) {
+    return std::nullopt;
+  }
+
+  // Determinar base ortonormal del plano (u, v, w) alrededor de punto_interior_3d
+  core::Vec3d w = (plano_trabajo.normal.norm_sq() > 1e-12)
+                      ? plano_trabajo.normal.normalized()
+                      : core::Vec3d{0.0, 0.0, 1.0};
+  core::Vec3d ref =
+      (std::abs(w.z) < 0.9) ? core::Vec3d{0.0, 0.0, 1.0} : core::Vec3d{1.0, 0.0, 0.0};
+  core::Vec3d u = (ref - w * ref.dot(w)).normalized();
+  core::Vec3d v = w.cross(u).normalized();
+
+  auto to_2d = [&](const core::Vec3d &pt) noexcept -> core::Vec2d {
+    const core::Vec3d d = pt - punto_interior_3d;
+    return {d.dot(u), d.dot(v)};
+  };
+
+  // Recopilar nudos y barras coplanares al punto interior
+  struct PlanarHalfEdge {
+    std::uint32_t from_nid;
+    std::uint32_t to_nid;
+    double angle;
+    std::size_t rev_idx;
+    bool visited{false};
+  };
+
+  std::unordered_map<std::uint32_t, core::Vec3d> nudo_pos_3d;
+  std::unordered_map<std::uint32_t, core::Vec2d> nudo_pos_2d;
+  std::vector<PlanarHalfEdge> half_edges;
+  std::unordered_map<std::uint32_t, std::vector<std::size_t>> adj_out;
+
+  for (const auto &b : estructura_.barras) {
+    if (b.es_tirante) {
+      continue; // Ignorar diagonales de tirantes para detectar el recuadro estructural limpio
+    }
+    const Nudo3d *n1 = find_nudo(b.nudo_inicial_id);
+    const Nudo3d *n2 = find_nudo(b.nudo_final_id);
+    if (!n1 || !n2 || n1->id == n2->id)
+      continue;
+
+    const double d1 = std::abs((n1->pos - punto_interior_3d).dot(w));
+    const double d2 = std::abs((n2->pos - punto_interior_3d).dot(w));
+    if (d1 > tolerancia_plano_m || d2 > tolerancia_plano_m)
+      continue;
+
+    const core::Vec2d p1 = to_2d(n1->pos);
+    const core::Vec2d p2 = to_2d(n2->pos);
+    if (p1.distance_to(p2) < 1e-4)
+      continue;
+
+    nudo_pos_3d[n1->id] = n1->pos;
+    nudo_pos_3d[n2->id] = n2->pos;
+    nudo_pos_2d[n1->id] = p1;
+    nudo_pos_2d[n2->id] = p2;
+
+    const std::size_t idx_ab = half_edges.size();
+    const std::size_t idx_ba = idx_ab + 1;
+    half_edges.push_back({n1->id, n2->id, std::atan2(p2.y - p1.y, p2.x - p1.x),
+                          idx_ba, false});
+    half_edges.push_back({n2->id, n1->id, std::atan2(p1.y - p2.y, p1.x - p2.x),
+                          idx_ab, false});
+    adj_out[n1->id].push_back(idx_ab);
+    adj_out[n2->id].push_back(idx_ba);
+  }
+
+  if (half_edges.size() < 6) {
+    return std::nullopt;
+  }
+
+  for (auto &[nid, outs] : adj_out) {
+    (void)nid;
+    std::sort(outs.begin(), outs.end(),
+              [&](std::size_t a, std::size_t b) {
+                return half_edges[a].angle < half_edges[b].angle;
+              });
+  }
+
+  const core::Vec2d query_pt{0.0, 0.0}; // punto_interior_3d es el origen en 2D
+  double best_area = 1e18;
+  std::vector<core::Vec3d> best_loop_3d;
+
+  for (std::size_t start_he = 0; start_he < half_edges.size(); ++start_he) {
+    if (half_edges[start_he].visited)
+      continue;
+
+    std::vector<std::uint32_t> cycle_nids;
+    std::size_t cur = start_he;
+    bool closed = false;
+    std::size_t steps = 0;
+
+    while (!half_edges[cur].visited && steps++ <= half_edges.size()) {
+      half_edges[cur].visited = true;
+      cycle_nids.push_back(half_edges[cur].from_nid);
+      const std::uint32_t v_nid = half_edges[cur].to_nid;
+      const std::size_t rev = half_edges[cur].rev_idx;
+      const auto &outs = adj_out[v_nid];
+      if (outs.empty())
+        break;
+      auto it = std::find(outs.begin(), outs.end(), rev);
+      if (it == outs.end())
+        break;
+      const std::size_t pos =
+          static_cast<std::size_t>(std::distance(outs.begin(), it));
+      // Giro más cerrado a la izquierda (cara interior mínima en sentido antihorario)
+      const std::size_t next_he = outs[(pos + outs.size() - 1) % outs.size()];
+      if (next_he == start_he) {
+        closed = true;
+        break;
+      }
+      cur = next_he;
+    }
+
+    if (!closed || cycle_nids.size() < 3)
+      continue;
+
+    // Eliminar colas/antenas internas si algún nudo se repitió
+    std::vector<core::Vec2d> poly2d;
+    std::vector<core::Vec3d> poly3d;
+    for (std::uint32_t nid : cycle_nids) {
+      poly2d.push_back(nudo_pos_2d[nid]);
+      poly3d.push_back(nudo_pos_3d[nid]);
+    }
+
+    double area2 = 0.0;
+    for (std::size_t i = 0; i < poly2d.size(); ++i) {
+      const auto &a = poly2d[i];
+      const auto &b = poly2d[(i + 1) % poly2d.size()];
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    const double signed_area = 0.5 * area2;
+    if (signed_area <= 1e-4) {
+      continue; // Cara exterior infinita o degenerada
+    }
+
+    // Comprobar punto interior por ray-casting 2D
+    bool inside = false;
+    for (std::size_t i = 0, j = poly2d.size() - 1; i < poly2d.size(); j = i++) {
+      const bool inter = ((poly2d[i].y > query_pt.y) != (poly2d[j].y > query_pt.y)) &&
+                         (query_pt.x < (poly2d[j].x - poly2d[i].x) *
+                                               (query_pt.y - poly2d[i].y) /
+                                               ((poly2d[j].y - poly2d[i].y) + 1e-15) +
+                                           poly2d[i].x);
+      if (inter)
+        inside = !inside;
+    }
+
+    if (inside && signed_area < best_area) {
+      const auto val =
+          ShellElementEngine::validar_contorno_poligonal_3d(poly3d, tolerancia_plano_m);
+      if (val.valido) {
+        best_area = signed_area;
+        best_loop_3d = std::move(poly3d);
+      }
+    }
+  }
+
+  if (!best_loop_3d.empty()) {
+    return best_loop_3d;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::vector<core::Vec3d>>
+Obra::detectar_contorno_cerrado_desde_barras(
+    const std::vector<std::uint32_t> &barra_ids,
+    double tolerancia_coplanar_m) const {
+  if (barra_ids.size() < 3) {
+    return std::nullopt;
+  }
+
+  struct EdgeItem {
+    std::uint32_t n1;
+    std::uint32_t n2;
+    bool used{false};
+  };
+  std::vector<EdgeItem> edges;
+  for (std::uint32_t bid : barra_ids) {
+    const Barra3d *b = find_barra(bid);
+    if (!b || b->nudo_inicial_id == b->nudo_final_id)
+      continue;
+    if (!find_nudo(b->nudo_inicial_id) || !find_nudo(b->nudo_final_id))
+      continue;
+    edges.push_back({b->nudo_inicial_id, b->nudo_final_id, false});
+  }
+  if (edges.size() < 3)
+    return std::nullopt;
+
+  std::vector<std::uint32_t> ordered_nids;
+  edges[0].used = true;
+  ordered_nids.push_back(edges[0].n1);
+  std::uint32_t cur_nid = edges[0].n2;
+  const std::uint32_t start_nid = edges[0].n1;
+
+  while (cur_nid != start_nid) {
+    ordered_nids.push_back(cur_nid);
+    bool advanced = false;
+    for (auto &ed : edges) {
+      if (ed.used)
+        continue;
+      if (ed.n1 == cur_nid) {
+        ed.used = true;
+        cur_nid = ed.n2;
+        advanced = true;
+        break;
+      }
+      if (ed.n2 == cur_nid) {
+        ed.used = true;
+        cur_nid = ed.n1;
+        advanced = true;
+        break;
+      }
+    }
+    if (!advanced) {
+      return std::nullopt;
+    }
+  }
+
+  if (ordered_nids.size() < 3) {
+    return std::nullopt;
+  }
+
+  std::vector<core::Vec3d> loop_pts;
+  loop_pts.reserve(ordered_nids.size());
+  for (std::uint32_t nid : ordered_nids) {
+    if (const Nudo3d *n = find_nudo(nid)) {
+      loop_pts.push_back(n->pos);
+    }
+  }
+  const auto val = ShellElementEngine::validar_contorno_poligonal_3d(
+      loop_pts, tolerancia_coplanar_m);
+  if (!val.valido) {
+    return std::nullopt;
+  }
+  return loop_pts;
+}
+
+std::uint32_t
+Obra::add_carga_superficial_panyo_completa(const CargaSuperficialPanyo &carga) {
+  CargaSuperficialPanyo copy = carga;
+  copy.id = estructura_.next_carga_sup_id++;
+  if (copy.en_ejes_locales_panyo &&
+      copy.sistema_ejes == SistemaEjesCarga::Generales) {
+    copy.sistema_ejes = SistemaEjesCarga::LocalesElemento;
+  } else if (copy.sistema_ejes == SistemaEjesCarga::LocalesElemento) {
+    copy.en_ejes_locales_panyo = true;
+  }
+  estructura_.cargas_superficiales.push_back(std::move(copy));
+  const std::uint32_t new_id = estructura_.cargas_superficiales.back().id;
+  actualizar_reparto_cargas_panyos_a_barras();
+  return new_id;
+}
+
+std::uint32_t Obra::copiar_carga_superficial_panyo(
+    std::uint32_t carga_id, std::uint32_t panyo_destino_id,
+    const core::Vec3d &delta) {
+  const CargaSuperficialPanyo *src = nullptr;
+  for (const auto &c : estructura_.cargas_superficiales) {
+    if (c.id == carga_id) {
+      src = &c;
+      break;
+    }
+  }
+  if (!src)
+    return 0;
+
+  CargaSuperficialPanyo copy = *src;
+  if (panyo_destino_id != 0 && find_panyo(panyo_destino_id)) {
+    copy.panyo_id = panyo_destino_id;
+  }
+  if (delta.norm_sq() > 1e-12) {
+    for (auto &pt : copy.poligono_zona) {
+      pt = pt + delta;
+    }
+    copy.punto_banda_a = copy.punto_banda_a + delta;
+    copy.punto_banda_b = copy.punto_banda_b + delta;
+    for (auto &pr : copy.puntos_referencia_q) {
+      pr = pr + delta;
+    }
+  }
+  return add_carga_superficial_panyo_completa(copy);
+}
+
+bool Obra::mover_carga_superficial_panyo(std::uint32_t carga_id,
+                                         const core::Vec3d &delta) {
+  for (auto &c : estructura_.cargas_superficiales) {
+    if (c.id == carga_id) {
+      for (auto &pt : c.poligono_zona) {
+        pt = pt + delta;
+      }
+      c.punto_banda_a = c.punto_banda_a + delta;
+      c.punto_banda_b = c.punto_banda_b + delta;
+      for (auto &pr : c.puntos_referencia_q) {
+        pr = pr + delta;
+      }
+      actualizar_reparto_cargas_panyos_a_barras();
+      return true;
+    }
+  }
+  return false;
 }
 
 std::pair<std::uint32_t, std::uint32_t>
@@ -1342,9 +1786,40 @@ Obra::dividir_panyo(std::uint32_t panyo_id, std::size_t idx_vertice_a,
 
   const core::Vec3d dir = p->direccion_reparto;
   const std::uint32_t capa = p->capa_id;
+  const TipoRepartoPanyo tipo_rep = p->tipo_reparto;
+  const auto barras_excl = p->barras_excluidas_reparto;
+  const auto barras_act = p->barras_activas_reparto;
+  std::vector<CargaSuperficialPanyo> cargas_orig;
+  for (const auto &cs : estructura_.cargas_superficiales) {
+    if (cs.panyo_id == panyo_id) {
+      cargas_orig.push_back(cs);
+    }
+  }
+
   delete_panyo(panyo_id);
   const auto id1 = add_panyo(poly1, dir, capa);
   const auto id2 = add_panyo(poly2, dir, capa);
+  if (auto *p1 = find_panyo_mut(id1)) {
+    p1->tipo_reparto = tipo_rep;
+    p1->barras_excluidas_reparto = barras_excl;
+    p1->barras_activas_reparto = barras_act;
+  }
+  if (auto *p2 = find_panyo_mut(id2)) {
+    p2->tipo_reparto = tipo_rep;
+    p2->barras_excluidas_reparto = barras_excl;
+    p2->barras_activas_reparto = barras_act;
+  }
+  for (const auto &cs : cargas_orig) {
+    CargaSuperficialPanyo c1 = cs;
+    c1.panyo_id = id1;
+    add_carga_superficial_panyo_completa(c1);
+    CargaSuperficialPanyo c2 = cs;
+    c2.panyo_id = id2;
+    add_carga_superficial_panyo_completa(c2);
+  }
+  if (!cargas_orig.empty()) {
+    actualizar_reparto_cargas_panyos_a_barras();
+  }
   return {id1, id2};
 }
 
@@ -1567,22 +2042,27 @@ void Obra::write_binary(io::BinaryWriter &writer) const {
       datos_generales_.estados_limite.comprobar_tensiones_terreno);
   writer.end_section(sec_dg);
 
-  const auto sec_ed3 = writer.begin_section("METAL3D_ESTRUCTURA", 1);
+  const auto sec_ed3 = writer.begin_section("METAL3D_ESTRUCTURA", 2);
   writer.write_u32(estructura_.next_nudo_id);
   writer.write_u32(estructura_.next_barra_id);
   writer.write_u32(static_cast<std::uint32_t>(estructura_.nudos.size()));
   for (const auto &n : estructura_.nudos) {
-    const auto blk = writer.begin_block(101, 1);
+    const auto blk = writer.begin_block(101, 2);
     writer.write_u32(n.id);
     writer.write_vec3d(n.pos);
     writer.write_string_utf8(n.referencia);
     writer.write_u8(static_cast<std::uint8_t>(n.vinc_ext));
     writer.write_bool(n.empotrado_interior);
+    writer.write_u32(n.capa_id);
+    writer.write_u8(static_cast<std::uint8_t>(n.tipo_vinc_int));
+    writer.write_f64(n.grado_empotramiento_interior);
+    writer.write_f64(n.radio_dimension_finita_m);
+    writer.write_u32(n.diafragma_id);
     writer.end_block(blk);
   }
   writer.write_u32(static_cast<std::uint32_t>(estructura_.barras.size()));
   for (const auto &b : estructura_.barras) {
-    const auto blk = writer.begin_block(102, 1);
+    const auto blk = writer.begin_block(102, 2);
     writer.write_u32(b.id);
     writer.write_u32(b.nudo_inicial_id);
     writer.write_u32(b.nudo_final_id);
@@ -1591,8 +2071,247 @@ void Obra::write_binary(io::BinaryWriter &writer) const {
     writer.write_f64(b.angulo_giro_rad);
     writer.write_bool(b.es_tirante);
     writer.write_u32(b.capa_id);
+    writer.write_u8(static_cast<std::uint8_t>(b.tipo_estructural));
+    writer.write_f64(b.desp_y_m);
+    writer.write_f64(b.desp_z_m);
+    writer.write_bool(b.solo_compresion);
+    writer.write_bool(b.incluir_peso_propio);
+    writer.write_u32(b.pieza_id);
+    writer.write_u32(b.agrupacion_id);
     writer.end_block(blk);
   }
+
+  // Bloques extendidos v2: IDs, Paños, Láminas, Hipótesis, Cargas y Visualización
+  writer.write_u32(estructura_.next_lamina_id);
+  writer.write_u32(estructura_.next_panyo_id);
+  writer.write_u32(estructura_.next_nivel_id);
+  writer.write_u32(estructura_.next_capa_id);
+  writer.write_u32(estructura_.next_hipotesis_id);
+  writer.write_u32(estructura_.next_carga_sup_id);
+  writer.write_u32(estructura_.next_carga_lin_id);
+  writer.write_u32(estructura_.next_carga_nudo_id);
+  writer.write_u32(estructura_.next_carga_lamina_id);
+
+  // Láminas 3D (tag 103)
+  writer.write_u32(static_cast<std::uint32_t>(estructura_.laminas.size()));
+  for (const auto &lam : estructura_.laminas) {
+    const auto blk = writer.begin_block(103, 1);
+    writer.write_u32(lam.id);
+    writer.write_array_vec3d(lam.vertices);
+    writer.write_f64(lam.espesor_m);
+    writer.write_string_utf8(lam.material);
+    writer.write_u32(lam.capa_id);
+    writer.write_u8(static_cast<std::uint8_t>(lam.familia_material));
+    writer.write_f64(lam.modulo_elasticidad_mpa);
+    writer.write_f64(lam.coef_poisson);
+    writer.write_f64(lam.peso_especifico_kn_m3);
+    writer.write_bool(lam.incluir_peso_propio);
+    writer.write_u8(static_cast<std::uint8_t>(lam.enrase));
+    writer.write_f64(lam.desfase_z_m);
+    writer.write_u32(lam.arista_eje_x_index);
+    writer.write_f64(lam.angulo_giro_ejes_rad);
+    writer.write_bool(lam.invertir_eje_z);
+    writer.write_f64(lam.tamano_discretizacion_m);
+    writer.write_f64(lam.factores_rigidez.axil_x);
+    writer.write_f64(lam.factores_rigidez.axil_y);
+    writer.write_f64(lam.factores_rigidez.axil_xy);
+    writer.write_f64(lam.factores_rigidez.flexion_x);
+    writer.write_f64(lam.factores_rigidez.flexion_y);
+    writer.write_f64(lam.factores_rigidez.flexion_xy);
+    writer.write_f64(lam.factores_rigidez.cortante_xz);
+    writer.write_f64(lam.factores_rigidez.cortante_yz);
+    writer.write_u32(static_cast<std::uint32_t>(lam.huecos.size()));
+    for (const auto &h : lam.huecos) {
+      writer.write_u32(h.id);
+      writer.write_array_vec3d(h.vertices);
+    }
+    writer.write_u32(static_cast<std::uint32_t>(lam.vinculaciones_aristas.size()));
+    for (const auto &va : lam.vinculaciones_aristas) {
+      writer.write_u32(va.arista_index);
+      writer.write_u8(static_cast<std::uint8_t>(va.vinc_interior));
+      writer.write_f64(va.rigidez_rotacional_arista_knm_rad_m);
+      writer.write_u8(static_cast<std::uint8_t>(va.vinc_exterior));
+      writer.write_f64(va.rigidez_elastica_lineal_kz_kn_m2);
+    }
+    writer.write_u32(static_cast<std::uint32_t>(lam.bandas_integracion.size()));
+    for (const auto &bi : lam.bandas_integracion) {
+      writer.write_u32(bi.id);
+      writer.write_string_utf8(bi.nombre);
+      writer.write_vec3d(bi.punto_inicial);
+      writer.write_vec3d(bi.punto_final);
+      writer.write_f64(bi.ancho_izquierdo_m);
+      writer.write_f64(bi.ancho_derecho_m);
+    }
+    writer.end_block(blk);
+  }
+
+  // Paños 3D (tag 104)
+  writer.write_u32(static_cast<std::uint32_t>(estructura_.panyos.size()));
+  for (const auto &pan : estructura_.panyos) {
+    const auto blk = writer.begin_block(104, 1);
+    writer.write_u32(pan.id);
+    writer.write_array_vec3d(pan.vertices);
+    writer.write_vec3d(pan.direccion_reparto);
+    writer.write_u32(pan.capa_id);
+    writer.write_string_utf8(pan.referencia);
+    writer.write_array_u32(pan.barras_activas_reparto);
+    writer.write_array_u32(pan.barras_excluidas_reparto);
+    writer.write_u8(static_cast<std::uint8_t>(pan.tipo_reparto));
+    writer.write_f64(pan.angulo_reparto_rad);
+    writer.end_block(blk);
+  }
+
+  // Hipótesis de carga (tag 105)
+  writer.write_u32(static_cast<std::uint32_t>(estructura_.hipotesis.size()));
+  for (const auto &h : estructura_.hipotesis) {
+    const auto blk = writer.begin_block(105, 1);
+    writer.write_u32(h.id);
+    writer.write_string_utf8(h.codigo);
+    writer.write_string_utf8(h.descripcion);
+    writer.write_u8(h.naturaleza);
+    writer.write_u8(h.disposicion);
+    writer.write_u8(h.categoria_uso);
+    writer.write_u32(h.grupo_incompatibilidad);
+    writer.write_bool(h.es_automatica);
+    writer.write_bool(h.actua);
+    writer.end_block(blk);
+  }
+
+  // Cargas superficiales en paños (tag 106)
+  writer.write_u32(
+      static_cast<std::uint32_t>(estructura_.cargas_superficiales.size()));
+  for (const auto &cs : estructura_.cargas_superficiales) {
+    const auto blk = writer.begin_block(106, 1);
+    writer.write_u32(cs.id);
+    writer.write_u32(cs.panyo_id);
+    writer.write_u32(cs.hipotesis_id);
+    writer.write_f64(cs.valor_kn_m2);
+    writer.write_vec3d(cs.direccion);
+    writer.write_bool(cs.en_ejes_locales_panyo);
+    writer.write_string_utf8(cs.descripcion_zona);
+    writer.write_u8(static_cast<std::uint8_t>(cs.ambito));
+    writer.write_u8(static_cast<std::uint8_t>(cs.sistema_ejes));
+    writer.write_bool(cs.es_variable);
+    writer.write_u8(static_cast<std::uint8_t>(cs.modo_ley_variable));
+    writer.write_f64(cs.valor_q2_kn_m2);
+    writer.write_f64(cs.valor_q3_kn_m2);
+    writer.write_array_vec3d(cs.poligono_zona);
+    writer.write_f64(cs.coef_lineal_a);
+    writer.write_f64(cs.coef_lineal_b);
+    writer.write_f64(cs.coef_lineal_c);
+    writer.write_bool(cs.ley_en_coordenadas_globales_xy);
+    writer.write_bool(cs.tiene_tres_puntos_referencia);
+    for (const auto &pr : cs.puntos_referencia_q) {
+      writer.write_vec3d(pr);
+    }
+    writer.write_vec3d(cs.punto_banda_a);
+    writer.write_vec3d(cs.punto_banda_b);
+    writer.write_f64(cs.ancho_banda_izq_m);
+    writer.write_f64(cs.ancho_banda_der_m);
+    writer.write_bool(cs.variar_transversal_banda);
+    writer.write_bool(cs.tiene_limites_zona_locales);
+    writer.write_f64(cs.u_min_zona_m);
+    writer.write_f64(cs.u_max_zona_m);
+    writer.write_f64(cs.v_min_zona_m);
+    writer.write_f64(cs.v_max_zona_m);
+    writer.end_block(blk);
+  }
+
+  // Cargas en láminas (tag 107)
+  writer.write_u32(
+      static_cast<std::uint32_t>(estructura_.cargas_laminas.size()));
+  for (const auto &cl : estructura_.cargas_laminas) {
+    const auto blk = writer.begin_block(107, 1);
+    writer.write_u32(cl.id);
+    writer.write_u32(cl.lamina_id);
+    writer.write_u32(cl.hipotesis_id);
+    writer.write_u8(static_cast<std::uint8_t>(cl.tipo));
+    writer.write_u8(static_cast<std::uint8_t>(cl.sistema_ejes));
+    writer.write_f64(cl.valor_kn_m2_o_kn);
+    writer.write_vec3d(cl.direccion);
+    writer.write_vec3d(cl.punto_aplicacion);
+    writer.write_array_vec3d(cl.subpoligono);
+    writer.write_f64(cl.delta_temp_uniforme_c);
+    writer.write_f64(cl.delta_temp_gradiente_c);
+    writer.end_block(blk);
+  }
+
+  // Cargas lineales/puntuales en barras (tag 108)
+  writer.write_u32(
+      static_cast<std::uint32_t>(estructura_.cargas_lineales.size()));
+  for (const auto &cb : estructura_.cargas_lineales) {
+    const auto blk = writer.begin_block(108, 1);
+    writer.write_u32(cb.id);
+    writer.write_u32(cb.barra_id);
+    writer.write_u32(cb.hipotesis_id);
+    writer.write_f64(cb.q_ini_kn_m);
+    writer.write_f64(cb.q_fin_kn_m);
+    writer.write_f64(cb.x_ini_rel);
+    writer.write_f64(cb.x_fin_rel);
+    writer.write_vec3d(cb.direccion);
+    writer.write_bool(cb.en_ejes_locales);
+    writer.write_u8(static_cast<std::uint8_t>(cb.tipo));
+    writer.write_u8(static_cast<std::uint8_t>(cb.sistema_ejes));
+    writer.write_f64(cb.delta_temp_uniforme_c);
+    writer.write_f64(cb.delta_temp_gradiente_c);
+    writer.write_f64(cb.axil_pretensado_kn);
+    writer.write_f64(cb.excentricidad_pretensado_m);
+    writer.write_bool(cb.generada_por_panyo);
+    writer.write_u32(cb.panyo_origen_id);
+    writer.end_block(blk);
+  }
+
+  // Cargas puntuales en nudos (tag 109)
+  writer.write_u32(static_cast<std::uint32_t>(estructura_.cargas_nudos.size()));
+  for (const auto &cn : estructura_.cargas_nudos) {
+    const auto blk = writer.begin_block(109, 1);
+    writer.write_u32(cn.id);
+    writer.write_u32(cn.nudo_id);
+    writer.write_u32(cn.hipotesis_id);
+    writer.write_vec3d(cn.fuerzas_kn);
+    writer.write_vec3d(cn.momentos_knm);
+    writer.write_bool(cn.tiene_desplazamiento_prescrito);
+    writer.write_vec3d(cn.desp_prescrito_m);
+    writer.write_vec3d(cn.giro_prescrito_rad);
+    writer.end_block(blk);
+  }
+
+  // Configuración de visualización de cargas (tag 110)
+  {
+    const auto blk = writer.begin_block(110, 1);
+    writer.write_u32(estructura_.config_vis_cargas.hipotesis_activa_vista_id);
+    writer.write_bool(estructura_.config_vis_cargas.mostrar_cargas_visibles);
+    writer.write_bool(estructura_.config_vis_cargas.mostrar_valores_numericos);
+    writer.write_f64(estructura_.config_vis_cargas.escala_cargas_puntuales);
+    writer.write_f64(estructura_.config_vis_cargas.escala_cargas_lineales);
+    writer.write_f64(estructura_.config_vis_cargas.escala_cargas_superficiales);
+    writer.write_f64(estructura_.config_vis_cargas.escala_cargas_termicas);
+    writer.end_block(blk);
+  }
+
+  // Capas y niveles (tag 111)
+  writer.write_u32(static_cast<std::uint32_t>(estructura_.capas.size()));
+  for (const auto &cap : estructura_.capas) {
+    const auto blk = writer.begin_block(111, 1);
+    writer.write_u32(cap.id);
+    writer.write_string_utf8(cap.nombre);
+    writer.write_bool(cap.visible);
+    writer.write_bool(cap.bloqueada);
+    writer.write_u32(cap.color_rgb);
+    writer.end_block(blk);
+  }
+  writer.write_u32(static_cast<std::uint32_t>(estructura_.niveles.size()));
+  for (const auto &niv : estructura_.niveles) {
+    const auto blk = writer.begin_block(112, 1);
+    writer.write_u32(niv.id);
+    writer.write_string_utf8(niv.nombre);
+    writer.write_f64(niv.cota_z_m);
+    writer.write_f64(niv.altura_m);
+    writer.write_u32(niv.grupo_id);
+    writer.write_bool(niv.visible);
+    writer.end_block(blk);
+  }
+
   writer.end_section(sec_ed3);
 
   const auto sec_plc = writer.begin_section("ID_CIMENTACION", 1);
@@ -1618,6 +2337,12 @@ bool Obra::read_binary(io::BinaryReader &reader) {
 
   estructura_.nudos.clear();
   estructura_.barras.clear();
+  estructura_.laminas.clear();
+  estructura_.panyos.clear();
+  estructura_.cargas_superficiales.clear();
+  estructura_.cargas_laminas.clear();
+  estructura_.cargas_lineales.clear();
+  estructura_.cargas_nudos.clear();
   cimentacion_.elementos.clear();
 
   while (!reader.eof()) {
@@ -1731,10 +2456,18 @@ bool Obra::read_binary(io::BinaryReader &reader) {
         n.vinc_ext = static_cast<VinculacionExterior>(reader.read_u8());
         n.vinc_ext_datos = DatosVinculacionExteriorNudo::from_tipo(n.vinc_ext);
         n.empotrado_interior = reader.read_bool();
-        n.tipo_vinc_int = n.empotrado_interior
-                              ? TipoVinculacionInterior::Empotrado
-                              : TipoVinculacionInterior::Articulado;
-        n.grado_empotramiento_interior = n.empotrado_interior ? 1.0 : 0.0;
+        if (blk.version >= 2) {
+          n.capa_id = reader.read_u32();
+          n.tipo_vinc_int = static_cast<TipoVinculacionInterior>(reader.read_u8());
+          n.grado_empotramiento_interior = reader.read_f64();
+          n.radio_dimension_finita_m = reader.read_f64();
+          n.diafragma_id = reader.read_u32();
+        } else {
+          n.tipo_vinc_int = n.empotrado_interior
+                                ? TipoVinculacionInterior::Empotrado
+                                : TipoVinculacionInterior::Articulado;
+          n.grado_empotramiento_interior = n.empotrado_interior ? 1.0 : 0.0;
+        }
         reader.end_block(blk);
         estructura_.nudos.push_back(std::move(n));
       }
@@ -1751,9 +2484,290 @@ bool Obra::read_binary(io::BinaryReader &reader) {
         b.angulo_giro_rad = reader.read_f64();
         b.es_tirante = reader.read_bool();
         b.capa_id = reader.read_u32();
+        if (blk.version >= 2) {
+          b.tipo_estructural = static_cast<TipoBarraEstructural>(reader.read_u8());
+          b.desp_y_m = reader.read_f64();
+          b.desp_z_m = reader.read_f64();
+          b.solo_compresion = reader.read_bool();
+          b.incluir_peso_propio = reader.read_bool();
+          b.pieza_id = reader.read_u32();
+          b.agrupacion_id = reader.read_u32();
+        }
         reader.end_block(blk);
         estructura_.barras.push_back(std::move(b));
       }
+
+      if (sec.version >= 2) {
+        estructura_.next_lamina_id = reader.read_u32();
+        estructura_.next_panyo_id = reader.read_u32();
+        estructura_.next_nivel_id = reader.read_u32();
+        estructura_.next_capa_id = reader.read_u32();
+        estructura_.next_hipotesis_id = reader.read_u32();
+        estructura_.next_carga_sup_id = reader.read_u32();
+        estructura_.next_carga_lin_id = reader.read_u32();
+        estructura_.next_carga_nudo_id = reader.read_u32();
+        estructura_.next_carga_lamina_id = reader.read_u32();
+
+        // Láminas 3D (tag 103)
+        const std::uint32_t num_lam = reader.read_u32();
+        estructura_.laminas.reserve(num_lam);
+        for (std::uint32_t i = 0; i < num_lam; ++i) {
+          const auto blk = reader.begin_block();
+          Lamina3d lam;
+          lam.id = reader.read_u32();
+          lam.vertices = reader.read_array_vec3d();
+          lam.espesor_m = reader.read_f64();
+          lam.material = reader.read_string_utf8();
+          lam.capa_id = reader.read_u32();
+          lam.familia_material = static_cast<FamiliaMaterialLamina>(reader.read_u8());
+          lam.modulo_elasticidad_mpa = reader.read_f64();
+          lam.coef_poisson = reader.read_f64();
+          lam.peso_especifico_kn_m3 = reader.read_f64();
+          lam.incluir_peso_propio = reader.read_bool();
+          lam.enrase = static_cast<EnraseLamina>(reader.read_u8());
+          lam.desfase_z_m = reader.read_f64();
+          lam.arista_eje_x_index = reader.read_u32();
+          lam.angulo_giro_ejes_rad = reader.read_f64();
+          lam.invertir_eje_z = reader.read_bool();
+          lam.tamano_discretizacion_m = reader.read_f64();
+          lam.factores_rigidez.axil_x = reader.read_f64();
+          lam.factores_rigidez.axil_y = reader.read_f64();
+          lam.factores_rigidez.axil_xy = reader.read_f64();
+          lam.factores_rigidez.flexion_x = reader.read_f64();
+          lam.factores_rigidez.flexion_y = reader.read_f64();
+          lam.factores_rigidez.flexion_xy = reader.read_f64();
+          lam.factores_rigidez.cortante_xz = reader.read_f64();
+          lam.factores_rigidez.cortante_yz = reader.read_f64();
+          const std::uint32_t num_huecos = reader.read_u32();
+          for (std::uint32_t k = 0; k < num_huecos; ++k) {
+            HuecoLamina3d h;
+            h.id = reader.read_u32();
+            h.vertices = reader.read_array_vec3d();
+            lam.huecos.push_back(std::move(h));
+          }
+          const std::uint32_t num_va = reader.read_u32();
+          for (std::uint32_t k = 0; k < num_va; ++k) {
+            VinculacionAristaLamina va;
+            va.arista_index = reader.read_u32();
+            va.vinc_interior = static_cast<TipoVinculacionInteriorArista>(reader.read_u8());
+            va.rigidez_rotacional_arista_knm_rad_m = reader.read_f64();
+            va.vinc_exterior = static_cast<VinculacionExterior>(reader.read_u8());
+            va.rigidez_elastica_lineal_kz_kn_m2 = reader.read_f64();
+            lam.vinculaciones_aristas.push_back(va);
+          }
+          const std::uint32_t num_bi = reader.read_u32();
+          for (std::uint32_t k = 0; k < num_bi; ++k) {
+            BandaIntegracionLamina bi;
+            bi.id = reader.read_u32();
+            bi.nombre = reader.read_string_utf8();
+            bi.punto_inicial = reader.read_vec3d();
+            bi.punto_final = reader.read_vec3d();
+            bi.ancho_izquierdo_m = reader.read_f64();
+            bi.ancho_derecho_m = reader.read_f64();
+            lam.bandas_integracion.push_back(std::move(bi));
+          }
+          reader.end_block(blk);
+          estructura_.laminas.push_back(std::move(lam));
+        }
+
+        // Paños 3D (tag 104)
+        const std::uint32_t num_pan = reader.read_u32();
+        estructura_.panyos.reserve(num_pan);
+        for (std::uint32_t i = 0; i < num_pan; ++i) {
+          const auto blk = reader.begin_block();
+          Panyo3d pan;
+          pan.id = reader.read_u32();
+          pan.vertices = reader.read_array_vec3d();
+          pan.direccion_reparto = reader.read_vec3d();
+          pan.capa_id = reader.read_u32();
+          pan.referencia = reader.read_string_utf8();
+          pan.barras_activas_reparto = reader.read_array_u32();
+          pan.barras_excluidas_reparto = reader.read_array_u32();
+          pan.tipo_reparto = static_cast<TipoRepartoPanyo>(reader.read_u8());
+          pan.angulo_reparto_rad = reader.read_f64();
+          reader.end_block(blk);
+          estructura_.panyos.push_back(std::move(pan));
+        }
+
+        // Hipótesis de carga (tag 105)
+        const std::uint32_t num_hip = reader.read_u32();
+        if (num_hip > 0) {
+          estructura_.hipotesis.clear();
+          estructura_.hipotesis.reserve(num_hip);
+        }
+        for (std::uint32_t i = 0; i < num_hip; ++i) {
+          const auto blk = reader.begin_block();
+          HipotesisCargaObra h;
+          h.id = reader.read_u32();
+          h.codigo = reader.read_string_utf8();
+          h.descripcion = reader.read_string_utf8();
+          h.naturaleza = reader.read_u8();
+          h.disposicion = reader.read_u8();
+          h.categoria_uso = reader.read_u8();
+          h.grupo_incompatibilidad = reader.read_u32();
+          h.es_automatica = reader.read_bool();
+          h.actua = reader.read_bool();
+          reader.end_block(blk);
+          estructura_.hipotesis.push_back(std::move(h));
+        }
+
+        // Cargas superficiales en paños (tag 106)
+        const std::uint32_t num_cs = reader.read_u32();
+        estructura_.cargas_superficiales.reserve(num_cs);
+        for (std::uint32_t i = 0; i < num_cs; ++i) {
+          const auto blk = reader.begin_block();
+          CargaSuperficialPanyo cs;
+          cs.id = reader.read_u32();
+          cs.panyo_id = reader.read_u32();
+          cs.hipotesis_id = reader.read_u32();
+          cs.valor_kn_m2 = reader.read_f64();
+          cs.direccion = reader.read_vec3d();
+          cs.en_ejes_locales_panyo = reader.read_bool();
+          cs.descripcion_zona = reader.read_string_utf8();
+          cs.ambito = static_cast<AmbitoCargaSuperficial>(reader.read_u8());
+          cs.sistema_ejes = static_cast<SistemaEjesCarga>(reader.read_u8());
+          cs.es_variable = reader.read_bool();
+          cs.modo_ley_variable = static_cast<ModoLeyVariableCargaSuperficial>(reader.read_u8());
+          cs.valor_q2_kn_m2 = reader.read_f64();
+          cs.valor_q3_kn_m2 = reader.read_f64();
+          cs.poligono_zona = reader.read_array_vec3d();
+          cs.coef_lineal_a = reader.read_f64();
+          cs.coef_lineal_b = reader.read_f64();
+          cs.coef_lineal_c = reader.read_f64();
+          cs.ley_en_coordenadas_globales_xy = reader.read_bool();
+          cs.tiene_tres_puntos_referencia = reader.read_bool();
+          for (auto &pr : cs.puntos_referencia_q) {
+            pr = reader.read_vec3d();
+          }
+          cs.punto_banda_a = reader.read_vec3d();
+          cs.punto_banda_b = reader.read_vec3d();
+          cs.ancho_banda_izq_m = reader.read_f64();
+          cs.ancho_banda_der_m = reader.read_f64();
+          cs.variar_transversal_banda = reader.read_bool();
+          cs.tiene_limites_zona_locales = reader.read_bool();
+          cs.u_min_zona_m = reader.read_f64();
+          cs.u_max_zona_m = reader.read_f64();
+          cs.v_min_zona_m = reader.read_f64();
+          cs.v_max_zona_m = reader.read_f64();
+          reader.end_block(blk);
+          estructura_.cargas_superficiales.push_back(std::move(cs));
+        }
+
+        // Cargas en láminas (tag 107)
+        const std::uint32_t num_cl = reader.read_u32();
+        estructura_.cargas_laminas.reserve(num_cl);
+        for (std::uint32_t i = 0; i < num_cl; ++i) {
+          const auto blk = reader.begin_block();
+          CargaLamina3d cl;
+          cl.id = reader.read_u32();
+          cl.lamina_id = reader.read_u32();
+          cl.hipotesis_id = reader.read_u32();
+          cl.tipo = static_cast<TipoCargaLamina>(reader.read_u8());
+          cl.sistema_ejes = static_cast<SistemaEjesCarga>(reader.read_u8());
+          cl.valor_kn_m2_o_kn = reader.read_f64();
+          cl.direccion = reader.read_vec3d();
+          cl.punto_aplicacion = reader.read_vec3d();
+          cl.subpoligono = reader.read_array_vec3d();
+          cl.delta_temp_uniforme_c = reader.read_f64();
+          cl.delta_temp_gradiente_c = reader.read_f64();
+          reader.end_block(blk);
+          estructura_.cargas_laminas.push_back(std::move(cl));
+        }
+
+        // Cargas lineales/puntuales en barras (tag 108)
+        const std::uint32_t num_cb = reader.read_u32();
+        estructura_.cargas_lineales.reserve(num_cb);
+        for (std::uint32_t i = 0; i < num_cb; ++i) {
+          const auto blk = reader.begin_block();
+          CargaLinealBarra cb;
+          cb.id = reader.read_u32();
+          cb.barra_id = reader.read_u32();
+          cb.hipotesis_id = reader.read_u32();
+          cb.q_ini_kn_m = reader.read_f64();
+          cb.q_fin_kn_m = reader.read_f64();
+          cb.x_ini_rel = reader.read_f64();
+          cb.x_fin_rel = reader.read_f64();
+          cb.direccion = reader.read_vec3d();
+          cb.en_ejes_locales = reader.read_bool();
+          cb.tipo = static_cast<TipoCargaBarra>(reader.read_u8());
+          cb.sistema_ejes = static_cast<SistemaEjesCarga>(reader.read_u8());
+          cb.delta_temp_uniforme_c = reader.read_f64();
+          cb.delta_temp_gradiente_c = reader.read_f64();
+          cb.axil_pretensado_kn = reader.read_f64();
+          cb.excentricidad_pretensado_m = reader.read_f64();
+          cb.generada_por_panyo = reader.read_bool();
+          cb.panyo_origen_id = reader.read_u32();
+          reader.end_block(blk);
+          estructura_.cargas_lineales.push_back(std::move(cb));
+        }
+
+        // Cargas puntuales en nudos (tag 109)
+        const std::uint32_t num_cn = reader.read_u32();
+        estructura_.cargas_nudos.reserve(num_cn);
+        for (std::uint32_t i = 0; i < num_cn; ++i) {
+          const auto blk = reader.begin_block();
+          CargaPuntualNudo cn;
+          cn.id = reader.read_u32();
+          cn.nudo_id = reader.read_u32();
+          cn.hipotesis_id = reader.read_u32();
+          cn.fuerzas_kn = reader.read_vec3d();
+          cn.momentos_knm = reader.read_vec3d();
+          cn.tiene_desplazamiento_prescrito = reader.read_bool();
+          cn.desp_prescrito_m = reader.read_vec3d();
+          cn.giro_prescrito_rad = reader.read_vec3d();
+          reader.end_block(blk);
+          estructura_.cargas_nudos.push_back(std::move(cn));
+        }
+
+        // Configuración de visualización de cargas (tag 110)
+        {
+          const auto blk = reader.begin_block();
+          estructura_.config_vis_cargas.hipotesis_activa_vista_id = reader.read_u32();
+          estructura_.config_vis_cargas.mostrar_cargas_visibles = reader.read_bool();
+          estructura_.config_vis_cargas.mostrar_valores_numericos = reader.read_bool();
+          estructura_.config_vis_cargas.escala_cargas_puntuales = reader.read_f64();
+          estructura_.config_vis_cargas.escala_cargas_lineales = reader.read_f64();
+          estructura_.config_vis_cargas.escala_cargas_superficiales = reader.read_f64();
+          estructura_.config_vis_cargas.escala_cargas_termicas = reader.read_f64();
+          reader.end_block(blk);
+        }
+
+        // Capas y niveles (tags 111 y 112)
+        const std::uint32_t num_capas = reader.read_u32();
+        if (num_capas > 0) {
+          estructura_.capas.clear();
+          estructura_.capas.reserve(num_capas);
+        }
+        for (std::uint32_t i = 0; i < num_capas; ++i) {
+          const auto blk = reader.begin_block();
+          EtiquetaCapa cap;
+          cap.id = reader.read_u32();
+          cap.nombre = reader.read_string_utf8();
+          cap.visible = reader.read_bool();
+          cap.bloqueada = reader.read_bool();
+          cap.color_rgb = reader.read_u32();
+          reader.end_block(blk);
+          estructura_.capas.push_back(std::move(cap));
+        }
+        const std::uint32_t num_niv = reader.read_u32();
+        if (num_niv > 0) {
+          estructura_.niveles.clear();
+          estructura_.niveles.reserve(num_niv);
+        }
+        for (std::uint32_t i = 0; i < num_niv; ++i) {
+          const auto blk = reader.begin_block();
+          NivelPlanta niv;
+          niv.id = reader.read_u32();
+          niv.nombre = reader.read_string_utf8();
+          niv.cota_z_m = reader.read_f64();
+          niv.altura_m = reader.read_f64();
+          niv.grupo_id = reader.read_u32();
+          niv.visible = reader.read_bool();
+          reader.end_block(blk);
+          estructura_.niveles.push_back(std::move(niv));
+        }
+      }
+
       reader.end_section(sec);
     } else if (sec.name == "ID_CIMENTACION") {
       cimentacion_.next_elemento_id = reader.read_u32();
@@ -1888,6 +2902,100 @@ io::JsonValue Obra::to_json() const {
     barras_arr.as_array_mut().push_back(std::move(jb));
   }
   root["barras"] = std::move(barras_arr);
+
+  auto vec3_to_json = [](const core::Vec3d &v) {
+    io::JsonValue jv = io::JsonValue::make_object();
+    jv["x"] = v.x;
+    jv["y"] = v.y;
+    jv["z"] = v.z;
+    return jv;
+  };
+  auto vec3_arr_to_json = [&](const std::vector<core::Vec3d> &pts) {
+    io::JsonValue ja = io::JsonValue::make_array();
+    for (const auto &p : pts) {
+      ja.as_array_mut().push_back(vec3_to_json(p));
+    }
+    return ja;
+  };
+
+  io::JsonValue laminas_arr = io::JsonValue::make_array();
+  for (const auto &lam : estructura_.laminas) {
+    io::JsonValue jl = io::JsonValue::make_object();
+    jl["id"] = static_cast<int>(lam.id);
+    jl["vertices"] = vec3_arr_to_json(lam.vertices);
+    jl["espesor_m"] = lam.espesor_m;
+    jl["material"] = lam.material;
+    jl["capa_id"] = static_cast<int>(lam.capa_id);
+    jl["tamano_discretizacion_m"] = lam.tamano_discretizacion_m;
+    laminas_arr.as_array_mut().push_back(std::move(jl));
+  }
+  root["laminas"] = std::move(laminas_arr);
+
+  io::JsonValue panyos_arr = io::JsonValue::make_array();
+  for (const auto &pan : estructura_.panyos) {
+    io::JsonValue jp = io::JsonValue::make_object();
+    jp["id"] = static_cast<int>(pan.id);
+    jp["referencia"] = pan.referencia;
+    jp["vertices"] = vec3_arr_to_json(pan.vertices);
+    jp["direccion_reparto"] = vec3_to_json(pan.direccion_reparto);
+    jp["capa_id"] = static_cast<int>(pan.capa_id);
+    jp["tipo_reparto"] = static_cast<int>(pan.tipo_reparto);
+    jp["angulo_reparto_rad"] = pan.angulo_reparto_rad;
+    io::JsonValue act_arr = io::JsonValue::make_array();
+    for (std::uint32_t bid : pan.barras_activas_reparto) {
+      act_arr.as_array_mut().push_back(static_cast<int>(bid));
+    }
+    jp["barras_activas_reparto"] = std::move(act_arr);
+    io::JsonValue exc_arr = io::JsonValue::make_array();
+    for (std::uint32_t bid : pan.barras_excluidas_reparto) {
+      exc_arr.as_array_mut().push_back(static_cast<int>(bid));
+    }
+    jp["barras_excluidas_reparto"] = std::move(exc_arr);
+    panyos_arr.as_array_mut().push_back(std::move(jp));
+  }
+  root["panyos"] = std::move(panyos_arr);
+
+  io::JsonValue csup_arr = io::JsonValue::make_array();
+  for (const auto &cs : estructura_.cargas_superficiales) {
+    io::JsonValue jc = io::JsonValue::make_object();
+    jc["id"] = static_cast<int>(cs.id);
+    jc["panyo_id"] = static_cast<int>(cs.panyo_id);
+    jc["hipotesis_id"] = static_cast<int>(cs.hipotesis_id);
+    jc["valor_kn_m2"] = cs.valor_kn_m2;
+    jc["direccion"] = vec3_to_json(cs.direccion);
+    jc["en_ejes_locales_panyo"] = cs.en_ejes_locales_panyo;
+    jc["descripcion_zona"] = cs.descripcion_zona;
+    jc["ambito"] = static_cast<int>(cs.ambito);
+    jc["sistema_ejes"] = static_cast<int>(cs.sistema_ejes);
+    jc["es_variable"] = cs.es_variable;
+    jc["modo_ley_variable"] = static_cast<int>(cs.modo_ley_variable);
+    jc["valor_q2_kn_m2"] = cs.valor_q2_kn_m2;
+    jc["valor_q3_kn_m2"] = cs.valor_q3_kn_m2;
+    jc["poligono_zona"] = vec3_arr_to_json(cs.poligono_zona);
+    jc["coef_lineal_a"] = cs.coef_lineal_a;
+    jc["coef_lineal_b"] = cs.coef_lineal_b;
+    jc["coef_lineal_c"] = cs.coef_lineal_c;
+    jc["ley_en_coordenadas_globales_xy"] = cs.ley_en_coordenadas_globales_xy;
+    jc["tiene_tres_puntos_referencia"] = cs.tiene_tres_puntos_referencia;
+    io::JsonValue pr_arr = io::JsonValue::make_array();
+    for (const auto &pr : cs.puntos_referencia_q) {
+      pr_arr.as_array_mut().push_back(vec3_to_json(pr));
+    }
+    jc["puntos_referencia_q"] = std::move(pr_arr);
+    jc["punto_banda_a"] = vec3_to_json(cs.punto_banda_a);
+    jc["punto_banda_b"] = vec3_to_json(cs.punto_banda_b);
+    jc["ancho_banda_izq_m"] = cs.ancho_banda_izq_m;
+    jc["ancho_banda_der_m"] = cs.ancho_banda_der_m;
+    jc["variar_transversal_banda"] = cs.variar_transversal_banda;
+    jc["tiene_limites_zona_locales"] = cs.tiene_limites_zona_locales;
+    jc["u_min_zona_m"] = cs.u_min_zona_m;
+    jc["u_max_zona_m"] = cs.u_max_zona_m;
+    jc["v_min_zona_m"] = cs.v_min_zona_m;
+    jc["v_max_zona_m"] = cs.v_max_zona_m;
+    csup_arr.as_array_mut().push_back(std::move(jc));
+  }
+  root["cargas_superficiales"] = std::move(csup_arr);
+
   return root;
 }
 
@@ -2038,6 +3146,117 @@ bool Obra::from_json(const io::JsonValue &root) {
     estructura_.barras.push_back(std::move(b));
   }
   estructura_.next_barra_id = max_bid + 1;
+
+  auto json_to_vec3 = [](const io::JsonValue &jv) -> core::Vec3d {
+    if (!jv.is_object())
+      return {0.0, 0.0, 0.0};
+    return {jv.get("x").as_number(0.0), jv.get("y").as_number(0.0),
+            jv.get("z").as_number(0.0)};
+  };
+  auto json_to_vec3_arr = [&](const io::JsonValue &ja) -> std::vector<core::Vec3d> {
+    std::vector<core::Vec3d> out;
+    if (!ja.is_array())
+      return out;
+    for (const auto &el : ja.as_array()) {
+      out.push_back(json_to_vec3(el));
+    }
+    return out;
+  };
+
+  estructura_.laminas.clear();
+  std::uint32_t max_lid = 0;
+  if (root.get("laminas").is_array()) {
+    for (const auto &jl : root.get("laminas").as_array()) {
+      Lamina3d lam;
+      lam.id = static_cast<std::uint32_t>(jl.get("id").as_int64(1));
+      lam.vertices = json_to_vec3_arr(jl.get("vertices"));
+      lam.espesor_m = jl.get("espesor_m").as_number(0.20);
+      lam.material = jl.get("material").as_string();
+      lam.capa_id = static_cast<std::uint32_t>(jl.get("capa_id").as_int64(1));
+      lam.tamano_discretizacion_m = jl.get("tamano_discretizacion_m").as_number(1.0);
+      max_lid = std::max(max_lid, lam.id);
+      estructura_.laminas.push_back(std::move(lam));
+    }
+  }
+  estructura_.next_lamina_id = max_lid + 1;
+
+  estructura_.panyos.clear();
+  std::uint32_t max_pid = 0;
+  if (root.get("panyos").is_array()) {
+    for (const auto &jp : root.get("panyos").as_array()) {
+      Panyo3d pan;
+      pan.id = static_cast<std::uint32_t>(jp.get("id").as_int64(1));
+      pan.referencia = jp.get("referencia").as_string();
+      pan.vertices = json_to_vec3_arr(jp.get("vertices"));
+      pan.direccion_reparto = json_to_vec3(jp.get("direccion_reparto"));
+      pan.capa_id = static_cast<std::uint32_t>(jp.get("capa_id").as_int64(1));
+      pan.tipo_reparto = static_cast<TipoRepartoPanyo>(jp.get("tipo_reparto").as_int64(0));
+      pan.angulo_reparto_rad = jp.get("angulo_reparto_rad").as_number(0.0);
+      if (jp.get("barras_activas_reparto").is_array()) {
+        for (const auto &bv : jp.get("barras_activas_reparto").as_array()) {
+          pan.barras_activas_reparto.push_back(static_cast<std::uint32_t>(bv.as_int64(0)));
+        }
+      }
+      if (jp.get("barras_excluidas_reparto").is_array()) {
+        for (const auto &bv : jp.get("barras_excluidas_reparto").as_array()) {
+          pan.barras_excluidas_reparto.push_back(static_cast<std::uint32_t>(bv.as_int64(0)));
+        }
+      }
+      max_pid = std::max(max_pid, pan.id);
+      estructura_.panyos.push_back(std::move(pan));
+    }
+  }
+  estructura_.next_panyo_id = max_pid + 1;
+
+  estructura_.cargas_superficiales.clear();
+  std::uint32_t max_csid = 0;
+  if (root.get("cargas_superficiales").is_array()) {
+    for (const auto &jc : root.get("cargas_superficiales").as_array()) {
+      CargaSuperficialPanyo cs;
+      cs.id = static_cast<std::uint32_t>(jc.get("id").as_int64(1));
+      cs.panyo_id = static_cast<std::uint32_t>(jc.get("panyo_id").as_int64(1));
+      cs.hipotesis_id = static_cast<std::uint32_t>(jc.get("hipotesis_id").as_int64(1));
+      cs.valor_kn_m2 = jc.get("valor_kn_m2").as_number(0.0);
+      cs.direccion = json_to_vec3(jc.get("direccion"));
+      cs.en_ejes_locales_panyo = jc.get("en_ejes_locales_panyo").as_bool(false);
+      cs.descripcion_zona = jc.get("descripcion_zona").as_string();
+      cs.ambito = static_cast<AmbitoCargaSuperficial>(jc.get("ambito").as_int64(0));
+      cs.sistema_ejes = static_cast<SistemaEjesCarga>(jc.get("sistema_ejes").as_int64(0));
+      cs.es_variable = jc.get("es_variable").as_bool(false);
+      cs.modo_ley_variable = static_cast<ModoLeyVariableCargaSuperficial>(jc.get("modo_ley_variable").as_int64(0));
+      cs.valor_q2_kn_m2 = jc.get("valor_q2_kn_m2").as_number(0.0);
+      cs.valor_q3_kn_m2 = jc.get("valor_q3_kn_m2").as_number(0.0);
+      cs.poligono_zona = json_to_vec3_arr(jc.get("poligono_zona"));
+      cs.coef_lineal_a = jc.get("coef_lineal_a").as_number(0.0);
+      cs.coef_lineal_b = jc.get("coef_lineal_b").as_number(0.0);
+      cs.coef_lineal_c = jc.get("coef_lineal_c").as_number(0.0);
+      cs.ley_en_coordenadas_globales_xy = jc.get("ley_en_coordenadas_globales_xy").as_bool(true);
+      cs.tiene_tres_puntos_referencia = jc.get("tiene_tres_puntos_referencia").as_bool(false);
+      if (jc.get("puntos_referencia_q").is_array()) {
+        const auto &arr = jc.get("puntos_referencia_q").as_array();
+        for (std::size_t k = 0; k < 3 && k < arr.size(); ++k) {
+          cs.puntos_referencia_q[k] = json_to_vec3(arr[k]);
+        }
+      }
+      cs.punto_banda_a = json_to_vec3(jc.get("punto_banda_a"));
+      cs.punto_banda_b = json_to_vec3(jc.get("punto_banda_b"));
+      cs.ancho_banda_izq_m = jc.get("ancho_banda_izq_m").as_number(0.5);
+      cs.ancho_banda_der_m = jc.get("ancho_banda_der_m").as_number(0.5);
+      cs.variar_transversal_banda = jc.get("variar_transversal_banda").as_bool(false);
+      cs.tiene_limites_zona_locales = jc.get("tiene_limites_zona_locales").as_bool(false);
+      cs.u_min_zona_m = jc.get("u_min_zona_m").as_number(0.0);
+      cs.u_max_zona_m = jc.get("u_max_zona_m").as_number(0.0);
+      cs.v_min_zona_m = jc.get("v_min_zona_m").as_number(0.0);
+      cs.v_max_zona_m = jc.get("v_max_zona_m").as_number(0.0);
+      max_csid = std::max(max_csid, cs.id);
+      estructura_.cargas_superficiales.push_back(std::move(cs));
+    }
+  }
+  estructura_.next_carga_sup_id = max_csid + 1;
+  if (!estructura_.cargas_superficiales.empty()) {
+    actualizar_reparto_cargas_panyos_a_barras();
+  }
+
   abierta_ = true;
   undo_redo_.clear();
   return true;

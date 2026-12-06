@@ -191,20 +191,18 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-progress">AUDITORÍA REA 100% COMERCIAL — 63 / 90 TAREAS ATÓMICAS COMPLETADAS (70.0%)</span>
-      <p style="margin-top: 4px;">Última actualización: Auditoría exhaustiva con REA sobre los 682 archivos de CYPE 3D 2027
-        (<code>rea_evidence/full_commercial_capabilities_spec.md</code>) e incorporación de las Fases 23 a 31 (<code>A-064</code> a <code>A-090</code>)
-        para paridad funcional 100% sin concesiones</p>
+      <span class="badge badge-progress">FASE 23 EN CURSO — 64 / 90 TAREAS ATÓMICAS COMPLETADAS (71.1%)</span>
+      <p style="margin-top: 4px;">Última actualización: Completada <code>A-064</code> (<code>P-24.1</code> / <code>T-049</code>: Flujo CAD 100% fiel de Paños y Láminas, reparto exacto en equilibrio estático, bandas oblicuas, exclusión de barras interiores y prismas 3D OpenGL de cargas superficiales)</p>
     </div>
   </header>
 
   <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
-      <div class="kpi-value">70.0%</div>
-      <div class="kpi-sub">63 completadas [x] · 0 en marcha [o] · 27 pendientes [ ] (total 90)</div>
+      <div class="kpi-value">71.1%</div>
+      <div class="kpi-sub">64 completadas [x] · 0 en marcha [o] · 26 pendientes [ ] (total 90)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 70.0%;"></div>
+        <div class="progress-fill" style="width: 71.11%;"></div>
       </div>
     </div>
     <div class="kpi-card">
@@ -225,8 +223,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites CTest &amp; Tickets (.ticktets.md)</div>
-      <div class="kpi-value">23 / 23</div>
-      <div class="kpi-sub">100% PASS en Fases 1–22 · 7 Tickets de dependencia activos (TK-001..TK-007)</div>
+      <div class="kpi-value">24 / 24</div>
+      <div class="kpi-sub">100% PASS en Fases 1–23 · 2 Tickets resueltos (TK-001, TK-002) · 5 activos</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -283,7 +281,7 @@
       <div class="phase-row"><span>Fase 22: Diálogos Modales de Análisis No Lineal/Pandeo por Barras, Visor Global de Incidencias/Empresillado y Opciones de Uniones + Encepados/Pilotes
           (T-046 a T-048)</span><span class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 23: Paños y Láminas 3D Completos, Viento 3D Global, Orografía y Nieve/Hielo (T-049 a T-051)</span><span
-          class="badge badge-pending">[ ] Pendiente</span></div>
+          class="badge badge-progress">[o] 33% En marcha (1/3)</span></div>
       <div class="phase-row"><span>Fase 24: Forjados Colaborantes, Steel Joists, Mixtos EC4/AISC, Secciones Poligonales, Malla 3D y Puente Grúa (T-052 a T-054)</span><span
           class="badge badge-pending">[ ] Pendiente</span></div>
       <div class="phase-row"><span>Fase 25: Motores Nativos Internacionales de Acero Laminado (AISC 360/341, NBR, CSA, BS, DIN, IS) y Conformado AISI S100 (T-055 a T-057)</span><span
@@ -877,9 +875,9 @@
         <tr>
           <td><strong>A-064</strong></td>
           <td>Fase 23 (P-24.1)</td>
-          <td>Flujo CAD 3D sin fricciones de Paños y Láminas (cierre por doble clic/<code>Enter</code>/clic derecho/snap en píxeles), relleno traslúcido, flecha interactiva de reparto (<code>seleccionar_direcc_panyo</code>), exclusión selectiva de barras interiores (<code>activar_desactivar_cargas_superf_barra</code>), bandas superficiales variables/oblicuas y renderizado 3D de prismas de cargas superficiales</td>
-          <td><code>panyos3d.dll</code> (<code>ev_a99712a1</code>, <code>ev_ed127309</code>, <code>ev_184e8b5d</code>), <code>ed3dlib.dll</code></td>
-          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+          <td>Flujo CAD 3D sin fricciones de Paños y Láminas (cierre por doble clic/<code>Enter</code> global/clic derecho/snap exacto en píxeles), relleno traslúcido, flecha interactiva de reparto (<code>seleccionar_direcc_panyo</code>), detección de contornos cerrados de barras, exclusión selectiva de barras interiores (<code>activar_desactivar_cargas_superf_barra</code>), bandas superficiales variables/oblicuas en equilibrio estático exacto y renderizado OpenGL 3D de prismas/cortinas/etiquetas de cargas superficiales</td>
+          <td><code>panyos3d.dll</code> (<code>ev_a99712a1</code>, <code>ev_ed127309</code>, <code>ev_184e8b5d</code>), <code>ed3dlib.dll</code> / <code>test_panels_surface_loads_phase23.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
         <tr>
           <td><strong>A-065</strong></td>

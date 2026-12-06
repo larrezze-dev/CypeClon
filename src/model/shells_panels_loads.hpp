@@ -160,6 +160,19 @@ struct MallaLamina3d {
 };
 
 /**
+ * @brief Resultado de validación geométrica 3D de un contorno poligonal (`nuevo_panyo`, `lamef_nueva_lamina`).
+ */
+struct ValidacionPoligono3d {
+    bool valido{false};
+    bool coplanar{true};
+    bool sin_autointerseccion{true};
+    double area_m2{0.0};
+    double desviacion_max_plano_m{0.0};
+    core::Plane3d plano_ajustado{};
+    std::string mensaje;
+};
+
+/**
  * @brief Motor de cálculo geométrico, mallado MEF, transformación tensorial, Von Mises y Wood-Armer de Láminas (`calcmef.dll`, `calcmallad3d.dll`).
  */
 class ShellElementEngine {
@@ -172,6 +185,19 @@ public:
     ) noexcept;
 
     static double calcular_area_poligono_3d(const std::vector<core::Vec3d>& vertices) noexcept;
+
+    static ValidacionPoligono3d validar_contorno_poligonal_3d(
+        const std::vector<core::Vec3d>& vertices,
+        double tolerancia_coplanar_m = 0.02
+    ) noexcept;
+
+    static std::vector<std::array<std::size_t, 3>> triangular_poligono_2d(
+        const std::vector<core::Vec2d>& poly_2d
+    );
+
+    static std::vector<std::array<core::Vec3d, 3>> triangular_poligono_3d(
+        const std::vector<core::Vec3d>& vertices_3d
+    );
 
     static bool es_punto_interior_lamina(
         const Lamina3d& lamina,
@@ -215,29 +241,105 @@ public:
 };
 
 // ============================================================================
-// P-07.2: Subsistema de Paños / Superficies de Carga (`panyos3d.dll`)
+// P-07.2 & P-24.1 (A-064): Subsistema de Paños / Superficies de Carga (`panyos3d.dll`)
 // ============================================================================
 
+enum class TipoRepartoPanyo : std::uint8_t {
+    Unidireccional = 0,        ///< Reparto isostático paralelo a `direccion_reparto` (`seleccionar_direcc_panyo`)
+    BidireccionalIsotropo = 1  ///< Reparto bidireccional/isótropo por celdas de Voronoi / bisectrices interiores
+};
+
 enum class AmbitoCargaSuperficial : std::uint8_t {
-    TodoElPanyo = 0,      ///< `p3dcarsup_append_uniforme_en_todo_el_panyo`
-    FranjaTodoX = 1,      ///< `p3dcarsup_append_uniforme_en_todo_x_de_panyo`
-    FranjaTodoY = 2,      ///< `p3dcarsup_append_uniforme_en_todo_y_de_panyo`
-    PoligonalEnZona = 3,  ///< `p3dcarsup_append_poligonal_uniforme` / `p3dcarsup_append_poligonal_variable`
+    TodoElPanyo = 0,          ///< `p3dcarsup_append_uniforme_en_todo_el_panyo` / `variable_en_todo_el_panyo`
+    FranjaTodoX = 1,          ///< `p3dcarsup_append_uniforme_en_todo_x_de_panyo` / `variable_en_todo_x_de_panyo`
+    FranjaTodoY = 2,          ///< `p3dcarsup_append_uniforme_en_todo_y_de_panyo` / `variable_en_todo_y_de_panyo`
+    PoligonalEnZona = 3,      ///< `p3dcarsup_append_poligonal_uniforme` / `p3dcarsup_append_poligonal_variable`
+    BandaOblicua = 4,         ///< `p3dcalc_crea_puntos_banda_oblicua`
+    ZonaRectangularLocal = 5, ///< `p3dcarsup_append_uniforme_en_zona_de_panyo` / `variable_en_zona_de_panyo`
     BandaRectangular = FranjaTodoX,
     SubPoligonoInterior = PoligonalEnZona
 };
 
+enum class ModoLeyVariableCargaSuperficial : std::uint8_t {
+    Uniforme = 0,           ///< Intensidad constante q(x,y) = q0 (`valor_kn_m2`)
+    LinealCoeficientes = 1, ///< Ley afín exacta q = q0 + a*x + b*y (+ c*z) en globales o locales (u,v)
+    TresPuntos = 2,         ///< Plano interpolado por valores (q1, q2, q3) en 3 puntos de referencia
+    DosBordesBanda = 3      ///< Variación lineal entre dos bordes (`presion_inf` -> `presion_sup`)
+};
+
 /**
- * @brief Motor de descomposición de cargas superficiales de Paños en cargas lineales sobre barras (`p3dcalsup_nousar_append_cargas_lineales_a_barras_panyo`).
+ * @brief Resultado de verificación de equilibrio estático exacto entre las cargas superficiales
+ *        de un paño y las cargas lineales trapezoidales generadas sobre las barras portantes.
+ */
+struct VerificacionEquilibrioRepartoPanyo {
+    core::Vec3d resultante_superficial_kn{0.0, 0.0, 0.0};
+    core::Vec3d resultante_barras_kn{0.0, 0.0, 0.0};
+    core::Vec3d momento_origen_superficial_knm{0.0, 0.0, 0.0};
+    core::Vec3d momento_origen_barras_knm{0.0, 0.0, 0.0};
+    double error_fuerza_kn{0.0};
+    double error_momento_knm{0.0};
+    bool en_equilibrio{false};
+};
+
+/**
+ * @brief Motor de descomposición geométrica exacta de cargas superficiales de Paños en cargas lineales
+ *        trapezoidales por tramos sobre barras (`p3dcalsup_nousar_append_cargas_lineales_a_barras_panyo`,
+ *        `p3dcalc_carga_lineal_equivalente`, `p3dcalc_crea_puntos_banda_oblicua`).
  */
 class PanelLoadDistributionEngine {
 public:
+    static std::vector<core::Vec3d> construir_puntos_banda_oblicua(
+        const core::Vec3d& punto_ini_3d,
+        const core::Vec3d& punto_fin_3d,
+        const core::Vec3d& normal_panyo,
+        double ancho_izquierdo_m,
+        double ancho_derecho_m
+    ) noexcept;
+
+    static core::Vec3d resolver_vector_unitario_global_carga(
+        const Panyo3d& panyo,
+        const CargaSuperficialPanyo& carga
+    ) noexcept;
+
+    static double evaluar_intensidad_carga_en_punto(
+        const Panyo3d& panyo,
+        const CargaSuperficialPanyo& carga,
+        const core::Vec3d& punto_3d
+    ) noexcept;
+
+    static std::vector<core::Vec3d> obtener_poligono_efectivo_carga_en_panyo(
+        const Panyo3d& panyo,
+        const CargaSuperficialPanyo& carga
+    );
+
+    static std::vector<std::array<core::Vec3d, 3>> obtener_triangulos_efectivos_carga_en_panyo(
+        const Panyo3d& panyo,
+        const CargaSuperficialPanyo& carga
+    );
+
+    static bool es_barra_candidata_portante_en_panyo(
+        const Panyo3d& panyo,
+        const Barra3d& barra,
+        const std::vector<Nudo3d>& nudos_obra,
+        double tolerancia_coplanar_m = 0.15
+    ) noexcept;
+
     static std::vector<CargaLinealBarra> descomponer_cargas_panyo_en_barras(
         const Panyo3d& panyo,
         const std::vector<CargaSuperficialPanyo>& cargas_panyo,
         const std::vector<Barra3d>& barras_obra,
         const std::vector<Nudo3d>& nudos_obra,
         double tolerancia_coplanar_m = 0.15
+    );
+
+    static VerificacionEquilibrioRepartoPanyo verificar_equilibrio_estatico_reparto(
+        const Panyo3d& panyo,
+        const std::vector<CargaSuperficialPanyo>& cargas_panyo,
+        const std::vector<CargaLinealBarra>& cargas_barras_generadas,
+        const std::vector<Barra3d>& barras_obra,
+        const std::vector<Nudo3d>& nudos_obra,
+        std::uint32_t filtro_hipotesis_id = 0,
+        double tolerancia_error = 1.0e-6
     );
 };
 

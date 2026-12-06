@@ -881,9 +881,10 @@ public:
         const model::Obra& obra,
         std::uint32_t panyo_id,
         ModoDialogoCarga modo = ModoDialogoCarga::NuevaCarga,
-        std::vector<std::uint32_t> target_ids = {}
+        std::vector<std::uint32_t> target_ids = {},
+        bool editar_propiedades_panyo = false
     );
-    bool apply_to_obra(model::Obra& obra) const;
+    bool apply_to_obra(model::Obra& obra);
 
     const std::vector<std::uint32_t>& target_panyo_ids() const noexcept { return target_panyo_ids_; }
     void set_target_panyo_ids(std::vector<std::uint32_t> ids) { target_panyo_ids_ = std::move(ids); }
@@ -899,37 +900,105 @@ public:
     void seleccionar_hipotesis_por_codigo(const model::Obra& obra, std::string_view codigo_o_texto);
 
     double valor_kn_m2() const noexcept { return carga_.valor_kn_m2; }
-    void set_valor_kn_m2(double q) noexcept { carga_.valor_kn_m2 = q; }
+    void set_valor_kn_m2(double q) noexcept { carga_.valor_kn_m2 = q; aplicar_carga_al_aceptar_ = true; }
 
     bool en_ejes_locales_panyo() const noexcept { return carga_.en_ejes_locales_panyo; }
-    void set_en_ejes_locales_panyo(bool loc) noexcept { carga_.en_ejes_locales_panyo = loc; }
+    void set_en_ejes_locales_panyo(bool loc) noexcept {
+        carga_.en_ejes_locales_panyo = loc;
+        carga_.sistema_ejes = loc ? model::SistemaEjesCarga::LocalesElemento : model::SistemaEjesCarga::Generales;
+    }
+
+    model::SistemaEjesCarga sistema_ejes() const noexcept { return carga_.sistema_ejes; }
+    void set_sistema_ejes(model::SistemaEjesCarga s) noexcept {
+        carga_.sistema_ejes = s;
+        carga_.en_ejes_locales_panyo = (s == model::SistemaEjesCarga::LocalesElemento);
+    }
 
     const core::Vec3d& direccion() const noexcept { return carga_.direccion; }
     void set_direccion(const core::Vec3d& dir) noexcept;
 
     model::AmbitoCargaSuperficial ambito() const noexcept { return carga_.ambito; }
-    void set_ambito(model::AmbitoCargaSuperficial amb) noexcept { carga_.ambito = amb; }
+    void set_ambito(model::AmbitoCargaSuperficial amb) noexcept { carga_.ambito = amb; aplicar_carga_al_aceptar_ = true; }
 
     bool es_variable() const noexcept { return carga_.es_variable; }
-    void set_es_variable(bool var) noexcept { carga_.es_variable = var; }
+    void set_es_variable(bool var) noexcept {
+        carga_.es_variable = var;
+        if (var && carga_.modo_ley_variable == model::ModoLeyVariableCargaSuperficial::Uniforme) {
+            carga_.modo_ley_variable = model::ModoLeyVariableCargaSuperficial::DosBordesBanda;
+        } else if (!var) {
+            carga_.modo_ley_variable = model::ModoLeyVariableCargaSuperficial::Uniforme;
+        }
+        aplicar_carga_al_aceptar_ = true;
+    }
+
+    model::ModoLeyVariableCargaSuperficial modo_ley_variable() const noexcept { return carga_.modo_ley_variable; }
+    void set_modo_ley_variable(model::ModoLeyVariableCargaSuperficial m) noexcept {
+        carga_.modo_ley_variable = m;
+        carga_.es_variable = (m != model::ModoLeyVariableCargaSuperficial::Uniforme);
+        aplicar_carga_al_aceptar_ = true;
+    }
 
     double valor_q2_kn_m2() const noexcept { return carga_.valor_q2_kn_m2; }
-    void set_valor_q2_kn_m2(double q2) noexcept { carga_.valor_q2_kn_m2 = q2; }
+    void set_valor_q2_kn_m2(double q2) noexcept { carga_.valor_q2_kn_m2 = q2; aplicar_carga_al_aceptar_ = true; }
 
     double valor_q3_kn_m2() const noexcept { return carga_.valor_q3_kn_m2; }
-    void set_valor_q3_kn_m2(double q3) noexcept { carga_.valor_q3_kn_m2 = q3; }
+    void set_valor_q3_kn_m2(double q3) noexcept { carga_.valor_q3_kn_m2 = q3; aplicar_carga_al_aceptar_ = true; }
+
+    void set_banda_oblicua(
+        const core::Vec3d& punto_a,
+        const core::Vec3d& punto_b,
+        double ancho_izq_m,
+        double ancho_der_m,
+        bool variar_transversal = false
+    ) noexcept;
+
+    void set_limites_zona_locales(double u_min_m, double u_max_m, double v_min_m, double v_max_m) noexcept;
+    void set_coeficientes_lineales(double a, double b, double c = 0.0, bool globales_xy = true) noexcept;
+
+    // Fase 23 (A-064): Propiedades del Paño (`editar_panyo`, `seleccionar_direcc_panyo`, `activar_desactivar_cargas_superf_barra`)
+    bool modificar_propiedades_panyo() const noexcept { return modificar_propiedades_panyo_; }
+    void set_modificar_propiedades_panyo(bool v) noexcept { modificar_propiedades_panyo_ = v; }
+
+    bool aplicar_carga_al_aceptar() const noexcept { return aplicar_carga_al_aceptar_; }
+    void set_aplicar_carga_al_aceptar(bool v) noexcept { aplicar_carga_al_aceptar_ = v; }
+
+    const std::string& referencia_panyo() const noexcept { return referencia_panyo_; }
+    void set_referencia_panyo(std::string ref) { referencia_panyo_ = std::move(ref); modificar_propiedades_panyo_ = true; }
+
+    model::TipoRepartoPanyo tipo_reparto_panyo() const noexcept { return tipo_reparto_panyo_; }
+    void set_tipo_reparto_panyo(model::TipoRepartoPanyo t) noexcept { tipo_reparto_panyo_ = t; modificar_propiedades_panyo_ = true; }
+
+    const core::Vec3d& direccion_reparto_panyo() const noexcept { return direccion_reparto_panyo_; }
+    void set_direccion_reparto_panyo(const core::Vec3d& d) noexcept;
+    void seleccionar_direccion_reparto_por_arista(const model::Obra& obra, std::size_t arista_idx);
+
+    const std::vector<std::uint32_t>& barras_candidatas_panyo() const noexcept { return barras_candidatas_panyo_; }
+    const std::vector<std::uint32_t>& barras_excluidas_panyo() const noexcept { return barras_excluidas_panyo_; }
+    bool es_barra_excluida(std::uint32_t barra_id) const noexcept;
+    void toggle_barra_excluida(std::uint32_t barra_id);
+
+    const model::VerificacionEquilibrioRepartoPanyo& ultimo_equilibrio() const noexcept { return ultimo_equilibrio_; }
 
     model::CargaSuperficialPanyo& carga_mut() noexcept { return carga_; }
     const model::CargaSuperficialPanyo& carga() const noexcept { return carga_; }
 
     std::string current_hipotesis_label(const model::Obra& obra) const;
     static std::string_view nombre_ambito(model::AmbitoCargaSuperficial amb) noexcept;
+    static std::string_view nombre_modo_ley_variable(model::ModoLeyVariableCargaSuperficial m) noexcept;
 
 private:
     std::vector<std::uint32_t> target_panyo_ids_;
     ModoDialogoCarga modo_{ModoDialogoCarga::NuevaCarga};
     std::uint32_t editing_carga_id_{0};
     model::CargaSuperficialPanyo carga_{};
+    bool modificar_propiedades_panyo_{false};
+    bool aplicar_carga_al_aceptar_{true};
+    std::string referencia_panyo_{"Paño 1"};
+    model::TipoRepartoPanyo tipo_reparto_panyo_{model::TipoRepartoPanyo::Unidireccional};
+    core::Vec3d direccion_reparto_panyo_{1.0, 0.0, 0.0};
+    std::vector<std::uint32_t> barras_candidatas_panyo_;
+    std::vector<std::uint32_t> barras_excluidas_panyo_;
+    model::VerificacionEquilibrioRepartoPanyo ultimo_equilibrio_{};
 };
 
 /**

@@ -1205,9 +1205,73 @@ ShellTriangleElement3d::Vector18 ShellTriangleElement3d::calcular_vector_cargas_
             dir_glob = dir_glob / norm_d;
         }
 
-        if (c.tipo == model::TipoCargaLamina::SuperficialUniforme ||
-            c.tipo == model::TipoCargaLamina::SuperficialSubpoligono) {
+        if (c.tipo == model::TipoCargaLamina::SuperficialUniforme) {
             total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area);
+        } else if (c.tipo == model::TipoCargaLamina::SuperficialSubpoligono) {
+            if (c.subpoligono.size() >= 3) {
+                const core::Vec3d orig_lam = c.subpoligono.front();
+                auto proj_uv = [&](const core::Vec3d& pt) noexcept -> core::Vec2d {
+                    const core::Vec3d d = pt - orig_lam;
+                    return {d.dot(ejes_lamina.u), d.dot(ejes_lamina.v)};
+                };
+                std::vector<core::Vec2d> sub2d;
+                sub2d.reserve(c.subpoligono.size());
+                for (const auto& sp : c.subpoligono) sub2d.push_back(proj_uv(sp));
+
+                const std::array<core::Vec3d, 3> gps = {
+                    (p1 * 4.0 + p2 + p3) * (1.0 / 6.0),
+                    (p1 + p2 * 4.0 + p3) * (1.0 / 6.0),
+                    (p1 + p2 + p3 * 4.0) * (1.0 / 6.0)
+                };
+                int hits_in = 0;
+                for (const auto& gp : gps) {
+                    const core::Vec2d q = proj_uv(gp);
+                    bool inside = false;
+                    for (std::size_t i = 0, j = sub2d.size() - 1; i < sub2d.size(); j = i++) {
+                        const bool inter = ((sub2d[i].y > q.y) != (sub2d[j].y > q.y)) &&
+                                           (q.x < (sub2d[j].x - sub2d[i].x) * (q.y - sub2d[i].y) /
+                                                      ((sub2d[j].y - sub2d[i].y) + 1.0e-15) +
+                                                  sub2d[i].x);
+                        if (inter) inside = !inside;
+                    }
+                    if (inside) ++hits_in;
+                }
+                if (hits_in > 0) {
+                    const double frac = static_cast<double>(hits_in) / 3.0;
+                    total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area * frac);
+                }
+            } else {
+                total_force_kn = total_force_kn + dir_glob * (c.valor_kn_m2_o_kn * area);
+            }
+        } else if (c.tipo == model::TipoCargaLamina::LinealEnArista) {
+            if (c.subpoligono.size() >= 2) {
+                const core::Vec3d& ea = c.subpoligono[0];
+                const core::Vec3d& eb = c.subpoligono[1];
+                const core::Vec3d seg = eb - ea;
+                const double seg_len_sq = seg.norm_sq();
+                if (seg_len_sq > 1.0e-10) {
+                    const std::array<core::Vec3d, 3> tv = {p1, p2, p3};
+                    for (int e = 0; e < 3; ++e) {
+                        const core::Vec3d& va = tv[e];
+                        const core::Vec3d& vb = tv[(e + 1) % 3];
+                        const double ta = std::clamp((va - ea).dot(seg) / seg_len_sq, 0.0, 1.0);
+                        const double tb = std::clamp((vb - ea).dot(seg) / seg_len_sq, 0.0, 1.0);
+                        if ((va - (ea + seg * ta)).norm() <= 1.0e-2 &&
+                            (vb - (ea + seg * tb)).norm() <= 1.0e-2) {
+                            const double edge_len = (vb - va).norm();
+                            const core::Vec3d fe = dir_glob * (c.valor_kn_m2_o_kn * edge_len * 0.5);
+                            const std::size_t na = static_cast<std::size_t>(e);
+                            const std::size_t nb = static_cast<std::size_t>((e + 1) % 3);
+                            f_glob[6 * na + 0] += fe.x;
+                            f_glob[6 * na + 1] += fe.y;
+                            f_glob[6 * na + 2] += fe.z;
+                            f_glob[6 * nb + 0] += fe.x;
+                            f_glob[6 * nb + 1] += fe.y;
+                            f_glob[6 * nb + 2] += fe.z;
+                        }
+                    }
+                }
+            }
         } else if (c.tipo == model::TipoCargaLamina::PuntualEnLamina) {
             // Si el punto de aplicación está próximo al baricentro del triángulo, repartir en sus 3 nodos
             const core::Vec3d baricentro = (p1 + p2 + p3) / 3.0;
@@ -1473,20 +1537,20 @@ ResultadoHipotesisOCombinacion SolverEngine::resolver_caso_carga(
     std::vector<double> f_global(ndof, 0.0);
 
     // 1. Precalcular cargas lineales provenientes del reparto automático de paños (`panyos3d.dll`)
-    std::vector<model::CargaLinealBarra> todas_cargas_barras = est.cargas_lineales;
-    bool tiene_cargas_panyo_ya_expandidas = false;
-    for (const auto& cl : est.cargas_lineales) {
-        if (cl.generada_por_panyo) {
-            tiene_cargas_panyo_ya_expandidas = true;
-            break;
+    std::vector<model::CargaLinealBarra> todas_cargas_barras;
+    if (!est.panyos.empty() && !est.cargas_superficiales.empty()) {
+        for (const auto& cl : est.cargas_lineales) {
+            if (!cl.generada_por_panyo) {
+                todas_cargas_barras.push_back(cl);
+            }
         }
-    }
-    if (!tiene_cargas_panyo_ya_expandidas && !est.panyos.empty() && !est.cargas_superficiales.empty()) {
         for (const auto& panyo : est.panyos) {
             const auto generadas = model::PanelLoadDistributionEngine::descomponer_cargas_panyo_en_barras(
                 panyo, est.cargas_superficiales, est.barras, est.nudos);
             todas_cargas_barras.insert(todas_cargas_barras.end(), generadas.begin(), generadas.end());
         }
+    } else {
+        todas_cargas_barras = est.cargas_lineales;
     }
 
     // 2. Ensamblar Barras 3D Timoshenko (12 GDL)

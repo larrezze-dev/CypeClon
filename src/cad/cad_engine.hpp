@@ -676,14 +676,41 @@ enum class RenderRepresentationMode : std::uint8_t {
     PerfilRealExtruido3d = 2 ///< Mallas sólidas 3D extruidas con tapas y normales (`vistas3d` / `pnobvis3d`)
 };
 
+struct LoadLabelAnchor3d {
+    core::Vec3d world_pos{0.0, 0.0, 0.0};
+    std::string text;
+    std::uint32_t color_rgb{0xB91C8C};
+    EntityKind kind{EntityKind::Panyo};
+    std::uint32_t entity_id{0};
+};
+
+/**
+ * @brief Escena 3D de vectores, cortinas trapezoidales y prismas de cargas por hipótesis
+ *        (`CargaPuntualNudo`, `CargaLinealBarra`, `CargaSuperficialPanyo` y `CargaLamina3d` — Fase 23 / A-064).
+ */
+struct LoadVisualScene3d {
+    std::uint32_t hipotesis_id{1};
+    std::vector<Segment3d> arrow_segments;      ///< Ejes y puntas de flecha 3D de fuerzas/presiones
+    std::vector<Segment3d> prism_wire_segments; ///< Contornos superiores y aristas laterales de prismas/trapecios
+    std::vector<Triangle3d> prism_triangles;    ///< Caras translúcidas de prismas superficiales y cortinas lineales
+    std::vector<LoadLabelAnchor3d> labels_3d;   ///< Etiquetas numéricas 3D (q kN/m², q kN/m, P kN, ΔT °C)
+    std::size_t nodal_load_count{0};
+    std::size_t bar_load_count{0};
+    std::size_t panel_surface_load_count{0};
+    std::size_t shell_load_count{0};
+};
+
 struct TessellatedScene {
     RenderRepresentationMode mode{RenderRepresentationMode::AlambricoUnifilar};
     std::vector<Segment3d> wireframe_segments;
     std::vector<Segment3d> support_symbol_segments;
     std::vector<Segment3d> local_axes_segments;
     std::vector<Segment3d> dimension_segments;
+    std::vector<Segment3d> panyo_direction_segments;        ///< Flechas interiores de dirección de reparto (`Panyo3d`)
+    std::vector<Segment3d> excluded_tributary_bar_segments; ///< Marcas sobre barras excluidas de reparto (`activar_desactivar_cargas_superf_barra`)
     std::vector<BarExtrudedMesh3d> extruded_bar_meshes;
-    std::vector<Triangle3d> surface_triangles;
+    std::vector<Triangle3d> surface_triangles;              ///< Superficies translúcidas de láminas MEF (`Lamina3d`)
+    std::vector<Triangle3d> panyo_surface_triangles;        ///< Superficies translúcidas de paños de carga (`Panyo3d`)
     HiddenLineResult hlr_output{};
     std::size_t visible_nudo_count{0};
     std::size_t visible_barra_count{0};
@@ -720,6 +747,17 @@ public:
         const DimensionSystem* dimensions = nullptr,
         bool use_layer_colors = true
     ) const;
+
+    static LoadVisualScene3d build_loads_3d(
+        const model::Obra& obra,
+        std::uint32_t override_hipotesis_id = 0,
+        bool filter_by_active_hipotesis = true,
+        bool show_nodal_loads = true,
+        bool show_bar_loads = true,
+        bool show_panel_surface_loads = true,
+        bool show_shell_loads = true,
+        bool show_thermal_loads = true
+    );
 
 private:
     HiddenLineRemover hlr_{};
