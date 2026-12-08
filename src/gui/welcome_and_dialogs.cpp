@@ -10456,6 +10456,124 @@ std::string DialogoGeneradorNieveHieloMunicipio3d::generar_listado_justificativo
     return codes::SnowIceMunicipal3dEngine::generar_listado_justificativo(obra, cfg_, resumen_);
 }
 
+// ============================================================================
+// Fase 24 (A-067 / P-25.1 / T-052): DialogoForjadosMixtosJoistsYVigasMixtas
+// (`forchapa.dll`, `viguejst.dll`, `vgmixta.dll`)
+// ============================================================================
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::load_from_obra(
+    const model::Obra& obra,
+    std::size_t initial_tab
+) {
+    active_tab_idx_ = initial_tab % 3;
+    if (!obra.estructura().panyos.empty()) {
+        if (cfg_chapa_.panyo_id == 0 || !obra.find_panyo(cfg_chapa_.panyo_id)) {
+            cfg_chapa_.panyo_id = obra.estructura().panyos.front().id;
+        }
+        if (cfg_joist_.panyo_id == 0 || !obra.find_panyo(cfg_joist_.panyo_id)) {
+            cfg_joist_.panyo_id = obra.estructura().panyos.front().id;
+        }
+    }
+    if (!obra.estructura().barras.empty()) {
+        if (cfg_viga_.barra_id == 0 || !obra.find_barra(cfg_viga_.barra_id)) {
+            const auto& b0 = obra.estructura().barras.front();
+            cfg_viga_.barra_id = b0.id;
+            cfg_viga_.perfil_metalico = b0.perfil;
+            if (const auto* n1 = obra.find_nudo(b0.nudo_inicial_id)) {
+                if (const auto* n2 = obra.find_nudo(b0.nudo_final_id)) {
+                    const double L = (n2->pos - n1->pos).norm();
+                    if (L > 1.0) cfg_viga_.longitud_viga_m = L;
+                }
+            }
+        }
+    }
+    recalcular_todo(obra);
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::ciclar_norma() {
+    const auto next = (cfg_viga_.norma == codes::NormaElementosMixtos::Eurocodigo4_EN1994_1_1)
+                          ? codes::NormaElementosMixtos::ANSI_AISC_360_22_SDI_SJI
+                          : codes::NormaElementosMixtos::Eurocodigo4_EN1994_1_1;
+    cfg_chapa_.norma = next;
+    cfg_joist_.norma = next;
+    cfg_viga_.norma = next;
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::ciclar_chapa_colaborante() {
+    const auto& cat = codes::CompositeSlabsJoistsBeamsEngine::catalogo_chapas_colaborantes();
+    std::size_t pos = 0;
+    for (std::size_t i = 0; i < cat.size(); ++i) {
+        if (cat[i].referencia_perfil == cfg_chapa_.referencia_chapa) { pos = i; break; }
+    }
+    const auto& next_c = cat[(pos + 1) % cat.size()];
+    cfg_chapa_.referencia_chapa = next_c.referencia_perfil;
+    cfg_viga_.altura_greca_chapa_hp_mm = next_c.altura_greca_hp_mm;
+    cfg_viga_.ancho_medio_nervio_b0_mm = next_c.ancho_medio_nervio_b0_mm;
+    cfg_viga_.canto_total_losa_ht_mm = next_c.altura_greca_hp_mm + cfg_chapa_.espesor_capa_compresion_hc_mm;
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::ciclar_vigueta_joist() {
+    const auto& cat = codes::CompositeSlabsJoistsBeamsEngine::catalogo_viguetas_y_joists();
+    std::size_t pos = 0;
+    for (std::size_t i = 0; i < cat.size(); ++i) {
+        if (cat[i].referencia == cfg_joist_.referencia_vigueta) { pos = i; break; }
+    }
+    cfg_joist_.referencia_vigueta = cat[(pos + 1) % cat.size()].referencia;
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::ciclar_perno_nelson() {
+    const auto& cat = codes::CompositeSlabsJoistsBeamsEngine::catalogo_pernos_nelson();
+    std::size_t pos = 0;
+    for (std::size_t i = 0; i < cat.size(); ++i) {
+        if (cat[i].referencia == cfg_viga_.referencia_perno) { pos = i; break; }
+    }
+    cfg_viga_.referencia_perno = cat[(pos + 1) % cat.size()].referencia;
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::ciclar_orientacion_chapa_viga() {
+    const int next = (static_cast<int>(cfg_viga_.orientacion_chapa) + 1) % 3;
+    cfg_viga_.orientacion_chapa = static_cast<codes::OrientacionChapaSobreViga>(next);
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::dimensionar_conectores_optimos_viga() {
+    cfg_viga_ = codes::CompositeSlabsJoistsBeamsEngine::dimensionar_conectores_viga_mixta(cfg_viga_);
+    res_viga_ = codes::CompositeSlabsJoistsBeamsEngine::comprobar_viga_mixta_conectores(cfg_viga_);
+    ultimo_mensaje_ = "Conectores dimensionados óptimamente: " + res_viga_.resumen_estado;
+}
+
+void DialogoForjadosMixtosJoistsYVigasMixtas::recalcular_todo(const model::Obra& obra) {
+    double ancho_panyo = 6.0;
+    if (const auto* p = obra.find_panyo(cfg_joist_.panyo_id)) {
+        core::BBox3d b;
+        for (const auto& v : p->vertices) b.expand(v);
+        ancho_panyo = std::max(2.0, std::max(b.max_pt.x - b.min_pt.x, b.max_pt.y - b.min_pt.y));
+    }
+    res_chapa_ = codes::CompositeSlabsJoistsBeamsEngine::comprobar_forjado_chapa_colaborante(cfg_chapa_);
+    res_joist_ = codes::CompositeSlabsJoistsBeamsEngine::comprobar_forjado_viguetas_joist(cfg_joist_, ancho_panyo);
+    res_viga_  = codes::CompositeSlabsJoistsBeamsEngine::comprobar_viga_mixta_conectores(cfg_viga_);
+    ultimo_mensaje_ = (active_tab_idx_ == 0)
+                          ? res_chapa_.resumen_estado
+                          : ((active_tab_idx_ == 1) ? res_joist_.resumen_estado : res_viga_.resumen_estado);
+}
+
+bool DialogoForjadosMixtosJoistsYVigasMixtas::apply_to_obra(model::Obra& obra) {
+    recalcular_todo(obra);
+    if (active_tab_idx_ == 0 && cfg_chapa_.panyo_id != 0) {
+        codes::CompositeSlabsJoistsBeamsEngine::aplicar_forjado_chapa_a_panyo_obra(obra, cfg_chapa_, res_chapa_);
+    } else if (active_tab_idx_ == 1 && cfg_joist_.panyo_id != 0) {
+        codes::CompositeSlabsJoistsBeamsEngine::aplicar_forjado_joist_a_panyo_obra(obra, cfg_joist_, res_joist_);
+    } else if (cfg_chapa_.panyo_id != 0) {
+        codes::CompositeSlabsJoistsBeamsEngine::aplicar_forjado_chapa_a_panyo_obra(obra, cfg_chapa_, res_chapa_);
+    }
+    ultimo_mensaje_ = "Aplicados forjado mixto / viga mixta a la obra: " + res_viga_.resumen_estado;
+    return true;
+}
+
+std::string DialogoForjadosMixtosJoistsYVigasMixtas::generar_listado_justificativo() const {
+    return codes::CompositeSlabsJoistsBeamsEngine::generar_listado_justificativo(
+        cfg_chapa_, res_chapa_, cfg_joist_, res_joist_, cfg_viga_, res_viga_);
+}
+
 } // namespace cypeclon::gui
 
 

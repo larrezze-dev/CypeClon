@@ -79,7 +79,8 @@ enum class ActiveModalDialog : std::uint8_t {
   VisorIncidenciasYEmpresillado = 48, ///< Fase 22 (A-062): `Calculo_mostrar_errores`, `Calculo_MostrarErrores`, `uaut_consultar_incidencias`, `Calculo_Empresillado` (`gestcomp.dll`, `piezamet.dll`)
   OpcionesUnionesYEncepadosPilotes = 49, ///< Fase 22 (A-063): `uaut_opcs_calculo`, `ued_agrupar`, `ued_Buscar`, `opciones_encepados` (`uniones.dll`, `compencep.dll`, `encepado.dll`, `pilotes.dll`, `micropilotes.dll`, `vigacim.dll`)
   GeneradorViento3dYOrografia = 50,      ///< Fase 23 (A-065): `Carga_viento_global_3d` (`veviento.dll`, `compviento.dll`, `vientoorog.dll`, `ec1.dll`, `frnv.dll`, `asce.dll`)
-  GeneradorNieveHieloMunicipio3d = 51    ///< Fase 23 (A-066): `Carga_nieve_global_3d` (`ec1.dll`, `ctesebas.dll`, `asce.dll`, `pobesp.dll`, `bpzonmap.dll`)
+  GeneradorNieveHieloMunicipio3d = 51,   ///< Fase 23 (A-066): `Carga_nieve_global_3d` (`ec1.dll`, `ctesebas.dll`, `asce.dll`, `pobesp.dll`, `bpzonmap.dll`)
+  ForjadosMixtosJoistsYVigasMixtas = 52  ///< Fase 24 (A-067): `Panyo_ForjadoColaborante`, `Barra_VigaMixta` (`forchapa.dll`, `viguejst.dll`, `vgmixta.dll`)
 };
 
 /**
@@ -532,6 +533,12 @@ public:
   bool open_generador_nieve_hielo_municipio_3d_dialog(std::size_t initial_tab = 0);
   bool confirm_generador_nieve_hielo_municipio_3d_dialog();
 
+  // Fase 24 (A-067 / P-25.1 / T-052): Diálogo Modal Interactivo de Forjados Colaborantes, Steel Joists y Vigas Mixtas
+  DialogoForjadosMixtosJoistsYVigasMixtas &dlg_forjados_mixtos_y_vigas() noexcept { return dlg_forjados_mixtos_y_vigas_; }
+  const DialogoForjadosMixtosJoistsYVigasMixtas &dlg_forjados_mixtos_y_vigas() const noexcept { return dlg_forjados_mixtos_y_vigas_; }
+  bool open_forjados_mixtos_joists_y_vigas_mixtas_dialog(std::size_t initial_tab = 0);
+  bool confirm_forjados_mixtos_joists_y_vigas_mixtas_dialog();
+
   // Submódulos de Fase 3: Motor CAD 2D/3D y Gestión de Vistas MDI (P-04.1,
   // P-04.2, P-04.3)
   cad::MdiViewManager &mdi_manager() noexcept { return mdi_manager_; }
@@ -954,6 +961,9 @@ private:
   // Fase 23 (A-065 y A-066): Asistentes Globales de Viento 3D/Orografía y Nieve 3D/Ventisqueros/Hielo/Municipio
   DialogoGeneradorViento3dYOrografia dlg_generador_viento_3d_{};
   DialogoGeneradorNieveHieloMunicipio3d dlg_generador_nieve_hielo_municipio_3d_{};
+
+  // Fase 24 (A-067): Forjados Colaborantes, Steel Joists y Vigas Mixtas con Pernos Conectores
+  DialogoForjadosMixtosJoistsYVigasMixtas dlg_forjados_mixtos_y_vigas_{};
 
   cad::MdiViewManager mdi_manager_{};
   cad::CadPicker picker_{};

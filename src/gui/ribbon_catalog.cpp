@@ -440,7 +440,8 @@ void RibbonCatalog::build_estructura_ribbon() {
             std::move(sub_flecha),
             std::move(sub_fuego),
             make_cmd("Barra_anmodal",                     "Análisis modal",                "vib",     tag_bar, RibbonButtonKind::ReceptorOpcion),
-            make_cmd("Barra_sist_arriostr",               "Sistemas resistentes a sismo",  "sisre",   tag_bar, RibbonButtonKind::ReceptorOpcion, true)
+            make_cmd("Barra_sist_arriostr",               "Sistemas resistentes a sismo",  "sisre",   tag_bar, RibbonButtonKind::ReceptorOpcion, true),
+            make_cmd("Barra_VigaMixta",                   "Viga mixta y pernos",           "vgmixta", tag_bar, RibbonButtonKind::BotonDlgObra)
         }};
 
         RibbonGroup g_plaminas{"props_laminas", "Láminas", "vincint", false, {
@@ -498,7 +499,8 @@ void RibbonCatalog::build_estructura_ribbon() {
             make_cmd("borrar_panyo",             "Borrar",               "e",     tag_car, RibbonButtonKind::ReceptorOpcion),
             make_cmd("mover_panyo",              "Mover",                "m",     tag_car, RibbonButtonKind::ReceptorOpcion),
             make_cmd("dividir_panyo",            "Dividir",              "divpa", tag_car, RibbonButtonKind::ReceptorOpcion),
-            make_cmd("seleccionar_direcc_panyo", "Dirección de reparto", "f",     tag_car, RibbonButtonKind::ReceptorOpcion)
+            make_cmd("seleccionar_direcc_panyo", "Dirección de reparto", "f",     tag_car, RibbonButtonKind::ReceptorOpcion),
+            make_cmd("Panyo_ForjadoColaborante", "Forjado colaborante / Joist", "forchapa", tag_car, RibbonButtonKind::BotonDlgObra)
         }};
 
         RibbonGroup g_csup{"cargas_superf", "Cargas superficiales", "8", false, {
@@ -799,9 +801,9 @@ void RibbonCatalog::build_classic_menubars() {
         {"menu_archivo", "Archivo", {"Archivo_Nuevo", "Archivo_GestionArchivos", "Archivo_Guardar", "Exportacion_A_Tekla", "Exportacion_A_CIS2", "Exportacion_A_CSV"}},
         {"menu_obra",    "Obra",    {"Obra_DatosGenerales", "Gestion_biblioteca_perfiles", "biblioteca_catalogos", "Obra_Vista3D", "vincular_bim", "exportar_bim"}},
         {"menu_nudos",   "Nudos",   {"Nudo_Nuevo", "Nudo_Borrar", "Nudo_Mover", "Nudo_Describir_Vinc_Int", "Nudo_Describir_Vinc_Ext", "Nudo_Ligaduras"}},
-        {"menu_barras",  "Barras",  {"Barra_Nueva", "Barra_CrearPieza", "Barra_Borrar", "Barra_Describir", "Barra_DescribirMaterial", "Barra_DescribirEnrase", "Barra_Pandeo", "Barra_Pandeo_Lateral", "Barra_Flecha_Limite"}},
+        {"menu_barras",  "Barras",  {"Barra_Nueva", "Barra_CrearPieza", "Barra_Borrar", "Barra_Describir", "Barra_DescribirMaterial", "Barra_DescribirEnrase", "Barra_Pandeo", "Barra_Pandeo_Lateral", "Barra_Flecha_Limite", "Barra_VigaMixta"}},
         {"menu_laminas", "Láminas", {"lamef_nueva_lamina", "lamef_borrar", "lamef_desc_seccion", "lamef_material", "lamef_vinc_int_aristas", "lamef_vinc_ext_aristas"}},
-        {"menu_panyos",  "Paños",   {"nuevo_panyo", "editar_panyo", "borrar_panyo", "mover_panyo", "dividir_panyo", "seleccionar_direcc_panyo"}},
+        {"menu_panyos",  "Paños",   {"nuevo_panyo", "editar_panyo", "borrar_panyo", "mover_panyo", "dividir_panyo", "seleccionar_direcc_panyo", "Panyo_ForjadoColaborante"}},
         {"menu_cargas",  "Cargas",  {"Carga_hipotesis_vista", "Carga_nudo_nueva_carga", "Carga_barra_nueva_carga", "nueva_carga_lamina", "nueva_superficie_carga", "Carga_viento_global_3d", "Carga_nieve_global_3d"}},
         {"menu_uniones", "Uniones", {"ued_nueva", "ued_borrar", "ued_editar", "ued_generar", "ued_analisis_rigidez_rotacional"}},
         {"menu_placas",  "Placas de anclaje", {"Placas_Anclaje_generar", "Placas_Anclaje_borrar", "Placas_Anclaje_editar", "Placas_Anclaje_igualar", "Placas_Anclaje_comprobar", "Placas_Anclaje_dimensionar"}},

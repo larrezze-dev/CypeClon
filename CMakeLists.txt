@@ -83,6 +83,7 @@ add_library(cypeclon_codes STATIC
     src/codes/normativa_engine.cpp
     src/codes/wind_orography_3d_engine.cpp
     src/codes/snow_ice_municipal_3d_engine.cpp
+    src/codes/composite_slabs_joists_beams_engine.cpp
 )
 target_link_libraries(cypeclon_codes PUBLIC cypeclon_core cypeclon_units cypeclon_model)
 
@@ -170,6 +171,7 @@ add_executable(cypeclon_core_tests
     tests/test_loadcases_dxf_modal_buckling_phase21.cpp
     tests/test_nonlinear_incidents_pilecaps_phase22.cpp
     tests/test_panels_surface_loads_phase23.cpp
+    tests/test_composite_slabs_joists_beams_phase24.cpp
 )
 target_link_libraries(cypeclon_core_tests PRIVATE
     cypeclon_gui

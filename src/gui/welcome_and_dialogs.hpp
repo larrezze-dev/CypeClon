@@ -2,6 +2,7 @@
 
 #include "cad/cad_engine.hpp"
 #include "cad/results_visualization_engine.hpp"
+#include "codes/composite_slabs_joists_beams_engine.hpp"
 #include "codes/design_check_engine.hpp"
 #include "codes/normativa_engine.hpp"
 #include "codes/snow_ice_municipal_3d_engine.hpp"
@@ -4294,6 +4295,55 @@ private:
     std::vector<codes::RegistroTerminoMunicipal> municipios_filtrados_;
     std::size_t municipio_idx_{0};
     codes::ResumenGeneracionNieveHielo3d resumen_{};
+    std::string ultimo_mensaje_;
+};
+
+/**
+ * @brief Fase 24 (A-067 / P-25.1 / T-052): Diálogo Modal Interactivo de Forjados de Chapa Colaborante (`forchapa.dll`),
+ *        Forjados de Viguetas Metálicas / *Steel Joists* SJI (`viguejst.dll`) y Vigas Mixtas con Pernos Nelson (`vgmixta.dll`).
+ */
+class DialogoForjadosMixtosJoistsYVigasMixtas {
+public:
+    DialogoForjadosMixtosJoistsYVigasMixtas() = default;
+
+    void load_from_obra(const model::Obra& obra, std::size_t initial_tab = 0);
+
+    std::size_t active_tab_index() const noexcept { return active_tab_idx_; }
+    void set_active_tab_index(std::size_t idx) noexcept { active_tab_idx_ = idx % 3; }
+
+    codes::ConfiguracionForjadoChapaColaborante& cfg_chapa_mut() noexcept { return cfg_chapa_; }
+    const codes::ConfiguracionForjadoChapaColaborante& cfg_chapa() const noexcept { return cfg_chapa_; }
+    const codes::ResultadoForjadoChapaColaborante& res_chapa() const noexcept { return res_chapa_; }
+
+    codes::ConfiguracionForjadoViguetasJoist& cfg_joist_mut() noexcept { return cfg_joist_; }
+    const codes::ConfiguracionForjadoViguetasJoist& cfg_joist() const noexcept { return cfg_joist_; }
+    const codes::ResultadoForjadoViguetasJoist& res_joist() const noexcept { return res_joist_; }
+
+    codes::ConfiguracionVigaMixtaConectores& cfg_viga_mut() noexcept { return cfg_viga_; }
+    const codes::ConfiguracionVigaMixtaConectores& cfg_viga() const noexcept { return cfg_viga_; }
+    const codes::ResultadoVigaMixtaConectores& res_viga() const noexcept { return res_viga_; }
+
+    void ciclar_norma();
+    void ciclar_chapa_colaborante();
+    void ciclar_vigueta_joist();
+    void ciclar_perno_nelson();
+    void ciclar_orientacion_chapa_viga();
+    void dimensionar_conectores_optimos_viga();
+
+    void recalcular_todo(const model::Obra& obra);
+    bool apply_to_obra(model::Obra& obra);
+
+    std::string generar_listado_justificativo() const;
+    const std::string& ultimo_mensaje() const noexcept { return ultimo_mensaje_; }
+
+private:
+    std::size_t active_tab_idx_{0};
+    codes::ConfiguracionForjadoChapaColaborante cfg_chapa_{};
+    codes::ResultadoForjadoChapaColaborante res_chapa_{};
+    codes::ConfiguracionForjadoViguetasJoist cfg_joist_{};
+    codes::ResultadoForjadoViguetasJoist res_joist_{};
+    codes::ConfiguracionVigaMixtaConectores cfg_viga_{};
+    codes::ResultadoVigaMixtaConectores res_viga_{};
     std::string ultimo_mensaje_;
 };
 

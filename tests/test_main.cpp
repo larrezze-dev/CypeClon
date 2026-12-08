@@ -30,6 +30,7 @@ void run_diaphragms_checks_bim_phase20_tests();
 void run_loadcases_dxf_modal_buckling_phase21_tests();
 void run_nonlinear_incidents_pilecaps_phase22_tests();
 void run_panels_surface_loads_phase23_tests();
+void run_composite_slabs_joists_beams_phase24_tests();
 
 namespace {
 
@@ -165,6 +166,9 @@ int main() {
     run_panels_surface_loads_phase23_tests();
     std::cout << "[PASS] Fase 23 COMPLETA (A-064 a A-066) Flujo CAD 100% Fiel y Visualizacion OpenGL 3D de Panyos/Laminas/Cargas Superficiales + Viento 3D Global Zonificado (A-E/F-J) y Efectos Orograficos Direccionales + Nieve 3D Global, Ventisqueros (Limahoyas/Saltos/Petos), Manguito de Hielo, Lluvia y Base Geografica Municipal (panyos3d/veviento/vientoorog/ec1/ctesebas/asce/pobesp/bpzonmap)" << std::endl;
 
-    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 23 SUPERADAS CON EXITO ===" << std::endl;
+    run_composite_slabs_joists_beams_phase24_tests();
+    std::cout << "[PASS] Fase 24 (A-067) Forjados de Chapa Colaborante (Fase de Ejecucion/Sopandas y Fase Mixta EN 1994-1-1 / SDI), Forjados de Viguetas Metalicas / Open-Web Steel Joists SJI y Vigas Mixtas Acero-Hormigon con Pernos Conectores Nelson (forchapa + viguejst + vgmixta)" << std::endl;
+
+    std::cout << "=== TODAS LAS PRUEBAS DE FASES 1 A 24 SUPERADAS CON EXITO ===" << std::endl;
     return 0;
 }

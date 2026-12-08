@@ -191,18 +191,18 @@
       <p>Clon fiel en C++20 (MSVC 2026 x64 + OpenMP + OpenGL) de CYPE 3D Versión 2027</p>
     </div>
     <div style="text-align: right;">
-      <span class="badge badge-done">FASE 23 COMPLETADA — 66 / 90 TAREAS ATÓMICAS COMPLETADAS (73.3%)</span>
-      <p style="margin-top: 4px;">Última actualización: Cierre íntegro de <strong>Fase 23</strong> (<code>A-064</code>, <code>A-065</code> y <code>A-066</code>: Paños/Láminas CAD 3D, Viento 3D Global y Orografía Direccional, y Nieve 3D Global con Ventisqueros en Limahoyas/Saltos/Petos, Manguito de Hielo, Lluvia y Base Geográfica Municipal)</p>
+      <span class="badge badge-progress">FASE 24 EN CURSO — 67 / 90 TAREAS ATÓMICAS COMPLETADAS (74.4%)</span>
+      <p style="margin-top: 4px;">Última actualización: Cierre de <strong>Fase 23</strong> (<code>A-064..A-066</code>) y completada <code>A-067</code> (<code>P-25.1</code> / <code>T-052</code>: Forjados de Chapa Colaborante, <em>Steel Joists</em> SJI y Vigas Mixtas con Pernos Conectores Nelson)</p>
     </div>
   </header>
 
   <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-title">Avance Global de Tareas Atómicas</div>
-      <div class="kpi-value">73.3%</div>
-      <div class="kpi-sub">66 completadas [x] · 0 en marcha [o] · 24 pendientes [ ] (total 90)</div>
+      <div class="kpi-value">74.4%</div>
+      <div class="kpi-sub">67 completadas [x] · 0 en marcha [o] · 23 pendientes [ ] (total 90)</div>
       <div class="progress-bar">
-        <div class="progress-fill" style="width: 73.33%;"></div>
+        <div class="progress-fill" style="width: 74.44%;"></div>
       </div>
     </div>
     <div class="kpi-card">
@@ -223,8 +223,8 @@
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Suites CTest &amp; Tickets (.ticktets.md)</div>
-      <div class="kpi-value">24 / 24</div>
-      <div class="kpi-sub">100% PASS en Fases 1–23 · 2 Tickets resueltos (TK-001, TK-002) · 5 activos</div>
+      <div class="kpi-value">25 / 25</div>
+      <div class="kpi-sub">100% PASS en Fases 1–24 · 2 Tickets resueltos (TK-001, TK-002) · 5 activos</div>
       <div class="progress-bar">
         <div class="progress-fill" style="width: 100%;"></div>
       </div>
@@ -283,7 +283,7 @@
       <div class="phase-row"><span>Fase 23: Paños y Láminas 3D Completos, Viento 3D Global, Orografía y Nieve/Hielo (T-049 a T-051)</span><span
           class="badge badge-done">100% Completada</span></div>
       <div class="phase-row"><span>Fase 24: Forjados Colaborantes, Steel Joists, Mixtos EC4/AISC, Secciones Poligonales, Malla 3D y Puente Grúa (T-052 a T-054)</span><span
-          class="badge badge-pending">[ ] Pendiente</span></div>
+          class="badge badge-progress">[o] 33% En marcha (1/3)</span></div>
       <div class="phase-row"><span>Fase 25: Motores Nativos Internacionales de Acero Laminado (AISC 360/341, NBR, CSA, BS, DIN, IS) y Conformado AISI S100 (T-055 a T-057)</span><span
           class="badge badge-pending">[ ] Pendiente</span></div>
       <div class="phase-row"><span>Fase 26: Motores Nativos H.A. (ACI 318, CIRSOC, NSR, NBR, EHE), Nudos Sísmicos H.A., Ménsulas Cortas, Madera NDS/NBR y Fuego (T-058 a T-060)</span><span
@@ -346,9 +346,9 @@
           </tr>
           <tr>
             <td><code>cypeclon_codes</code></td>
-            <td><code>normativa_engine.cpp</code>, <code>wind_orography_3d_engine.cpp</code>, <code>snow_ice_municipal_3d_engine.cpp</code></td>
+            <td><code>normativa_engine.cpp</code>, <code>wind_orography_3d_engine.cpp</code>, <code>snow_ice_municipal_3d_engine.cpp</code>, <code>composite_slabs_joists_beams_engine.cpp</code></td>
             <td><code>cypenorma</code>, <code>datmater</code>, <code>sestlim</code>, <code>sismo</code>,
-              <code>veviento</code>, <code>vientoorog</code>, <code>ec1</code>, <code>ctesebas</code>, <code>asce</code>, <code>pobesp</code>, <code>bpzonmap</code></td>
+              <code>veviento</code>, <code>vientoorog</code>, <code>ec1</code>, <code>ctesebas</code>, <code>asce</code>, <code>pobesp</code>, <code>bpzonmap</code>, <code>forchapa</code>, <code>viguejst</code>, <code>vgmixta</code></td>
             <td><span class="badge badge-done">Activo</span></td>
           </tr>
           <tr>
@@ -896,9 +896,9 @@
         <tr>
           <td><strong>A-067</strong></td>
           <td>Fase 24 (P-25.1)</td>
-          <td>Forjados de Chapa Colaborante (fase de hormigonado y fase mixta con punzonamiento y fuego), Paños de Viguetas Metálicas <em>Steel Joists</em> SJI y Vigas Mixtas Acero-Hormigón con Pernos Conectadores Nelson (<code>EN 1994-1-1</code> y <code>AISC 360 Cap. I</code>)</td>
-          <td><code>forchapa.dll</code> (<code>ev_cf1b443d</code>), <code>viguejst.dll</code> (<code>ev_c297393c</code>), <code>vgmixta.dll</code> (<code>ev_be5d1de9</code>)</td>
-          <td><span class="badge badge-pending">[ ] Pendiente</span></td>
+          <td>Forjados de Chapa Colaborante (<code>DialogoForjadosMixtosJoistsYVigasMixtas</code> / <code>CompositeSlabsJoistsBeamsEngine</code>: 11 chapas grecadas, fase de hormigonado/sopandas y fase mixta <code>EN 1994-1-1 / SDI</code>), Paños de Viguetas Metálicas <em>Steel Joists</em> SJI <code>K/LH</code> y Vigas Mixtas Acero-Hormigón con Pernos Conectores Nelson (<code>b_eff</code>, <code>k_t</code>, <code>η</code>)</td>
+          <td><code>forchapa.dll</code> (<code>ev_e852f065</code>), <code>viguejst.dll</code> (<code>ev_ef40b047</code>), <code>vgmixta.dll</code> (<code>ev_eaa80b3c</code>) / <code>test_composite_slabs_joists_beams_phase24.cpp</code></td>
+          <td><span class="badge badge-done">[x] Completada</span></td>
         </tr>
         <tr>
           <td><strong>A-068</strong></td>

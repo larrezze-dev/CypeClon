@@ -744,6 +744,12 @@ bool AppWindow::execute_command(std::string_view command_id) {
     if (command_id == "Carga_nieve_global_3d") {
         return open_generador_nieve_hielo_municipio_3d_dialog(0);
     }
+    if (command_id == "Panyo_ForjadoColaborante") {
+        return open_forjados_mixtos_joists_y_vigas_mixtas_dialog(0);
+    }
+    if (command_id == "Barra_VigaMixta") {
+        return open_forjados_mixtos_joists_y_vigas_mixtas_dialog(2);
+    }
 
     // Comandos de Fase 8 y Fase 21 (Cálculo Matricial 3D, MEF, Estabilidad Global/Pandeo y Sismo Dinámico Modal Espectral — P-09.1 / P-09.2 / P-22.3)
     if (command_id == "Calculo_calcular" || command_id == "Calculo_Calcular") {
@@ -5726,6 +5732,25 @@ bool AppWindow::confirm_generador_nieve_hielo_municipio_3d_dialog() {
     return ok;
 }
 
+bool AppWindow::open_forjados_mixtos_joists_y_vigas_mixtas_dialog(std::size_t initial_tab) {
+    dlg_forjados_mixtos_y_vigas_.load_from_obra(obra_, initial_tab);
+    active_modal_ = ActiveModalDialog::ForjadosMixtosJoistsYVigasMixtas;
+    status_bar_text_ = dlg_forjados_mixtos_y_vigas_.ultimo_mensaje();
+    return true;
+}
+
+bool AppWindow::confirm_forjados_mixtos_joists_y_vigas_mixtas_dialog() {
+    if (active_modal_ != ActiveModalDialog::ForjadosMixtosJoistsYVigasMixtas) {
+        return false;
+    }
+    push_obra_undo_snapshot("Configuración de Forjados Colaborantes, Steel Joists y Vigas Mixtas");
+    const bool ok = dlg_forjados_mixtos_y_vigas_.apply_to_obra(obra_);
+    last_exported_payload_ = dlg_forjados_mixtos_y_vigas_.generar_listado_justificativo();
+    active_modal_ = ActiveModalDialog::None;
+    status_bar_text_ = dlg_forjados_mixtos_y_vigas_.ultimo_mensaje();
+    return ok;
+}
+
 std::string AppWindow::window_title() const {
     if (!obra_.abierta()) {
         return "CYPE 3D v2027.a (CypeClon C++20)";
@@ -6101,7 +6126,14 @@ enum class GuiEditField {
     Nieve3dSkManual,
     Nieve3dAlturaPetoM,
     Nieve3dEspesorHieloT0Mm,
-    Nieve3dIntensidadLluviaMmH
+    Nieve3dIntensidadLluviaMmH,
+    // Fase 24 (A-067): Campos numéricos de Forjados Colaborantes, Steel Joists y Vigas Mixtas
+    MixtoChapaHcMm,
+    MixtoChapaLuzM,
+    MixtoJoistInterejeM,
+    MixtoJoistLuzM,
+    MixtoVigaPasoPernosMm,
+    MixtoVigaMomentoEdKnm
 };
 
 enum class GuiDropdownId {
@@ -12651,6 +12683,149 @@ void PaintMainApplicationWindow(Win32GuiContext* ctx, HDC hdc, int win_w, int wi
         draw_cype_button({mx + 14, my + mh - 36, 250, 24}, "Ver Memoria Justificativa Completa", "SNW3D_BTN_REPORT");
         draw_cype_button({mx + mw - 246, my + mh - 36, 138, 24}, "Generar Cargas 3D", "MODAL_OK", true);
         draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
+    } else if (ctx->app->active_modal_dialog() == ActiveModalDialog::ForjadosMixtosJoistsYVigasMixtas) {
+        // DIÁLOGO 52 (Fase 24 / A-067): Forjados de Chapa Colaborante, Steel Joists SJI y Vigas Mixtas con Pernos (`forchapa.dll`, `viguejst.dll`, `vgmixta.dll`) — 960 x 640
+        const int mw = 960;
+        const int mh = 640;
+        const int mx = std::max(24, (win_w - mw) / 2);
+        const int my = std::max(24, (win_h - mh) / 2);
+        RectPx mrc{mx, my, mw, mh};
+        FillRectColor(hdc, mrc, {240, 242, 246});
+        draw_cype_title_bar(mrc, "Forjados de Chapa Colaborante, Steel Joists SJI y Vigas Mixtas con Pernos Nelson (forchapa / viguejst / vgmixta)");
+        DrawBorderRect(hdc, mrc, {110, 20, 20});
+
+        auto& dlg_m = ctx->app->dlg_forjados_mixtos_y_vigas();
+        const auto& cc = dlg_m.cfg_chapa();
+        const auto& rc_ch = dlg_m.res_chapa();
+        const auto& cj = dlg_m.cfg_joist();
+        const auto& rj = dlg_m.res_joist();
+        const auto& cv = dlg_m.cfg_viga();
+        const auto& rv = dlg_m.res_viga();
+
+        draw_cype_button({mx + 14,  my + 34, 305, 26}, "1. Forjado Chapa Colaborante (forchapa)", "MIX24_TAB_0", dlg_m.active_tab_index() == 0);
+        draw_cype_button({mx + 325, my + 34, 305, 26}, "2. Viguetas y Steel Joists (viguejst)",   "MIX24_TAB_1", dlg_m.active_tab_index() == 1);
+        draw_cype_button({mx + 636, my + 34, 310, 26}, "3. Vigas Mixtas y Pernos Nelson (vgmixta)","MIX24_TAB_2", dlg_m.active_tab_index() == 2);
+
+        RectPx grp{mx + 12, my + 66, mw - 24, mh - 114};
+        if (dlg_m.active_tab_index() == 0) {
+            draw_cype_group_box(grp, "Chapa grecada colaborante, fase de hormigonado / sopandas y fase mixta ELU/ELS (EN 1994-1-1 / SDI)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 450, 24},
+                             "Norma: " + std::string(codes::CompositeSlabsJoistsBeamsEngine::nombre_norma(cc.norma)),
+                             "MIX24_CYC_NORMA", true);
+            draw_cype_button({grp.x + 474, grp.y + 24, 444, 24},
+                             "Chapa grecada: " + cc.referencia_chapa + " (clic para ciclar)",
+                             "MIX24_CYC_CHAPA");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 58, 170, 22}, "Capa compresión hc (mm):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 188, grp.y + 58, 74, 22}, GuiEditField::MixtoChapaHcMm, FormatDoubleCompact(cc.espesor_capa_compresion_hc_mm, 0), "EDIT_MIX24_HC");
+            DrawTextUtf8(hdc, {grp.x + 276, grp.y + 58, 130, 22}, "Luz de nervio (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 410, grp.y + 58, 74, 22}, GuiEditField::MixtoChapaLuzM, FormatDoubleCompact(cc.luz_calculo_nervio_m, 2), "EDIT_MIX24_LUZ_CH");
+            draw_cype_button({grp.x + 498, grp.y + 56, 205, 24},
+                             "Sopandas ejec.: " + std::to_string(cc.filas_sopandas_usuario) + " (rec. " + std::to_string(rc_ch.sopandas_minimas_recomendadas) + ")",
+                             "MIX24_CYC_SOP");
+            draw_cype_checkbox({grp.x + 714, grp.y + 58, 204, 22}, cc.disponer_armadura_positivos,
+                               "Refuerzo positivos nervios", "MIX24_TOG_ARMPOS");
+
+            draw_cype_checkbox({grp.x + 14,  grp.y + 88, 280, 22}, cc.con_accion_colaborante,       "Acción colaborante acero-hormigón", "MIX24_TOG_COLAB");
+            draw_cype_checkbox({grp.x + 310, grp.y + 88, 290, 22}, cc.extremos_anclados_con_pernos, "Extremos anclados con pernos Nelson", "MIX24_TOG_ANCL");
+
+            RectPx sk_rc{grp.x + 14, grp.y + 120, grp.width - 28, grp.height - 134};
+            FillRectColor(hdc, sk_rc, {255, 255, 255});
+            DrawBorderRect(hdc, sk_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {sk_rc.x + 12, sk_rc.y + 8, sk_rc.width - 24, 22},
+                         rc_ch.resumen_estado + " | M_Rd+ = " + FormatDoubleCompact(rc_ch.momento_rd_positivo_knm_m, 2) +
+                         " kNm/m | V_l,Rd = " + FormatDoubleCompact(rc_ch.rasante_longitudinal_vl_rd_kn_m, 2) + " kN/m",
+                         rc_ch.cumple_global ? RgbColor{22, 101, 52} : RgbColor{185, 28, 28},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            // Sección transversal GDI de greca colaborante + capa de compresión
+            const int y_bot = sk_rc.bottom() - 36;
+            const int y_top_slab = y_bot - 96;
+            FillRectColor(hdc, {sk_rc.x + 60, y_top_slab, sk_rc.width - 120, 48}, {226, 232, 240});
+            HPEN pen_deck = CreatePen(PS_SOLID, 3, RGB(2, 132, 199));
+            HGDIOBJ old_p = SelectObject(hdc, pen_deck);
+            int cur_x = sk_rc.x + 60;
+            MoveToEx(hdc, cur_x, y_bot, nullptr);
+            while (cur_x + 140 <= sk_rc.right() - 60) {
+                LineTo(hdc, cur_x + 35, y_bot);
+                LineTo(hdc, cur_x + 55, y_bot - 48);
+                LineTo(hdc, cur_x + 105, y_bot - 48);
+                LineTo(hdc, cur_x + 125, y_bot);
+                cur_x += 140;
+            }
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_deck);
+        } else if (dlg_m.active_tab_index() == 1) {
+            draw_cype_group_box(grp, "Forjados unidireccionales de Viguetas Metálicas y Open-Web Steel Joists SJI (viguejst.dll)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 440, 24},
+                             "Perfil Vigueta / Steel Joist: " + cj.referencia_vigueta + " (ciclar)",
+                             "MIX24_CYC_JOIST", true);
+            DrawTextUtf8(hdc, {grp.x + 470, grp.y + 24, 125, 24}, "Intereje (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 598, grp.y + 24, 74, 24}, GuiEditField::MixtoJoistInterejeM, FormatDoubleCompact(cj.intereje_viguetas_m, 2), "EDIT_MIX24_SEP_J");
+            DrawTextUtf8(hdc, {grp.x + 690, grp.y + 24, 130, 24}, "Luz de vano (m):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 824, grp.y + 24, 90, 24}, GuiEditField::MixtoJoistLuzM, FormatDoubleCompact(cj.luz_vano_m, 2), "EDIT_MIX24_LUZ_J");
+
+            RectPx j_rc{grp.x + 14, grp.y + 62, grp.width - 28, grp.height - 76};
+            FillRectColor(hdc, j_rc, {255, 255, 255});
+            DrawBorderRect(hdc, j_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {j_rc.x + 12, j_rc.y + 10, j_rc.width - 24, 22},
+                         rj.resumen_estado + " | M_Ed = " + FormatDoubleCompact(rj.momento_ed_por_vigueta_knm, 2) +
+                         " / " + FormatDoubleCompact(rj.momento_rd_vigueta_knm, 2) + " kNm | Flecha Q = " +
+                         FormatDoubleCompact(rj.flecha_sobrecarga_mm, 2) + " mm",
+                         rj.cumple_global ? RgbColor{22, 101, 52} : RgbColor{185, 28, 28},
+                         DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_bold);
+
+            // Esquema GDI de celosía Warren Open-Web Steel Joist
+            const int jy_top = j_rc.y + 72;
+            const int jy_bot = j_rc.bottom() - 48;
+            HPEN pen_jst = CreatePen(PS_SOLID, 3, RGB(30, 64, 175));
+            HGDIOBJ old_p = SelectObject(hdc, pen_jst);
+            MoveToEx(hdc, j_rc.x + 50, jy_top, nullptr);
+            LineTo(hdc, j_rc.right() - 50, jy_top);
+            MoveToEx(hdc, j_rc.x + 80, jy_bot, nullptr);
+            LineTo(hdc, j_rc.right() - 80, jy_bot);
+            MoveToEx(hdc, j_rc.x + 50, jy_top, nullptr);
+            for (int kx = j_rc.x + 90, up = 0; kx <= j_rc.right() - 80; kx += 55, up = !up) {
+                LineTo(hdc, kx, up ? jy_top : jy_bot);
+            }
+            SelectObject(hdc, old_p);
+            DeleteObject(pen_jst);
+        } else {
+            draw_cype_group_box(grp, "Vigas Mixtas Acero-Hormigón y Dimensionamiento de Pernos Conectores Nelson (vgmixta.dll)");
+            draw_cype_button({grp.x + 14, grp.y + 24, 340, 24},
+                             "Perno Conector: " + cv.referencia_perno,
+                             "MIX24_CYC_PERNO", true);
+            draw_cype_button({grp.x + 364, grp.y + 24, 310, 24},
+                             cv.orientacion_chapa == codes::OrientacionChapaSobreViga::LosaMacizaSinChapa
+                                 ? "Losa: Maciza sin chapa (kt = 1.00)"
+                                 : (cv.orientacion_chapa == codes::OrientacionChapaSobreViga::GrecasPerpendicularesAViga
+                                        ? "Chapa: Grecas perpendiculares (kt)"
+                                        : "Chapa: Grecas paralelas (kl)"),
+                             "MIX24_CYC_ORICH");
+            draw_cype_button({grp.x + 684, grp.y + 24, 234, 24},
+                             "Dimensionar Pernos Óptimos", "MIX24_DIM_PERNOS");
+
+            DrawTextUtf8(hdc, {grp.x + 14, grp.y + 58, 165, 22}, "Paso pernos s (mm):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 182, grp.y + 58, 76, 22}, GuiEditField::MixtoVigaPasoPernosMm, FormatDoubleCompact(cv.separacion_longitudinal_pernos_mm, 0), "EDIT_MIX24_PASO");
+            DrawTextUtf8(hdc, {grp.x + 272, grp.y + 58, 165, 22}, "Momento M_Ed+ (kNm):", {20, 24, 32}, DT_LEFT | DT_VCENTER | DT_SINGLELINE, ctx->font_ui);
+            draw_cype_edit_box({grp.x + 440, grp.y + 58, 82, 22}, GuiEditField::MixtoVigaMomentoEdKnm, FormatDoubleCompact(cv.momento_ed_positivo_knm, 1), "EDIT_MIX24_MED");
+            draw_cype_button({grp.x + 536, grp.y + 56, 175, 24},
+                             "Pernos/fila nr = " + std::to_string(cv.pernos_por_nervio_o_fila),
+                             "MIX24_TOG_NR");
+            draw_cype_checkbox({grp.x + 722, grp.y + 58, 196, 22}, cv.es_viga_borde_un_lado,
+                               "Viga de borde (1 ala)", "MIX24_TOG_BORDE");
+
+            RectPx tbl_rc{grp.x + 14, grp.y + 90, grp.width - 28, grp.height - 104};
+            FillRectColor(hdc, tbl_rc, {255, 255, 255});
+            DrawBorderRect(hdc, tbl_rc, {148, 163, 184});
+            DrawTextUtf8(hdc, {tbl_rc.x + 10, tbl_rc.y + 8, tbl_rc.width - 20, tbl_rc.height - 16},
+                         dlg_m.generar_listado_justificativo(),
+                         {20, 26, 36}, DT_LEFT | DT_TOP | DT_WORDBREAK, ctx->font_mono);
+        }
+
+        draw_cype_button({mx + 14, my + mh - 36, 250, 24}, "Ver Memoria Justificativa Completa", "MIX24_BTN_REPORT");
+        draw_cype_button({mx + mw - 246, my + mh - 36, 138, 24}, "Aplicar a Obra", "MODAL_OK", true);
+        draw_cype_button({mx + mw - 100, my + mh - 36, 88, 24}, "Cancelar", "MODAL_CANCEL");
     }
     if (ctx->app->open_ribbon_submenu().visible && !ctx->app->open_ribbon_submenu().items.empty()) {
         const auto& sm = ctx->app->open_ribbon_submenu();
@@ -13366,6 +13541,36 @@ void CommitActiveEditField(Win32GuiContext* ctx) {
             app.dlg_generador_nieve_hielo_municipio_3d().config_mut().intensidad_pluviometrica_mm_h =
                 parse_pos_double(val, app.dlg_generador_nieve_hielo_municipio_3d().config().intensidad_pluviometrica_mm_h);
             app.dlg_generador_nieve_hielo_municipio_3d().actualizar_previsualizacion(app.obra());
+            break;
+        case GuiEditField::MixtoChapaHcMm:
+            app.dlg_forjados_mixtos_y_vigas().cfg_chapa_mut().espesor_capa_compresion_hc_mm =
+                parse_pos_double(val, app.dlg_forjados_mixtos_y_vigas().cfg_chapa().espesor_capa_compresion_hc_mm);
+            app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
+            break;
+        case GuiEditField::MixtoChapaLuzM:
+            app.dlg_forjados_mixtos_y_vigas().cfg_chapa_mut().luz_calculo_nervio_m =
+                parse_pos_double(val, app.dlg_forjados_mixtos_y_vigas().cfg_chapa().luz_calculo_nervio_m);
+            app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
+            break;
+        case GuiEditField::MixtoJoistInterejeM:
+            app.dlg_forjados_mixtos_y_vigas().cfg_joist_mut().intereje_viguetas_m =
+                parse_pos_double(val, app.dlg_forjados_mixtos_y_vigas().cfg_joist().intereje_viguetas_m);
+            app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
+            break;
+        case GuiEditField::MixtoJoistLuzM:
+            app.dlg_forjados_mixtos_y_vigas().cfg_joist_mut().luz_vano_m =
+                parse_pos_double(val, app.dlg_forjados_mixtos_y_vigas().cfg_joist().luz_vano_m);
+            app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
+            break;
+        case GuiEditField::MixtoVigaPasoPernosMm:
+            app.dlg_forjados_mixtos_y_vigas().cfg_viga_mut().separacion_longitudinal_pernos_mm =
+                parse_pos_double(val, app.dlg_forjados_mixtos_y_vigas().cfg_viga().separacion_longitudinal_pernos_mm);
+            app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
+            break;
+        case GuiEditField::MixtoVigaMomentoEdKnm:
+            app.dlg_forjados_mixtos_y_vigas().cfg_viga_mut().momento_ed_positivo_knm =
+                parse_pos_double(val, app.dlg_forjados_mixtos_y_vigas().cfg_viga().momento_ed_positivo_knm);
+            app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
             break;
         case GuiEditField::CargaLaminaValorQ:
             try { app.dlg_carga_lamina().set_valor_kn_m2_o_kn(std::stod(val)); } catch (...) {}
@@ -15886,6 +16091,42 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
         return;
     }
 
+    // Fase 24 (A-067): Controles interactivos de DialogoForjadosMixtosJoistsYVigasMixtas
+    if (action == "MIX24_TAB_0") { app.dlg_forjados_mixtos_y_vigas().set_active_tab_index(0); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_TAB_1") { app.dlg_forjados_mixtos_y_vigas().set_active_tab_index(1); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_TAB_2") { app.dlg_forjados_mixtos_y_vigas().set_active_tab_index(2); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_CYC_NORMA") { app.dlg_forjados_mixtos_y_vigas().ciclar_norma(); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_CYC_CHAPA") { app.dlg_forjados_mixtos_y_vigas().ciclar_chapa_colaborante(); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_CYC_JOIST") { app.dlg_forjados_mixtos_y_vigas().ciclar_vigueta_joist(); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_CYC_PERNO") { app.dlg_forjados_mixtos_y_vigas().ciclar_perno_nelson(); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_CYC_ORICH") { app.dlg_forjados_mixtos_y_vigas().ciclar_orientacion_chapa_viga(); app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_DIM_PERNOS") { app.dlg_forjados_mixtos_y_vigas().dimensionar_conectores_optimos_viga(); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_CYC_SOP") {
+        auto& c = app.dlg_forjados_mixtos_y_vigas().cfg_chapa_mut();
+        c.filas_sopandas_usuario = (c.filas_sopandas_usuario + 1) % 3;
+        app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra());
+        RefreshAllWindows(ctx);
+        return;
+    }
+    if (action == "MIX24_TOG_ARMPOS") { auto& c = app.dlg_forjados_mixtos_y_vigas().cfg_chapa_mut(); c.disponer_armadura_positivos = !c.disponer_armadura_positivos; app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_TOG_COLAB")  { auto& c = app.dlg_forjados_mixtos_y_vigas().cfg_chapa_mut(); c.con_accion_colaborante = !c.con_accion_colaborante; app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_TOG_ANCL")   { auto& c = app.dlg_forjados_mixtos_y_vigas().cfg_chapa_mut(); c.extremos_anclados_con_pernos = !c.extremos_anclados_con_pernos; app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_TOG_NR")     { auto& cv = app.dlg_forjados_mixtos_y_vigas().cfg_viga_mut(); cv.pernos_por_nervio_o_fila = (cv.pernos_por_nervio_o_fila == 1u) ? 2u : 1u; app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_TOG_BORDE")  { auto& cv = app.dlg_forjados_mixtos_y_vigas().cfg_viga_mut(); cv.es_viga_borde_un_lado = !cv.es_viga_borde_un_lado; app.dlg_forjados_mixtos_y_vigas().recalcular_todo(app.obra()); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MIX24_HC")    { BeginEditField(ctx, GuiEditField::MixtoChapaHcMm, FormatDoubleCompact(app.dlg_forjados_mixtos_y_vigas().cfg_chapa().espesor_capa_compresion_hc_mm, 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MIX24_LUZ_CH"){ BeginEditField(ctx, GuiEditField::MixtoChapaLuzM, FormatDoubleCompact(app.dlg_forjados_mixtos_y_vigas().cfg_chapa().luz_calculo_nervio_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MIX24_SEP_J") { BeginEditField(ctx, GuiEditField::MixtoJoistInterejeM, FormatDoubleCompact(app.dlg_forjados_mixtos_y_vigas().cfg_joist().intereje_viguetas_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MIX24_LUZ_J") { BeginEditField(ctx, GuiEditField::MixtoJoistLuzM, FormatDoubleCompact(app.dlg_forjados_mixtos_y_vigas().cfg_joist().luz_vano_m, 2)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MIX24_PASO")  { BeginEditField(ctx, GuiEditField::MixtoVigaPasoPernosMm, FormatDoubleCompact(app.dlg_forjados_mixtos_y_vigas().cfg_viga().separacion_longitudinal_pernos_mm, 0)); RefreshAllWindows(ctx); return; }
+    if (action == "EDIT_MIX24_MED")   { BeginEditField(ctx, GuiEditField::MixtoVigaMomentoEdKnm, FormatDoubleCompact(app.dlg_forjados_mixtos_y_vigas().cfg_viga().momento_ed_positivo_knm, 1)); RefreshAllWindows(ctx); return; }
+    if (action == "MIX24_BTN_REPORT") {
+        ctx->show_report_modal = true;
+        ctx->report_modal_title = "Memoria Justificativa — Forjados Colaborantes, Steel Joists y Vigas Mixtas (forchapa / viguejst / vgmixta)";
+        ctx->report_modal_body = app.dlg_forjados_mixtos_y_vigas().generar_listado_justificativo();
+        RefreshAllWindows(ctx);
+        return;
+    }
+
     if (action == "MODAL_CANCEL") {
         ctx->show_report_modal = false;
         app.cancel_modal_dialog();
@@ -15973,6 +16214,9 @@ void HandleHitAction(Win32GuiContext* ctx, const std::string& action, const Rect
             ctx->show_loads_3d = true;
         } else if (app.active_modal_dialog() == ActiveModalDialog::GeneradorNieveHieloMunicipio3d) {
             app.confirm_generador_nieve_hielo_municipio_3d_dialog();
+            ctx->show_loads_3d = true;
+        } else if (app.active_modal_dialog() == ActiveModalDialog::ForjadosMixtosJoistsYVigasMixtas) {
+            app.confirm_forjados_mixtos_joists_y_vigas_mixtas_dialog();
             ctx->show_loads_3d = true;
         } else if (app.active_modal_dialog() == ActiveModalDialog::DatosGenerales ||
                    app.active_modal_dialog() == ActiveModalDialog::EstadosLimite) {
